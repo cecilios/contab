@@ -4,7 +4,7 @@
 {% block title %}Finalizar contrato - Contab{% endblock %}
 
 {% block content %}
-    <h1 class="finalizar-contrato__titulo">
+    <h1 class="finalizar-contrato__titulo formulario-titulo">
         Finalizar contrato
     </h1>
 
@@ -31,7 +31,7 @@
         </p>
     {% endif %}
 
-    <form method="post" class="finalizar-contrato">
+    <form method="post" class="formulario-compacto finalizar-contrato">
 
         <p class="form-field finalizar-contrato__fecha-fin">
             <label for="fecha_fin">
@@ -41,6 +41,7 @@
             <input
                 type="text"
                 id="fecha_fin"
+                class="campo-fecha"
                 name="fecha_fin"
                 placeholder="dd/mm/aaaa"
                 value="{{ request.form.get('fecha_fin', '') }}"
@@ -56,7 +57,7 @@
             </p>
         {% endif %}
 
-        <p class="form-actions finalizar-contrato__acciones">
+        <p class="form-actions formulario-acciones finalizar-contrato__acciones">
             <button type="submit">Finalizar</button>
 
             <a href="{{ url_for('contratos.listar_contratos') }}">

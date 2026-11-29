@@ -4,11 +4,11 @@
 {% block title %}{{ titulo }} - Contab{% endblock %}
 
 {% block content %}
-    <h1 class="formulario-contrato__titulo">
+    <h1 class="formulario-titulo">
         {{ titulo }}
     </h1>
 
-    <p class="required-note formulario-contrato__nota-obligatorios">
+    <p class="required-note formulario-nota-obligatorios">
         Los campos marcados con (*) son obligatorios.
     </p>
 
@@ -27,7 +27,7 @@
         >{% if not condicional or datos.get('genera_factura') %}(*){% endif %}</span>
     {% endmacro %}
 
-    <form method="post" class="formulario-contrato">
+    <form method="post" class="formulario-compacto formulario-contrato">
 
         {% if restricciones.values()|select|list %}
             <p class="formulario-contrato__restricciones">
@@ -114,6 +114,7 @@
                         </label>
                         <input
                             id="titular_{{ orden }}_nombre"
+                            class="campo-nombre"
                             name="titular_{{ orden }}_nombre"
                             value="{{ datos.get(
                                 'titular_' ~ orden|string ~ '_nombre',
@@ -128,6 +129,7 @@
                         </label>
                         <input
                             id="titular_{{ orden }}_nif"
+                            class="campo-nif"
                             name="titular_{{ orden }}_nif"
                             value="{{ datos.get(
                                 'titular_' ~ orden|string ~ '_nif',
@@ -377,6 +379,7 @@
                     </label>
                     <input
                         id="direccion_facturacion"
+                        class="campo-direccion"
                         name="direccion_facturacion"
                         value="{{ datos.get('direccion_facturacion', '') }}"
                     >
@@ -404,6 +407,7 @@
                     </label>
                     <input
                         id="poblacion_facturacion"
+                        class="campo-poblacion"
                         name="poblacion_facturacion"
                         value="{{ datos.get('poblacion_facturacion', '') }}"
                     >
@@ -415,6 +419,7 @@
                     </label>
                     <input
                         id="provincia_facturacion"
+                        class="campo-provincia"
                         name="provincia_facturacion"
                         value="{{ datos.get('provincia_facturacion', '') }}"
                     >
@@ -430,6 +435,7 @@
                     </label>
                     <input
                         id="concepto_factura"
+                        class="campo-concepto"
                         name="concepto_factura"
                         value="{{ datos.get('concepto_factura', '') }}"
                     >
@@ -439,7 +445,7 @@
 
         </fieldset>
 
-        <p class="form-actions formulario-contrato__acciones">
+        <p class="form-actions formulario-acciones">
             <button type="submit">Guardar</button>
             <a href="{{ url_for('contratos.listar_contratos') }}">
                 Cancelar

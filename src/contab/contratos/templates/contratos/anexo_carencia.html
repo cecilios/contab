@@ -3,7 +3,7 @@
 {% block title %}Período de carencia - Contab{% endblock %}
 
 {% block content %}
-    <h1>Período de carencia</h1>
+    <h1 class="formulario-titulo">Período de carencia</h1>
 
     <p>
         Contrato:
@@ -22,9 +22,8 @@
         </strong>
     </p>
 
-    <p>&nbsp;</p>
 
-    <p class="required-note">
+    <p class="required-note formulario-nota-obligatorios">
         Los campos marcados con (*) son obligatorios.
     </p>
 
@@ -32,12 +31,13 @@
         <p class="error">{{ error }}</p>
     {% endif %}
 
-    <form method="post">
+    <form method="post" class="formulario-compacto">
 
         <p class="form-field">
             <label for="numero">Número de anexo (*)</label>
             <input
                 id="numero"
+                class="campo-numero-anexo"
                 name="numero"
                 type="number"
                 min="1"
@@ -51,6 +51,7 @@
             <label for="fecha">Fecha del anexo (*)</label>
             <input
                 id="fecha"
+                class="campo-fecha"
                 name="fecha"
                 type="text"
                 placeholder="dd/mm/aaaa"
@@ -64,6 +65,7 @@
             </label>
             <input
                 id="fecha_desde"
+                class="campo-fecha"
                 name="fecha_desde"
                 type="text"
                 placeholder="dd/mm/aaaa"
@@ -81,6 +83,7 @@
             </label>
             <input
                 id="fecha_hasta"
+                class="campo-fecha"
                 name="fecha_hasta"
                 type="text"
                 placeholder="dd/mm/aaaa"
@@ -96,12 +99,13 @@
             <label for="descripcion">Descripción</label>
             <input
                 id="descripcion"
+                class="campo-descripcion"
                 name="descripcion"
                 value="{{ datos.get('descripcion', '') }}"
             >
         </p>
 
-        <p class="form-actions">
+        <p class="form-actions formulario-acciones">
             <button type="submit">Guardar</button>
 
             <a href="{{ url_for(

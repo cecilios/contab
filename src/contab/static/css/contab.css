@@ -1,4 +1,20 @@
-/* Define el estilo visual común de la interfaz web de Contab. */
+/*
+ * Contab — hoja de estilos común.
+ *
+ * 01–04: estilos generales y componentes compartidos.
+ * 05–08: particularidades de los formularios compactos.
+ * 09–16: pantallas de gestión.
+ * 17–20: informes.
+ *
+ * Mantener las reglas de impresión y de adaptación a pantalla
+ * junto a su módulo, después de las reglas ordinarias.
+ * Los estilos específicos de cada formulario complementan
+ * formulario-compacto, sin repetir sus propiedades comunes.
+ */
+
+/* ==========================================================
+   01. Base, cabecera y navegación
+   ========================================================== */
 
 body {
     font-family: sans-serif;
@@ -7,17 +23,18 @@ body {
     background: #f7f7f7;
 }
 
+/* Impresión. */
+
 @media print {
-    .no-imprimir,
-    .no-imprimir.facturacion-acciones {
-        display: none;
+    .no-imprimir {
+        display: none !important;
     }
 }
 
 .site-header {
     padding: 1rem 2rem;
-    background: #ffffff;
-    border-bottom: 1px solid #cccccc;
+    background: #fff;
+    border-bottom: 1px solid #ccc;
 }
 
 .site-header a {
@@ -56,7 +73,8 @@ button {
     padding: 0.5rem 1rem;
 }
 
-.error {
+.error,
+.formulario-inmueble__aviso-codigo {
     color: #a00000;
     font-weight: bold;
 }
@@ -73,11 +91,6 @@ button {
 
 .main-nav a {
     margin-right: 1rem;
-}
-
-.order-input {
-    width: 4rem;
-    min-width: 4rem;
 }
 
 .checkbox-field label {
@@ -113,11 +126,244 @@ button {
     flex-wrap: wrap;
 }
 
+/* ==========================================================
+   02. Controles y distribución de formularios
+   ========================================================== */
+
+/* Anchuras de los campos numéricos y de fecha. */
+
+input.campo-porcentaje {
+    width: 7ch;
+    min-width: 0;
+    box-sizing: content-box;
+}
+
+input.campo-importe {
+    width: 14ch;
+    min-width: 0;
+    box-sizing: content-box;
+}
+
+input.campo-fecha {
+    width: 12ch;
+    min-width: 0;
+    box-sizing: content-box;
+}
+
+input.campo-codigo-postal {
+    width: 5ch;
+    min-width: 0;
+    box-sizing: content-box;
+}
+
+/* Anchuras de los selectores. */
+
+select.ch15 {
+    width: 15ch;
+    min-width: 0;
+    box-sizing: content-box;
+}
+
+select.ch25 {
+    width: 25ch;
+    min-width: 0;
+    box-sizing: content-box;
+}
+
+/* Referencia y código de facturación. */
+
+input.campo-referencia {
+    width: 10ch;
+    min-width: 0;
+    box-sizing: content-box;
+}
+
+input.campo-codigo-facturacion {
+    width: 6ch;
+    min-width: 0;
+    box-sizing: content-box;
+}
+
+/* Ejercicio fiscal: cuatro cifras más espacio para el selector. */
+
+input.campo-ejercicio {
+    width: 8ch;
+    min-width: 0;
+    box-sizing: content-box;
+}
+
+/* Anchuras de campos de texto y número de anexo. */
+
+input.campo-nif {
+    width: 14ch;
+    min-width: 0;
+}
+
+input.campo-nombre {
+    width: 50ch;
+    min-width: 0;
+}
+
+input.campo-direccion {
+    width: 65ch;
+    min-width: 0;
+}
+
+input.campo-poblacion {
+    width: 24ch;
+    min-width: 0;
+}
+
+input.campo-provincia {
+    width: 24ch;
+    min-width: 0;
+}
+
+input.campo-telefono {
+    width: 18ch;
+    min-width: 0;
+}
+
+input.campo-email {
+    width: 40ch;
+    min-width: 0;
+}
+
+input.campo-descripcion {
+    width: 65ch;
+    min-width: 0;
+}
+
+input.campo-concepto {
+    width: 65ch;
+    min-width: 0;
+}
+
+input.campo-numero-anexo {
+    width: 8ch;
+    min-width: 0;
+}
+
+/* Distribución horizontal de campos y etiquetas. */
+
+.form-fila {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1.5rem;
+    margin-bottom: 0.5rem;
+}
+
+.form-fila .form-field {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0;
+}
+
+.form-fila .form-field label {
+    display: inline;
+    margin: 0;
+    white-space: nowrap;
+}
+
+fieldset {
+    margin-bottom: 1rem;
+}
+
+/* ==========================================================
+   03. Formularios compactos: estilos comunes
+   ========================================================== */
+
+.formulario-compacto {
+    max-width: 1000px;
+}
+
+.formulario-compacto p {
+    margin: 0.35rem 0;
+}
+
+.formulario-compacto input:not([type="radio"]):not([type="checkbox"]):not([type="hidden"]),
+.formulario-compacto select,
+.formulario-compacto textarea {
+    padding: 0.25rem 0.4rem;
+}
+
+.formulario-compacto fieldset {
+    min-width: 0;
+    margin: 0.5rem 0;
+    padding: 0.35rem 0.75rem 0.5rem;
+}
+
+.formulario-compacto .form-fila {
+    gap: 0.35rem 1rem;
+    margin: 0.35rem 0;
+}
+
+.formulario-compacto .form-fila .form-field {
+    margin: 0;
+}
+
+/* Alineación de cantidades y valores numéricos. */
+
+.formulario-compacto .campo-importe,
+.formulario-compacto .campo-porcentaje,
+.formulario-compacto .campo-numero-anexo {
+    text-align: right;
+}
+
+/* Campos protegidos. */
+
+.formulario-compacto input[readonly],
+.formulario-compacto select:disabled {
+    background-color: #e8e8e8;
+    color: #444;
+    border: 1px solid #aaa;
+    cursor: not-allowed;
+    opacity: 1;
+}
+
+.formulario-compacto label:has(input:disabled) {
+    color: #777;
+    cursor: not-allowed;
+}
+
+/* Acciones de los formularios. */
+
+.formulario-compacto .formulario-acciones {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin-top: 0.75rem;
+}
+
+/* Títulos y notas de obligatoriedad (fuera del formulario). */
+
+.formulario-titulo {
+    margin-bottom: 0.5rem;
+}
+
+.formulario-nota-obligatorios {
+    margin: 0 0 0.75rem;
+    font-size: 0.9em;
+}
+
+/* ==========================================================
+   04. Tablas y listados: estilos comunes
+   ========================================================== */
+
 .movimientos-bancarios,
 .movimientos-previstos,
 .facturacion-locales,
 .facturacion-otros,
-.apuntes-contables {
+.apuntes-contables,
+.reembolsos-pendientes,
+.reembolsos-enviados,
+.reembolso-revision,
+.situacion-contrato__tabla,
+.resumen-contratos__tabla,
+.revision-tabla {
     width: 100%;
     border-collapse: collapse;
 }
@@ -131,7 +377,15 @@ button {
 .facturacion-otros th,
 .facturacion-otros td,
 .apuntes-contables th,
-.apuntes-contables td {
+.apuntes-contables td,
+.reembolsos-pendientes th,
+.reembolsos-pendientes td,
+.reembolsos-enviados th,
+.reembolsos-enviados td,
+.reembolso-revision th,
+.reembolso-revision td,
+.situacion-contrato__tabla th,
+.situacion-contrato__tabla td {
     border: 1px solid #999;
     padding: 0.4rem 0.6rem;
     text-align: left;
@@ -142,22 +396,199 @@ button {
 .movimientos-previstos th,
 .facturacion-locales th,
 .facturacion-otros th,
-.apuntes-contables th {
-    background-color: #eeeeee;
+.apuntes-contables th,
+.reembolsos-pendientes th,
+.reembolsos-enviados th,
+.reembolso-revision th,
+.situacion-contrato__tabla th,
+.resumen-contratos__tabla thead th {
+    background-color: #eee;
 }
 
 .movimientos-bancarios tbody tr:nth-child(even),
 .movimientos-previstos tbody tr:nth-child(even),
 .facturacion-locales tbody tr:nth-child(even),
 .facturacion-otros tbody tr:nth-child(even),
-.apuntes-contables tbody tr:nth-child(even) {
+.apuntes-contables tbody tr:nth-child(even),
+.situacion-contrato__tabla tbody tr:nth-child(even),
+.resumen-contratos__tabla tbody tr:nth-child(even) {
     background-color: #f8f8f8;
 }
 
-.confirmar-propuestas {
-    margin-top: 1rem;
-    text-align: center;
+/* ==========================================================
+   05. Contabilidad: formulario de apuntes
+   ========================================================== */
+
+.formulario-apunte__ayuda {
+    font-size: 0.9em;
 }
+
+/* Opciones de tratamiento en una línea. */
+
+.formulario-apunte__tratamiento > p {
+    display: inline-block;
+    margin: 0.15rem 1.25rem 0.15rem 0;
+}
+
+/* Importes con etiquetas superiores. */
+
+.formulario-apunte__importes .form-field {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.2rem;
+}
+
+/* Anchura para el formato alternativo del período. */
+
+.formulario-apunte #periodo_desde {
+    width: 23ch;
+}
+
+/* Restricciones de edición. */
+
+.formulario-apunte__restricciones {
+    margin-bottom: 1.5rem;
+    padding: 0.75rem 1rem;
+    border: 1px solid #ccc;
+    background-color: #eee;
+}
+
+.formulario-apunte__restricciones-titulo {
+    margin: 0 0 0.5rem;
+    font-weight: bold;
+}
+
+.formulario-apunte__restricciones-mensaje {
+    margin: 0.25rem 0;
+}
+
+/* Anchuras particulares de campos. */
+
+.formulario-apunte__inmueble {
+    width: 45ch;
+}
+
+.formulario-apunte__clasificacion {
+    width: 40ch;
+}
+
+.formulario-apunte__concepto,
+.formulario-apunte__documento {
+    width: 65ch;
+}
+
+.formulario-apunte__computo-periodo {
+    width: 28ch;
+    min-width: 0;
+}
+
+.formulario-apunte__tercero {
+    width: 45ch;
+}
+
+.formulario-apunte__referencia {
+    width: 25ch;
+    min-width: 0;
+}
+
+.formulario-apunte__total {
+    font-weight: bold;
+}
+
+/* ==========================================================
+   06. Contratos: formulario
+   ========================================================== */
+
+/* Campos obligatorios. */
+
+.formulario-contrato__obligatorio {
+    color: #a00000;
+}
+
+/* Restricciones de edición y advertencias. */
+
+.formulario-contrato .formulario-contrato__restricciones {
+    padding: 0.5rem 0.75rem;
+    border: 1px solid #ccc;
+    background-color: #eee;
+}
+
+.formulario-contrato .formulario-contrato__advertencia-gastos,
+.formulario-compacto .finalizar-contrato__advertencia-gastos {
+    padding: 0.5rem 0.75rem;
+    color: #805000;
+    background-color: #fff5df;
+    border: 1px solid #d8c49b;
+}
+
+/* Inmueble y destino. */
+
+.formulario-contrato__inmueble select {
+    width: 55ch;
+    min-width: 0;
+}
+
+.formulario-contrato__destino input {
+    width: 30ch;
+    min-width: 0;
+}
+
+/* Titulares. */
+
+.formulario-contrato__nota-titulares {
+    font-size: 0.9em;
+}
+
+.formulario-contrato__titular-numero {
+    min-width: 5.5rem;
+    white-space: nowrap;
+}
+
+/* Etiquetas superiores en los campos de localidad. */
+
+.formulario-contrato__localidad .form-field {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.2rem;
+}
+
+/* Revisión de renta. */
+
+.formulario-contrato__metodo-revision select {
+    width: 28ch;
+    min-width: 0;
+}
+
+/* ==========================================================
+   07. Inquilinos: formulario
+   ========================================================== */
+
+/* Notas. */
+
+.formulario-inquilino .formulario-inquilino__notas {
+    align-items: flex-start;
+}
+
+.formulario-inquilino__notas textarea {
+    width: 65ch;
+    min-width: 0;
+    min-height: 3rem;
+    resize: vertical;
+}
+
+/* ==========================================================
+   08. Inmuebles: formulario
+   ========================================================== */
+
+/* Mantener la anchura disponible del formulario de inmuebles.
+   El aviso del código comparte el estilo de .error (sección 01). */
+.formulario-compacto.formulario-inmueble {
+    max-width: none;
+}
+
+/* ==========================================================
+   09. Conciliación: movimientos bancarios y previstos
+   ========================================================== */
 
 .estado-previsto {
     min-width: 18rem;
@@ -168,19 +599,21 @@ button {
     margin-bottom: 0.4rem;
 }
 
-.movimientos-previstos td:last-child {  /* Dar mas anchura a columna Acciones */
+/* Mayor anchura para la columna Acciones. */
+
+.movimientos-previstos td:last-child {
     min-width: 12rem;
 }
 
-/* Pantalla con las Revisiones de renta (revisiones.html) */
+/* ==========================================================
+   10. Facturación: revisiones de renta
+   ========================================================== */
 
 .revisiones-renta__fila:hover > .revisiones-renta__celda {
     background-color: #e8e9ea;
 }
 
-.revisiones-renta__fila:has(
-    .acciones-revision details[open]
-) > .revisiones-renta__celda {
+.revisiones-renta__fila:has(.acciones-revision details[open]) > .revisiones-renta__celda {
     background-color: #e8f3f8;
 }
 
@@ -203,16 +636,20 @@ button {
     white-space: nowrap;
 }
 
+/* ==========================================================
+   11. Facturación: facturas emitidas y menú de acciones
+   ========================================================== */
 
-/* Pantalla con la lista de facturas emitidas (facturas.html)*/
+/* Resaltado general de filas al pasar el puntero (se conserva su alcance
+   global). */
 
 tbody tr:hover {
     background-color: #e8e9ea;
 }
 
-tbody tr:has(
-    .acciones-factura details[open]
-) {
+/* Resaltado de la fila con el menú de acciones abierto. */
+
+tbody tr:has(.acciones-factura details[open]) {
     background-color: #eef3f8;
 }
 
@@ -276,7 +713,9 @@ tbody tr:has(
     margin-bottom: 1.5rem;
 }
 
-/* Pantalla de preparación de facturación (lista.html) */
+/* ==========================================================
+   12. Facturación: preparación mensual
+   ========================================================== */
 
 .facturacion-acciones {
     display: flex;
@@ -300,7 +739,7 @@ tbody tr:has(
 }
 
 .facturacion-acciones button:disabled {
-    color: #888888;
+    color: #888;
     text-decoration: none;
     cursor: not-allowed;
 }
@@ -310,6 +749,7 @@ tbody tr:has(
     align-items: baseline;
     gap: 0.5rem;
 }
+
 .facturacion-preparacion #periodo {
     min-width: 0;
     width: 10ch;
@@ -373,8 +813,9 @@ tbody tr:has(
     display: block;
 }
 
-
-/* Formulario para crear/modificar una factura (formulario.html) */
+/* ==========================================================
+   13. Facturación: formulario de factura
+   ========================================================== */
 
 .formulario-factura {
     max-width: 900px;
@@ -479,55 +920,29 @@ tbody tr:has(
     text-align: right;
 }
 
-.factura-aviso-negativo { /* Aviso de propuestas de factura negativas. */
+/* Aviso de propuestas de factura negativas. */
+
+.factura-aviso-negativo {
     color: #a33;
     font-weight: 600;
     margin: 0.5rem 0;
 }
 
-/* Reembolsos */
+/* ==========================================================
+   14. Reembolsos
+   ========================================================== */
 
 .reembolso-grupo {
     margin-bottom: 3rem;
 }
 
-.reembolsos-pendientes,
-.reembolsos-enviados,
-.reembolso-revision {
-    width: 100%;
-    border-collapse: collapse;
-}
-
-.reembolsos-pendientes th,
-.reembolsos-pendientes td,
-.reembolsos-enviados th,
-.reembolsos-enviados td,
-.reembolso-revision th,
-.reembolso-revision td {
-    border: 1px solid #999;
-    padding: 0.4rem 0.6rem;
-    text-align: left;
-    vertical-align: top;
-}
-
-.reembolsos-pendientes th,
-.reembolsos-enviados th,
-.reembolso-revision th {
-    background-color: #eeeeee;
-}
-
-.reembolsos-pendientes
-input[type="checkbox"] {
+.reembolsos-pendientes input[type="checkbox"] {
     width: auto;
     min-width: 0;
 }
 
 .reembolsos-pendientes .numero,
-.reembolso-revision .numero {
-    white-space: nowrap;
-    text-align: right;
-}
-
+.reembolso-revision .numero,
 .reembolsos-enviados .numero {
     white-space: nowrap;
     text-align: right;
@@ -561,9 +976,9 @@ input[type="checkbox"] {
     margin-top: 2rem;
 }
 
-
-
-/* Pantalla de Revisar conciliación */
+/* ==========================================================
+   15. Conciliación: revisión de propuestas
+   ========================================================== */
 
 .revision__navegacion {
     display: flex;
@@ -577,11 +992,6 @@ input[type="checkbox"] {
 
 .revision__subtitulo {
     margin-bottom: 0.6rem;
-}
-
-.revision-tabla {
-    width: 100%;
-    border-collapse: collapse;
 }
 
 .revision-tabla__columna,
@@ -602,21 +1012,22 @@ input[type="checkbox"] {
     white-space: nowrap;
 }
 
-/* Revisar conciliación: División vertical entre previstos y bancarios. */
+/* División vertical entre previstos y bancarios. */
+
 .revision-tabla__columna--bancario-inicio,
 .revision-celda--bancario-inicio {
     border-left: 3px solid #666;
 }
 
-/* Revisar conciliación: División gruesa entre propuestas. */
-.revision-propuesta + .revision-propuesta
-.revision-propuesta__fila:first-child > .revision-celda {
+/* División gruesa entre propuestas. */
+
+.revision-propuesta + .revision-propuesta .revision-propuesta__fila:first-child > .revision-celda {
     border-top: 3px solid #666;
 }
 
-/* Revisar conciliación: Divisiones finas dentro de una propuesta. */
-.revision-propuesta__fila + .revision-propuesta__fila
-> .revision-celda {
+/* Divisiones finas dentro de una propuesta. */
+
+.revision-propuesta__fila + .revision-propuesta__fila > .revision-celda {
     border-top: 1px solid #ccc;
 }
 
@@ -636,7 +1047,8 @@ input[type="checkbox"] {
     white-space: nowrap;
 }
 
-.revision-propuesta__boton {
+.revision-propuesta__boton,
+.revision-manual__boton-descarte {
     padding: 0.3rem 0.5rem;
 }
 
@@ -654,24 +1066,13 @@ input[type="checkbox"] {
     margin-top: 0;
 }
 
-.revision-manual__formulario-descarte {
-    margin: 0;
-}
-
-.revision-manual__boton-descarte {
-    padding: 0.3rem 0.5rem;
-}
-
-.revision-propuesta__formulario {
-    margin: 0;
-}
-
-
-/* Revisar conciliación: Selección manual */
-
+.revision-manual__formulario-descarte,
+.revision-propuesta__formulario,
 .revision-manual__formulario {
     margin: 0;
 }
+
+/* Selección manual. */
 
 .revision-manual__casilla {
     width: auto;
@@ -687,9 +1088,7 @@ input[type="checkbox"] {
     text-align: center;
 }
 
-.revision-manual__fila:has(
-    .revision-manual__casilla:checked
-) > .revision-celda {
+.revision-manual__fila:has(.revision-manual__casilla:checked) > .revision-celda {
     background-color: #e6f2e6;
 }
 
@@ -728,16 +1127,7 @@ input[type="checkbox"] {
     cursor: not-allowed;
 }
 
-.revision-manual__boton-descarte {
-    padding: 0.3rem 0.5rem;
-}
-
-.revision-manual__formulario-descarte {
-    margin: 0;
-}
-
-
-/* Revisar conciliación: Importes de movimientos parcialmente conciliados */
+/* Importes de movimientos parcialmente conciliados. */
 
 .revision-importe__pendiente {
     display: block;
@@ -752,10 +1142,9 @@ input[type="checkbox"] {
     color: #666;
 }
 
-/* Revisar conciliación: Propuestas automáticas con diferencia de importes */
+/* Propuestas automáticas con diferencia de importes. */
 
-.revision-propuesta--diferencia > .revision-propuesta__fila
-> .revision-celda {
+.revision-propuesta--diferencia > .revision-propuesta__fila > .revision-celda {
     background-color: #fff6e7;
 }
 
@@ -766,7 +1155,7 @@ input[type="checkbox"] {
     font-weight: 600;
 }
 
-/* Revisar conciliación: Conciliación manual sin movimiento bancario */
+/* Conciliación manual sin movimiento bancario. */
 
 .revision-manual__enlace-sin-banco {
     display: inline-block;
@@ -775,6 +1164,7 @@ input[type="checkbox"] {
     text-decoration: underline;
 }
 
+/* Adaptación a ventanas estrechas. */
 
 @media (max-width: 900px) {
     .revision-manual {
@@ -782,8 +1172,66 @@ input[type="checkbox"] {
     }
 }
 
+/* ==========================================================
+   16. Conciliación: relaciones contables
+   ========================================================== */
 
-/* Situación económica de un contrato */
+.relaciones-previsto {
+    margin: 1rem 0;
+    padding: 0.75rem 1rem;
+    border: 1px solid #bbb;
+    border-radius: 6px;
+    background-color: #fff;
+}
+
+.relaciones-previsto h3 {
+    margin-top: 0;
+    margin-bottom: 0.5rem;
+}
+
+.relaciones-previsto h4 {
+    margin-bottom: 0.5rem;
+}
+
+.relaciones-previsto p {
+    margin: 0.5rem 0;
+}
+
+.relaciones-previsto a {
+    display: inline-block;
+    margin: 0.25rem 0.75rem 0.25rem 0;
+}
+
+.relaciones-origen,
+.relaciones-factura {
+    margin: 0.5rem 0 1rem;
+    padding: 0.75rem 1rem;
+    border: 1px solid #bbb;
+    border-radius: 6px;
+    background-color: #fff;
+}
+
+.relaciones-accion-inline {
+    display: inline;
+}
+
+.relaciones-enlace-accion {
+    display: inline;
+    width: auto;
+    min-width: 0;
+    margin: 0 0 0 0.5rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: #0000ee;
+    text-decoration: underline;
+    cursor: pointer;
+    font: inherit;
+}
+
+/* ==========================================================
+   17. Informes: situación económica de un contrato
+   ========================================================== */
 
 .situacion-contrato__titulo {
     margin-bottom: 1.5rem;
@@ -867,27 +1315,6 @@ input[type="checkbox"] {
     margin-bottom: 0.6rem;
 }
 
-.situacion-contrato__tabla {
-    width: 100%;
-    border-collapse: collapse;
-}
-
-.situacion-contrato__tabla th,
-.situacion-contrato__tabla td {
-    border: 1px solid #999;
-    padding: 0.4rem 0.6rem;
-    text-align: left;
-    vertical-align: top;
-}
-
-.situacion-contrato__tabla th {
-    background-color: #eee;
-}
-
-.situacion-contrato__tabla tbody tr:nth-child(even) {
-    background-color: #f8f8f8;
-}
-
 .situacion-contrato__columna-fecha,
 .situacion-contrato__fecha {
     white-space: nowrap;
@@ -909,7 +1336,7 @@ input[type="checkbox"] {
     color: #666;
 }
 
-/* Totales en una línea, debajo de las dos tablas. */
+/* Totales en una línea, debajo de las tablas. */
 
 .situacion-contrato__totales {
     display: flex;
@@ -937,8 +1364,7 @@ input[type="checkbox"] {
     margin-top: 2rem;
 }
 
-/* En pantallas estrechas, las tablas se apilan.
-   Los filtros conservan una línea desplazable. */
+/* Adaptación a ventanas estrechas. */
 
 @media (max-width: 900px) {
     .situacion-contrato__tablas {
@@ -950,8 +1376,7 @@ input[type="checkbox"] {
     }
 }
 
-
-/* Situación económica del contrato: impresión */
+/* Impresión. */
 
 @media print {
     .situacion-contrato__filtros.no-imprimir {
@@ -959,9 +1384,9 @@ input[type="checkbox"] {
     }
 }
 
-
-
-/* Resumen económico de todos los contratos */
+/* ==========================================================
+   18. Informes: resumen económico de contratos
+   ========================================================== */
 
 .resumen-contratos__titulo {
     margin-bottom: 1.5rem;
@@ -983,11 +1408,6 @@ input[type="checkbox"] {
     margin-bottom: 1rem;
 }
 
-.resumen-contratos__tabla {
-    width: 100%;
-    border-collapse: collapse;
-}
-
 .resumen-contratos__tabla th,
 .resumen-contratos__tabla td {
     border: 1px solid #999;
@@ -996,18 +1416,9 @@ input[type="checkbox"] {
     vertical-align: top;
 }
 
-.resumen-contratos__tabla thead th {
-    background-color: #eee;
-}
-
-.resumen-contratos__tabla tbody tr:nth-child(even) {
-    background-color: #f8f8f8;
-}
-
 .resumen-contratos__columna-contrato {
     width: 32%;
 }
-
 
 .resumen-contratos__columna-importe,
 .resumen-contratos__tabla .resumen-contratos__importe {
@@ -1015,7 +1426,6 @@ input[type="checkbox"] {
     text-align: right;
     white-space: nowrap;
 }
-
 
 .resumen-contratos__vigencia {
     display: inline;
@@ -1042,8 +1452,7 @@ input[type="checkbox"] {
     margin-top: 2rem;
 }
 
-
-/* Impresión del resumen económico */
+/* Impresión. */
 
 @media print {
     .resumen-contratos__filtros.no-imprimir {
@@ -1062,8 +1471,9 @@ input[type="checkbox"] {
     }
 }
 
-
-/* IVA. Resumen anual */
+/* ==========================================================
+   19. Informes: resumen anual de IVA
+   ========================================================== */
 
 .iva-resumen__titulo {
     margin-bottom: 1.5rem;
@@ -1148,19 +1558,25 @@ input[type="checkbox"] {
     font-weight: bold;
 }
 
-.iva-resumen__separacion td {   /* Separación normal entre grupos */
+/* Separación normal entre grupos. */
+
+.iva-resumen__separacion td {
     height: 0.65rem;
     padding: 0;
     border: 0;
 }
 
-.iva-resumen__separacion-trimestre td {   /* Mayor separación entre trimestres */
+/* Mayor separación entre trimestres. */
+
+.iva-resumen__separacion-trimestre td {
     height: 2.5rem;
 }
 
 .iva-resumen__navegacion {
     margin-top: 2rem;
 }
+
+/* Impresión. */
 
 @media print {
     .iva-resumen__filtros.no-imprimir {
@@ -1181,102 +1597,8 @@ input[type="checkbox"] {
     }
 }
 
-/* Campos numéricos de formularios */
-
-input.campo-porcentaje {
-    width: 7ch;
-    min-width: 0;
-    box-sizing: content-box;
-}
-
-input.campo-importe {
-    width: 14ch;
-    min-width: 0;
-    box-sizing: content-box;
-}
-
-input.campo-fecha {
-    width: 12ch;
-    min-width: 0;
-    box-sizing: content-box;
-}
-
-input.campo-codigo-postal {
-    width: 5ch;
-    min-width: 0;
-    box-sizing: content-box;
-}
-
-/* anchuras para combo-boxes (select) */
-
-select.ch15 {
-    width: 15ch;
-    min-width: 0;
-    box-sizing: content-box;
-}
-
-select.ch25 {
-    width: 25ch;
-    min-width: 0;
-    box-sizing: content-box;
-}
-
-/* Referencia y código de facturación */
-
-input.campo-referencia {
-    width: 10ch;
-    min-width: 0;
-    box-sizing: content-box;
-}
-
-input.campo-codigo-facturacion {
-    width: 6ch;
-    min-width: 0;
-    box-sizing: content-box;
-}
-
-/* Ejercicio fiscal: cuatro cifras del año más espacio para los selectores */
-
-input.campo-ejercicio {
-    width: 8ch;
-    min-width: 0;
-    box-sizing: content-box;
-}
-
-
-/* Distribución horizontal de campos de formulario */
-/* Varios campos por línea, con etiquetas a la izquierda */
-
-.form-fila {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem 1.5rem;
-    margin-bottom: 0.5rem;
-}
-
-.form-fila .form-field {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    margin: 0;
-}
-
-.form-fila .form-field label {
-    display: inline;
-    margin: 0;
-    white-space: nowrap;
-}
-
-/* Separación inferior de los grupos de campos */
-
-fieldset {
-    margin-bottom: 1rem;
-}
-
-
 /* ==========================================================
-   Informe: Ingresos y gastos del año
+   20. Informes: ingresos y gastos del año
    ========================================================== */
 
 .ingresos-gastos__filtros {
@@ -1304,9 +1626,7 @@ fieldset {
     overflow-x: auto;
 }
 
-/* ----------------------------------------------------------
-   Tablas
-   ---------------------------------------------------------- */
+/* Tablas del informe. */
 
 .ingresos-gastos__tabla,
 .ingresos-gastos__resumen {
@@ -1330,67 +1650,93 @@ fieldset {
     vertical-align: top;
 }
 
-/* ----------------------------------------------------------
-   Anchuras de columnas
-
-   Estas son las medidas que puedes modificar libremente.
-   Los valores deben coincidir con el cálculo del ancho total
-   de la tabla indicado en la plantilla HTML.
-   ---------------------------------------------------------- */
+/* Anchuras de columnas. Los valores deben coincidir con el cálculo del ancho
+   total de la tabla indicado en la plantilla HTML. Fecha. */
 
 .ingresos-gastos__col_1 {
-    width: 11ch;      /* Fecha */
+    width: 11ch;
 }
+
+/* Concepto. */
 
 .ingresos-gastos__col_2 {
-    width: 35ch;      /* Concepto */
+    width: 35ch;
 }
+
+/* Ingresos. */
 
 .ingresos-gastos__col_3 {
-    width: 12ch;      /* Ingresos */
+    width: 12ch;
 }
 
-/* Anchuras para columnas de gastos */
+/* Anchuras para columnas de gastos. Comunidad. Las clases col_4 a col_14 se
+   generan dinámicamente. */
 
-.ingresos-gastos__col_4 { width: 13ch; }    /* Comunidad */
-.ingresos-gastos__col_5 { width: 10ch; }    /* Formalización de contratos  */
-.ingresos-gastos__col_6 { width: 10ch; }    /* */
-.ingresos-gastos__col_7 { width: 10ch; }    /* */
-.ingresos-gastos__col_8 { width: 10ch; }    /* */
-.ingresos-gastos__col_9 { width: 10ch; }    /* */
-.ingresos-gastos__col_10 { width: 10ch; }    /* */
-.ingresos-gastos__col_11 { width: 10ch; }    /* */
-.ingresos-gastos__col_12 { width: 10ch; }    /* */
-.ingresos-gastos__col_13 { width: 10ch; }    /* */
-.ingresos-gastos__col_14 { width: 10ch; }    /* */
+.ingresos-gastos__col_4 {
+    width: 13ch;
+}
 
-/*
- * Anchuras de IVA y Retención.
- * Se identifican mediante clases específicas porque
- * su posición cambia con el número de categorías.
- */
+/* Formalización de contratos. */
+
+.ingresos-gastos__col_5 {
+    width: 10ch;
+}
+
+.ingresos-gastos__col_6 {
+    width: 10ch;
+}
+
+.ingresos-gastos__col_7 {
+    width: 10ch;
+}
+
+.ingresos-gastos__col_8 {
+    width: 10ch;
+}
+
+.ingresos-gastos__col_9 {
+    width: 10ch;
+}
+
+.ingresos-gastos__col_10 {
+    width: 10ch;
+}
+
+.ingresos-gastos__col_11 {
+    width: 10ch;
+}
+
+.ingresos-gastos__col_12 {
+    width: 10ch;
+}
+
+.ingresos-gastos__col_13 {
+    width: 10ch;
+}
+
+.ingresos-gastos__col_14 {
+    width: 10ch;
+}
+
+/* IVA y retención: clases específicas porque su posición cambia con el número
+   de categorías. */
 
 .ingresos-gastos__col-iva,
 .ingresos-gastos__col-retencion {
     width: 12ch;
 }
 
-/* ----------------------------------------------------------
-   Cabeceras
-   ---------------------------------------------------------- */
+/* Cabeceras. */
 
 .ingresos-gastos__tabla thead th {
     height: 4.5rem;
     background-color: #ddd;
-
     vertical-align: bottom;
     text-align: center;
-
     white-space: normal;
     overflow-wrap: anywhere;
     word-break: normal;
     hyphens: auto;
-
     line-height: 1.2;
 }
 
@@ -1398,9 +1744,7 @@ fieldset {
     text-align: left;
 }
 
-/* ----------------------------------------------------------
-   Filas de apuntes
-   ---------------------------------------------------------- */
+/* Filas de apuntes. */
 
 .ingresos-gastos__fecha {
     white-space: nowrap;
@@ -1415,18 +1759,14 @@ fieldset {
     white-space: nowrap;
 }
 
-/* ----------------------------------------------------------
-   Filas de totales
-   ---------------------------------------------------------- */
+/* Filas de totales. */
 
 .ingresos-gastos__fila-total {
     background-color: #eee;
     font-weight: bold;
 }
 
-/* ----------------------------------------------------------
-   Resumen de cada trimestre y del año
-   ---------------------------------------------------------- */
+/* Resumen de cada trimestre y del año. */
 
 .ingresos-gastos__resumen {
     margin-top: 0.75rem;
@@ -1457,9 +1797,7 @@ fieldset {
     margin-top: 2rem;
 }
 
-/* ----------------------------------------------------------
-   Impresión
-   ---------------------------------------------------------- */
+/* Impresión. */
 
 @media print {
     @page {
@@ -1472,10 +1810,6 @@ fieldset {
     }
 
     .ingresos-gastos__tabla {
-        /*
-         * Respetamos las proporciones de las columnas,
-         * pero ajustamos la tabla al papel.
-         */
         width: 100%;
         min-width: 0;
         font-size: 7pt;
@@ -1498,479 +1832,4 @@ fieldset {
     .ingresos-gastos__resumen {
         break-inside: avoid;
     }
-}
-
-
-/* Pantalla de relaciones contables */
-
-.relaciones-previsto {
-    margin: 1rem 0;
-    padding: 0.75rem 1rem;
-    border: 1px solid #bbb;
-    border-radius: 6px;
-    background-color: #fff;
-}
-
-.relaciones-previsto h3 {
-    margin-top: 0;
-    margin-bottom: 0.5rem;
-}
-
-.relaciones-previsto h4 {
-    margin-bottom: 0.5rem;
-}
-
-.relaciones-previsto p {
-    margin: 0.5rem 0;
-}
-
-.relaciones-previsto a {
-    display: inline-block;
-    margin: 0.25rem 0.75rem 0.25rem 0;
-}
-
-.relaciones-origen,
-.relaciones-factura {
-    margin: 0.5rem 0 1rem;
-    padding: 0.75rem 1rem;
-    border: 1px solid #bbb;
-    border-radius: 6px;
-    background-color: #fff;
-}
-
-.relaciones-accion-inline {
-    display: inline;
-}
-
-.relaciones-enlace-accion {
-    display: inline;
-    width: auto;
-    min-width: 0;
-    margin: 0 0 0 0.5rem;
-    padding: 0;
-    border: 0;
-    background: none;
-    color: #0000ee;
-    text-decoration: underline;
-    cursor: pointer;
-    font: inherit;
-}
-
-
-/* Formulario de apuntes contables */
-
-.formulario-apunte {
-    max-width: 1000px;
-}
-
-/* Distribución compacta del formulario */
-
-.formulario-apunte p {
-    margin: 0.35rem 0;
-}
-
-.formulario-apunte input:not([type="radio"]):not([type="checkbox"]),
-.formulario-apunte select {
-    padding: 0.25rem 0.4rem;
-}
-
-.formulario-apunte fieldset {
-    min-width: 0;
-    margin: 0.5rem 0;
-    padding: 0.35rem 0.75rem 0.5rem;
-}
-
-.formulario-apunte .form-fila {
-    gap: 0.35rem 1rem;
-    margin: 0.35rem 0;
-}
-
-.formulario-apunte .form-fila .form-field {
-    margin: 0;
-}
-
-.formulario-apunte__ayuda {
-    font-size: 0.9em;
-}
-
-/* Opciones de tratamiento en una línea */
-
-.formulario-apunte__tratamiento > p {
-    display: inline-block;
-    margin: 0.15rem 1.25rem 0.15rem 0;
-}
-
-/* Importes en una línea, con etiquetas superiores */
-
-.formulario-apunte__importes .form-field {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.2rem;
-}
-
-/* Mayor anchura para el formato alternativo del período */
-
-.formulario-apunte #periodo_desde {
-    width: 23ch;
-}
-
-/* Restricciones de edición */
-
-.formulario-apunte__restricciones {
-    margin-bottom: 1.5rem;
-    padding: 0.75rem 1rem;
-    border: 1px solid #ccc;
-    background-color: #eee;
-}
-
-.formulario-apunte__restricciones-titulo {
-    margin: 0 0 0.5rem;
-    font-weight: bold;
-}
-
-.formulario-apunte__restricciones-mensaje {
-    margin: 0.25rem 0;
-}
-
-/* Campos protegidos */
-
-.formulario-apunte input[readonly],
-.formulario-apunte select:disabled {
-    background-color: #e8e8e8;
-    color: #444;
-    border: 1px solid #aaa;
-    cursor: not-allowed;
-    opacity: 1;
-}
-
-.formulario-apunte__tratamiento label:has(input:disabled) {
-    color: #777;
-    cursor: not-allowed;
-}
-
-/* Anchuras de campos */
-
-.formulario-apunte__inmueble {
-    width: 45ch;
-}
-
-.formulario-apunte__clasificacion {
-    width: 40ch;
-}
-
-.formulario-apunte__concepto,
-.formulario-apunte__documento {
-    width: 65ch;
-}
-
-.formulario-apunte__computo-periodo {
-    width: 28ch;
-    min-width: 0;
-}
-
-.formulario-apunte__tercero {
-    width: 45ch;
-}
-
-.formulario-apunte__nif {
-    width: 14ch;
-    min-width: 0;
-}
-
-.formulario-apunte__referencia {
-    width: 25ch;
-    min-width: 0;
-}
-
-.formulario-apunte .campo-importe {
-    text-align: right;
-}
-
-.formulario-apunte__total {
-    font-weight: bold;
-}
-
-/* Acciones */
-
-.formulario-apunte .formulario-apunte__acciones {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 1rem;
-    margin-top: 0.75rem;
-}
-
-
-/* ==========================================================
-   Formulario de contratos
-   ========================================================== */
-
-.formulario-contrato {
-    max-width: 1000px;
-}
-
-/* Distribución compacta */
-
-.formulario-contrato__titulo {
-    margin-bottom: 0.5rem;
-}
-
-.formulario-contrato__nota-obligatorios {
-    margin: 0 0 0.75rem;
-    font-size: 0.9em;
-}
-
-.formulario-contrato p {
-    margin: 0.35rem 0;
-}
-
-.formulario-contrato input:not([type="checkbox"]):not([type="hidden"]),
-.formulario-contrato select {
-    padding: 0.25rem 0.4rem;
-}
-
-.formulario-contrato fieldset {
-    min-width: 0;
-    margin: 0.5rem 0;
-    padding: 0.35rem 0.75rem 0.5rem;
-}
-
-.formulario-contrato .form-fila {
-    gap: 0.35rem 1rem;
-    margin: 0.35rem 0;
-}
-
-.formulario-contrato .form-fila .form-field {
-    margin: 0;
-}
-
-/* Campos obligatorios */
-
-.formulario-contrato__obligatorio {
-    color: #a00000;
-}
-
-/* Restricciones de edición y advertencias */
-
-.formulario-contrato .formulario-contrato__restricciones {
-    padding: 0.5rem 0.75rem;
-    border: 1px solid #ccc;
-    background-color: #eee;
-}
-
-.formulario-contrato .formulario-contrato__advertencia-gastos {
-    padding: 0.5rem 0.75rem;
-    color: #805000;
-    background-color: #fff5df;
-    border: 1px solid #d8c49b;
-}
-
-.formulario-contrato input[readonly],
-.formulario-contrato select:disabled {
-    background-color: #e8e8e8;
-    color: #444;
-    border: 1px solid #aaa;
-    cursor: not-allowed;
-    opacity: 1;
-}
-
-.formulario-contrato label:has(input:disabled) {
-    color: #777;
-    cursor: not-allowed;
-}
-
-/* Inmueble y destino */
-
-.formulario-contrato__inmueble select {
-    width: 55ch;
-    min-width: 0;
-}
-
-.formulario-contrato__destino input {
-    width: 30ch;
-    min-width: 0;
-}
-
-/* Titulares */
-
-.formulario-contrato__nota-titulares {
-    font-size: 0.9em;
-}
-
-.formulario-contrato__titular-numero {
-    min-width: 5.5rem;
-    white-space: nowrap;
-}
-
-.formulario-contrato__titular-nombre input {
-    width: 50ch;
-    min-width: 0;
-}
-
-.formulario-contrato__titular-nif input {
-    width: 14ch;
-    min-width: 0;
-}
-
-/* Datos de facturación */
-
-.formulario-contrato__direccion input {
-    width: 65ch;
-    min-width: 0;
-}
-
-.formulario-contrato__poblacion input,
-.formulario-contrato__provincia input {
-    width: 24ch;
-    min-width: 0;
-}
-
-.formulario-contrato__concepto input {
-    width: 65ch;
-    min-width: 0;
-}
-
-/* Etiquetas superiores en los campos de localidad */
-
-.formulario-contrato__localidad .form-field {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.2rem;
-}
-
-/* Importes y porcentajes */
-
-.formulario-contrato .campo-importe,
-.formulario-contrato .campo-porcentaje {
-    text-align: right;
-}
-
-/* Revisión de renta */
-
-.formulario-contrato__metodo-revision select {
-    width: 28ch;
-    min-width: 0;
-}
-
-/* Acciones */
-
-.formulario-contrato .formulario-contrato__acciones {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 1rem;
-    margin-top: 0.75rem;
-}
-
-
-/* ==========================================================
-   Formulario de inquilinos
-   ========================================================== */
-
-.formulario-inquilino {
-    max-width: 1000px;
-}
-
-/* Distribución compacta */
-
-.formulario-inquilino__titulo {
-    margin-bottom: 0.5rem;
-}
-
-.formulario-inquilino__nota-obligatorios {
-    margin: 0 0 0.75rem;
-    font-size: 0.9em;
-}
-
-.formulario-inquilino p {
-    margin: 0.35rem 0;
-}
-
-.formulario-inquilino input,
-.formulario-inquilino textarea {
-    padding: 0.25rem 0.4rem;
-}
-
-.formulario-inquilino fieldset {
-    min-width: 0;
-    margin: 0.5rem 0;
-    padding: 0.35rem 0.75rem 0.5rem;
-}
-
-.formulario-inquilino .form-fila {
-    gap: 0.35rem 1rem;
-    margin: 0.35rem 0;
-}
-
-.formulario-inquilino .form-fila .form-field {
-    margin: 0;
-}
-
-/* Identificación */
-
-.formulario-inquilino__nombre input {
-    width: 50ch;
-    min-width: 0;
-}
-
-.formulario-inquilino__nif input {
-    width: 14ch;
-    min-width: 0;
-}
-
-/* Domicilio */
-
-.formulario-inquilino__direccion input {
-    width: 65ch;
-    min-width: 0;
-}
-
-.formulario-inquilino__poblacion input,
-.formulario-inquilino__provincia input {
-    width: 24ch;
-    min-width: 0;
-}
-
-/* Datos de contacto */
-
-.formulario-inquilino__email input {
-    width: 40ch;
-    min-width: 0;
-}
-
-.formulario-inquilino__telefono input {
-    width: 18ch;
-    min-width: 0;
-}
-
-/* Notas */
-
-.formulario-inquilino .formulario-inquilino__notas {
-    align-items: flex-start;
-}
-
-.formulario-inquilino__notas textarea {
-    width: 65ch;
-    min-width: 0;
-    min-height: 3rem;
-    resize: vertical;
-}
-
-/* Acciones */
-
-.formulario-inquilino .formulario-inquilino__acciones {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 1rem;
-    margin-top: 0.75rem;
-}
-
-/* ==========================================================
-   Formulario de inmuebles
-   ========================================================== */
-
-.formulario-inmueble__aviso-codigo {
-    color: #a00000;
-    font-weight: bold;
 }

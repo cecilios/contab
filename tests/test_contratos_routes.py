@@ -5426,9 +5426,10 @@ def test_formulario_contrato_muestra_nota_titulares_y_clases(
         in html
     )
 
-    # El formulario dispone de clases específicas
+    # El formulario dispone de clases comunes y específicas
     # para controlar su presentación desde CSS.
     for clase in (
+        "formulario-compacto",
         "formulario-contrato",
         "formulario-contrato__inmueble",
         "formulario-contrato__titulares",
@@ -5441,12 +5442,12 @@ def test_formulario_contrato_muestra_nota_titulares_y_clases(
         "formulario-contrato__renta",
         "formulario-contrato__revision",
         "formulario-contrato__obligatorio",
-        "formulario-contrato__acciones",
+        "formulario-acciones",
     ):
         assert re.search(
             rf'class="[^"]*\b{re.escape(clase)}\b[^"]*"',
             html,
-        )
+        ), f"No se encuentra la clase {clase}"
 
 
 def test_editar_contrato_conserva_inmueble_inactivo() -> None:
