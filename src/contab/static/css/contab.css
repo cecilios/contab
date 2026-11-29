@@ -16,11 +16,91 @@
    01. Base, cabecera y navegación
    ========================================================== */
 
+/* Paleta semántica. Los valores claros se conservan también al imprimir. */
+:root {
+    color-scheme: light;
+    --color-texto: #222;
+    --color-fondo: #f7f7f7;
+    --color-superficie: #fff;
+    --color-borde-suave: #ccc;
+    --color-error: #a00000;
+    --color-aviso: #805000;
+    --color-fondo-protegido: #e8e8e8;
+    --color-texto-protegido: #444;
+    --color-borde-protegido: #aaa;
+    --color-texto-atenuado: #777;
+    --color-borde-tabla: #999;
+    --color-fondo-cabecera-tabla: #eee;
+    --color-fondo-fila-alterna: #f8f8f8;
+    --color-fondo-aviso: #fff5df;
+    --color-borde-aviso: #d8c49b;
+    --color-fondo-resaltado: #e8e9ea;
+    --color-fondo-revision-abierta: #e8f3f8;
+    --color-fondo-menu-abierto: #eef3f8;
+    --color-enlace: #0000ee;
+    --color-texto-deshabilitado: #888;
+    --color-error-secundario: #a33;
+    --color-texto-secundario: #666;
+    --color-fondo-seleccion: #e6f2e6;
+    --color-fondo-diferencia: #fff6e7;
+    --color-borde-panel: #bbb;
+    --color-texto-nota: #555;
+    --color-fondo-cabecera-destacada: #ddd;
+    --color-borde-separador: #666;
+    --color-borde-total: #777;
+    --color-enlace-visitado: #551a8b;
+}
+
+@media screen {
+    :root[data-tema="oscuro"] {
+        color-scheme: dark;
+        --color-texto: #e4e4e4;
+        --color-fondo: #181a1b;
+        --color-superficie: #242628;
+        --color-borde-suave: #55595d;
+        --color-error: #ff8585;
+        --color-aviso: #e8bd70;
+        --color-fondo-protegido: #34373a;
+        --color-texto-protegido: #d1d1d1;
+        --color-borde-protegido: #676b70;
+        --color-texto-atenuado: #b0b4b8;
+        --color-borde-tabla: #64686d;
+        --color-fondo-cabecera-tabla: #303336;
+        --color-fondo-fila-alterna: #202224;
+        --color-fondo-aviso: #3b3020;
+        --color-borde-aviso: #80653a;
+        --color-fondo-resaltado: #36393c;
+        --color-fondo-revision-abierta: #263b49;
+        --color-fondo-menu-abierto: #293b4b;
+        --color-enlace: #8ab4f8;
+        --color-texto-deshabilitado: #a3a6aa;
+        --color-error-secundario: #ff9999;
+        --color-texto-secundario: #b8bdc2;
+        --color-fondo-seleccion: #263e30;
+        --color-fondo-diferencia: #3b3020;
+        --color-borde-panel: #5d6166;
+        --color-texto-nota: #c0c4c8;
+        --color-fondo-cabecera-destacada: #383c40;
+        --color-borde-separador: #888d92;
+        --color-borde-total: #858a90;
+        --color-enlace-visitado: #c7a6f2;
+    }
+
+    /* En claro se mantienen los enlaces nativos del navegador. */
+    :root[data-tema="oscuro"] a:link {
+        color: var(--color-enlace);
+    }
+
+    :root[data-tema="oscuro"] a:visited {
+        color: var(--color-enlace-visitado);
+    }
+}
+
 body {
     font-family: sans-serif;
     margin: 0;
-    color: #222;
-    background: #f7f7f7;
+    color: var(--color-texto);
+    background: var(--color-fondo);
 }
 
 /* Impresión. */
@@ -33,8 +113,42 @@ body {
 
 .site-header {
     padding: 1rem 2rem;
-    background: #fff;
-    border-bottom: 1px solid #ccc;
+    background: var(--color-superficie);
+    border-bottom: 1px solid var(--color-borde-suave);
+}
+
+/* Selector de tema: no modifica la distribución de la navegación. */
+.selector-tema {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    vertical-align: middle;
+    width: 1.8rem;
+    height: 1.8rem;
+    margin-left: 0.5rem;
+    padding: 0;
+    border: 1px solid var(--color-borde-suave);
+    border-radius: 0.3rem;
+    background: var(--color-superficie);
+    color: var(--color-texto);
+    cursor: pointer;
+}
+
+.selector-tema[hidden] {
+    display: none;
+}
+
+.selector-tema:hover {
+    background: var(--color-fondo-resaltado);
+}
+
+.selector-tema svg {
+    width: 1.1rem;
+    height: 1.1rem;
+}
+
+.selector-tema svg[hidden] {
+    display: none;
 }
 
 .site-header a {
@@ -75,12 +189,12 @@ button {
 
 .error,
 .formulario-inmueble__aviso-codigo {
-    color: #a00000;
+    color: var(--color-error);
     font-weight: bold;
 }
 
 .warning {
-    color: #805000;
+    color: var(--color-aviso);
     font-weight: bold;
 }
 
@@ -316,15 +430,15 @@ fieldset {
 
 .formulario-compacto input[readonly],
 .formulario-compacto select:disabled {
-    background-color: #e8e8e8;
-    color: #444;
-    border: 1px solid #aaa;
+    background-color: var(--color-fondo-protegido);
+    color: var(--color-texto-protegido);
+    border: 1px solid var(--color-borde-protegido);
     cursor: not-allowed;
     opacity: 1;
 }
 
 .formulario-compacto label:has(input:disabled) {
-    color: #777;
+    color: var(--color-texto-atenuado);
     cursor: not-allowed;
 }
 
@@ -386,7 +500,7 @@ fieldset {
 .reembolso-revision td,
 .situacion-contrato__tabla th,
 .situacion-contrato__tabla td {
-    border: 1px solid #999;
+    border: 1px solid var(--color-borde-tabla);
     padding: 0.4rem 0.6rem;
     text-align: left;
     vertical-align: top;
@@ -402,7 +516,7 @@ fieldset {
 .reembolso-revision th,
 .situacion-contrato__tabla th,
 .resumen-contratos__tabla thead th {
-    background-color: #eee;
+    background-color: var(--color-fondo-cabecera-tabla);
 }
 
 .movimientos-bancarios tbody tr:nth-child(even),
@@ -412,7 +526,7 @@ fieldset {
 .apuntes-contables tbody tr:nth-child(even),
 .situacion-contrato__tabla tbody tr:nth-child(even),
 .resumen-contratos__tabla tbody tr:nth-child(even) {
-    background-color: #f8f8f8;
+    background-color: var(--color-fondo-fila-alterna);
 }
 
 /* ==========================================================
@@ -449,8 +563,8 @@ fieldset {
 .formulario-apunte__restricciones {
     margin-bottom: 1.5rem;
     padding: 0.75rem 1rem;
-    border: 1px solid #ccc;
-    background-color: #eee;
+    border: 1px solid var(--color-borde-suave);
+    background-color: var(--color-fondo-cabecera-tabla);
 }
 
 .formulario-apunte__restricciones-titulo {
@@ -502,23 +616,23 @@ fieldset {
 /* Campos obligatorios. */
 
 .formulario-contrato__obligatorio {
-    color: #a00000;
+    color: var(--color-error);
 }
 
 /* Restricciones de edición y advertencias. */
 
 .formulario-contrato .formulario-contrato__restricciones {
     padding: 0.5rem 0.75rem;
-    border: 1px solid #ccc;
-    background-color: #eee;
+    border: 1px solid var(--color-borde-suave);
+    background-color: var(--color-fondo-cabecera-tabla);
 }
 
 .formulario-contrato .formulario-contrato__advertencia-gastos,
 .formulario-compacto .finalizar-contrato__advertencia-gastos {
     padding: 0.5rem 0.75rem;
-    color: #805000;
-    background-color: #fff5df;
-    border: 1px solid #d8c49b;
+    color: var(--color-aviso);
+    background-color: var(--color-fondo-aviso);
+    border: 1px solid var(--color-borde-aviso);
 }
 
 /* Inmueble y destino. */
@@ -610,11 +724,11 @@ fieldset {
    ========================================================== */
 
 .revisiones-renta__fila:hover > .revisiones-renta__celda {
-    background-color: #e8e9ea;
+    background-color: var(--color-fondo-resaltado);
 }
 
 .revisiones-renta__fila:has(.acciones-revision details[open]) > .revisiones-renta__celda {
-    background-color: #e8f3f8;
+    background-color: var(--color-fondo-revision-abierta);
 }
 
 .revisiones-renta__tabla {
@@ -622,7 +736,7 @@ fieldset {
 }
 
 .revisiones-renta__celda {
-    border: 1px solid #ccc;
+    border: 1px solid var(--color-borde-suave);
     padding: 0.4rem 0.6rem;
 }
 
@@ -644,13 +758,13 @@ fieldset {
    global). */
 
 tbody tr:hover {
-    background-color: #e8e9ea;
+    background-color: var(--color-fondo-resaltado);
 }
 
 /* Resaltado de la fila con el menú de acciones abierto. */
 
 tbody tr:has(.acciones-factura details[open]) {
-    background-color: #eef3f8;
+    background-color: var(--color-fondo-menu-abierto);
 }
 
 .acciones-factura {
@@ -676,8 +790,8 @@ tbody tr:has(.acciones-factura details[open]) {
     z-index: 10;
     min-width: 12rem;
     padding: 0.5rem;
-    background: white;
-    border: 1px solid #ccc;
+    background: var(--color-superficie);
+    border: 1px solid var(--color-borde-suave);
 }
 
 .menu-acciones > a,
@@ -702,7 +816,7 @@ tbody tr:has(.acciones-factura details[open]) {
     background: none;
     border: 0;
     font: inherit;
-    color: #0000ee;
+    color: var(--color-enlace);
     text-decoration: underline;
     cursor: pointer;
 }
@@ -733,13 +847,13 @@ tbody tr:has(.acciones-factura details[open]) {
     background: none;
     border: 0;
     padding: 0;
-    color: #0000ee;
+    color: var(--color-enlace);
     text-decoration: underline;
     cursor: pointer;
 }
 
 .facturacion-acciones button:disabled {
-    color: #888;
+    color: var(--color-texto-deshabilitado);
     text-decoration: none;
     cursor: not-allowed;
 }
@@ -923,7 +1037,7 @@ tbody tr:has(.acciones-factura details[open]) {
 /* Aviso de propuestas de factura negativas. */
 
 .factura-aviso-negativo {
-    color: #a33;
+    color: var(--color-error-secundario);
     font-weight: 600;
     margin: 0.5rem 0;
 }
@@ -953,7 +1067,7 @@ tbody tr:has(.acciones-factura details[open]) {
 }
 
 .reembolso-revision tfoot th {
-    border-top: 2px solid #666;
+    border-top: 2px solid var(--color-borde-separador);
 }
 
 .reembolso-texto {
@@ -996,14 +1110,14 @@ tbody tr:has(.acciones-factura details[open]) {
 
 .revision-tabla__columna,
 .revision-celda {
-    border: 1px solid #ccc;
+    border: 1px solid var(--color-borde-suave);
     padding: 0.4rem 0.6rem;
     vertical-align: top;
     text-align: left;
 }
 
 .revision-tabla__columna {
-    background-color: #eee;
+    background-color: var(--color-fondo-cabecera-tabla);
 }
 
 .revision-tabla__columna--importe,
@@ -1016,19 +1130,19 @@ tbody tr:has(.acciones-factura details[open]) {
 
 .revision-tabla__columna--bancario-inicio,
 .revision-celda--bancario-inicio {
-    border-left: 3px solid #666;
+    border-left: 3px solid var(--color-borde-separador);
 }
 
 /* División gruesa entre propuestas. */
 
 .revision-propuesta + .revision-propuesta .revision-propuesta__fila:first-child > .revision-celda {
-    border-top: 3px solid #666;
+    border-top: 3px solid var(--color-borde-separador);
 }
 
 /* Divisiones finas dentro de una propuesta. */
 
 .revision-propuesta__fila + .revision-propuesta__fila > .revision-celda {
-    border-top: 1px solid #ccc;
+    border-top: 1px solid var(--color-borde-suave);
 }
 
 .revision-previsto__concepto,
@@ -1038,7 +1152,7 @@ tbody tr:has(.acciones-factura details[open]) {
 
 .revision-previsto__inmueble {
     margin-top: 0.15rem;
-    color: #666;
+    color: var(--color-texto-secundario);
 }
 
 .revision-propuesta__acciones {
@@ -1089,7 +1203,7 @@ tbody tr:has(.acciones-factura details[open]) {
 }
 
 .revision-manual__fila:has(.revision-manual__casilla:checked) > .revision-celda {
-    background-color: #e6f2e6;
+    background-color: var(--color-fondo-seleccion);
 }
 
 .revision-manual__resumen {
@@ -1100,8 +1214,8 @@ tbody tr:has(.acciones-factura details[open]) {
     gap: 1.5rem;
     margin-top: 1rem;
     padding: 0.8rem;
-    border: 1px solid #ccc;
-    background-color: #eee;
+    border: 1px solid var(--color-borde-suave);
+    background-color: var(--color-fondo-cabecera-tabla);
 }
 
 .revision-manual__total {
@@ -1115,7 +1229,7 @@ tbody tr:has(.acciones-factura details[open]) {
 }
 
 .revision-manual__valor--descuadrado {
-    color: #a00000;
+    color: var(--color-error);
 }
 
 .revision-manual__boton-confirmar {
@@ -1139,19 +1253,19 @@ tbody tr:has(.acciones-factura details[open]) {
     margin-top: 0.15rem;
     font-size: 0.8rem;
     font-weight: normal;
-    color: #666;
+    color: var(--color-texto-secundario);
 }
 
 /* Propuestas automáticas con diferencia de importes. */
 
 .revision-propuesta--diferencia > .revision-propuesta__fila > .revision-celda {
-    background-color: #fff6e7;
+    background-color: var(--color-fondo-diferencia);
 }
 
 .revision-propuesta__diferencia {
     display: block;
     margin-bottom: 0.4rem;
-    color: #805000;
+    color: var(--color-aviso);
     font-weight: 600;
 }
 
@@ -1179,9 +1293,9 @@ tbody tr:has(.acciones-factura details[open]) {
 .relaciones-previsto {
     margin: 1rem 0;
     padding: 0.75rem 1rem;
-    border: 1px solid #bbb;
+    border: 1px solid var(--color-borde-panel);
     border-radius: 6px;
-    background-color: #fff;
+    background-color: var(--color-superficie);
 }
 
 .relaciones-previsto h3 {
@@ -1206,9 +1320,9 @@ tbody tr:has(.acciones-factura details[open]) {
 .relaciones-factura {
     margin: 0.5rem 0 1rem;
     padding: 0.75rem 1rem;
-    border: 1px solid #bbb;
+    border: 1px solid var(--color-borde-panel);
     border-radius: 6px;
-    background-color: #fff;
+    background-color: var(--color-superficie);
 }
 
 .relaciones-accion-inline {
@@ -1223,7 +1337,7 @@ tbody tr:has(.acciones-factura details[open]) {
     padding: 0;
     border: 0;
     background: none;
-    color: #0000ee;
+    color: var(--color-enlace);
     text-decoration: underline;
     cursor: pointer;
     font: inherit;
@@ -1333,7 +1447,7 @@ tbody tr:has(.acciones-factura details[open]) {
 }
 
 .situacion-contrato__fila-vacia {
-    color: #666;
+    color: var(--color-texto-secundario);
 }
 
 /* Totales en una línea, debajo de las tablas. */
@@ -1346,7 +1460,7 @@ tbody tr:has(.acciones-factura details[open]) {
     gap: 2rem;
     margin-top: 1.5rem;
     padding-top: 0.8rem;
-    border-top: 2px solid #777;
+    border-top: 2px solid var(--color-borde-total);
 }
 
 .situacion-contrato__total {
@@ -1410,7 +1524,7 @@ tbody tr:has(.acciones-factura details[open]) {
 
 .resumen-contratos__tabla th,
 .resumen-contratos__tabla td {
-    border: 1px solid #999;
+    border: 1px solid var(--color-borde-tabla);
     padding: 0.5rem 0.7rem;
     text-align: left;
     vertical-align: top;
@@ -1430,7 +1544,7 @@ tbody tr:has(.acciones-factura details[open]) {
 .resumen-contratos__vigencia {
     display: inline;
     margin-left: 0.5rem;
-    color: #555;
+    color: var(--color-texto-nota);
     font-size: 0.9rem;
 }
 
@@ -1439,13 +1553,13 @@ tbody tr:has(.acciones-factura details[open]) {
 }
 
 .resumen-contratos__fila-totales th {
-    border-top: 2px solid #666;
-    background-color: #eee;
+    border-top: 2px solid var(--color-borde-separador);
+    background-color: var(--color-fondo-cabecera-tabla);
     font-weight: bold;
 }
 
 .resumen-contratos__fila-vacia {
-    color: #666;
+    color: var(--color-texto-secundario);
 }
 
 .resumen-contratos__navegacion {
@@ -1521,7 +1635,7 @@ tbody tr:has(.acciones-factura details[open]) {
 
 .iva-resumen__nota {
     margin-bottom: 1.5rem;
-    color: #555;
+    color: var(--color-texto-nota);
 }
 
 .iva-resumen__tabla {
@@ -1539,7 +1653,7 @@ tbody tr:has(.acciones-factura details[open]) {
 
 .iva-resumen__tabla th,
 .iva-resumen__tabla td {
-    border: 1px solid #999;
+    border: 1px solid var(--color-borde-tabla);
     padding: 0.1rem 0.6rem;
     text-align: left;
 }
@@ -1550,11 +1664,11 @@ tbody tr:has(.acciones-factura details[open]) {
 }
 
 .iva-resumen__fila-cabecera th {
-    background-color: #ddd;
+    background-color: var(--color-fondo-cabecera-destacada);
 }
 
 .iva-resumen__fila-total td {
-    background-color: #eee;
+    background-color: var(--color-fondo-cabecera-tabla);
     font-weight: bold;
 }
 
@@ -1644,7 +1758,7 @@ tbody tr:has(.acciones-factura details[open]) {
 .ingresos-gastos__tabla td,
 .ingresos-gastos__resumen th,
 .ingresos-gastos__resumen td {
-    border: 1px solid #999;
+    border: 1px solid var(--color-borde-tabla);
     padding: 0.3rem 0.5rem;
     box-sizing: border-box;
     vertical-align: top;
@@ -1730,7 +1844,7 @@ tbody tr:has(.acciones-factura details[open]) {
 
 .ingresos-gastos__tabla thead th {
     height: 4.5rem;
-    background-color: #ddd;
+    background-color: var(--color-fondo-cabecera-destacada);
     vertical-align: bottom;
     text-align: center;
     white-space: normal;
@@ -1762,7 +1876,7 @@ tbody tr:has(.acciones-factura details[open]) {
 /* Filas de totales. */
 
 .ingresos-gastos__fila-total {
-    background-color: #eee;
+    background-color: var(--color-fondo-cabecera-tabla);
     font-weight: bold;
 }
 
@@ -1774,7 +1888,7 @@ tbody tr:has(.acciones-factura details[open]) {
 }
 
 .ingresos-gastos__resumen thead th {
-    background-color: #ddd;
+    background-color: var(--color-fondo-cabecera-destacada);
     vertical-align: bottom;
 }
 
@@ -1789,7 +1903,7 @@ tbody tr:has(.acciones-factura details[open]) {
 }
 
 .ingresos-gastos__anual {
-    border-top: 2px solid #777;
+    border-top: 2px solid var(--color-borde-total);
     padding-top: 1rem;
 }
 

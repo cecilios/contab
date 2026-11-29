@@ -3,24 +3,48 @@
 <head>
     <meta charset="utf-8">
     <title>{% block title %}Contab{% endblock %}</title>
+    <script src="{{ url_for('static', filename='js/tema.js') }}"></script>
     <link
         rel="stylesheet"
         href="{{ url_for('static', filename='css/contab.css') }}"
     >
 </head>
 <body>
-	<header class="site-header no-imprimir">
-		<div>
+    <header class="site-header no-imprimir">
+        <div>
             <strong>Contab</strong>
             <small>v{{ contab_version }}</small>
 
-			{% if database_name %}
-				<span class="database-info">
-					Base activa:
-					<strong>{{ database_name }}</strong>
-				</span>
+            <button
+                type="button"
+                id="selector-tema"
+                class="selector-tema"
+                title="Cambiar a modo oscuro"
+                aria-label="Cambiar a modo oscuro"
+                hidden
+            >
+                <svg id="tema-luna" viewBox="0 0 24 24"
+                     fill="none" stroke="currentColor" stroke-width="2"
+                     stroke-linecap="round" stroke-linejoin="round"
+                     aria-hidden="true">
+                    <path d="M20.9 13.35A9 9 0 0 1 10.65 3.1 9 9 0 1 0 20.9 13.35Z"/>
+                </svg>
+                <svg id="tema-sol" viewBox="0 0 24 24"
+                     fill="none" stroke="currentColor" stroke-width="2"
+                     stroke-linecap="round" stroke-linejoin="round"
+                     aria-hidden="true" hidden>
+                    <circle cx="12" cy="12" r="4"/>
+                    <path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/>
+                </svg>
+            </button>
 
-				<nav class="main-nav">
+            {% if database_name %}
+                <span class="database-info">
+                    Base activa:
+                    <strong>{{ database_name }}</strong>
+                </span>
+
+                <nav class="main-nav">
                     <a href="{{ url_for('contabilidad.listar_apuntes') }}">
                         Contabilidad
                     </a>
@@ -36,25 +60,25 @@
                     <a href="{{ url_for('informes.indice') }}">
                         Informes
                     </a>
-					<a href="{{ url_for('facturacion.listar_revisiones') }}">
-						Revisiones de renta
-					</a>
-					<a href="{{ url_for('inmuebles.listar_inmuebles') }}">
-						Inmuebles
-					</a>
-					<a href="{{ url_for('inquilinos.listar_inquilinos') }}">
-						Inquilinos
-					</a>
+                    <a href="{{ url_for('facturacion.listar_revisiones') }}">
+                        Revisiones de renta
+                    </a>
+                    <a href="{{ url_for('inmuebles.listar_inmuebles') }}">
+                        Inmuebles
+                    </a>
+                    <a href="{{ url_for('inquilinos.listar_inquilinos') }}">
+                        Inquilinos
+                    </a>
                     <a href="{{ url_for('contratos.listar_contratos') }}">
                         Contratos
                     </a>
-					<a href="{{ url_for('index') }}">
-						Cambiar base de datos
-					</a>
-				</nav>
-			{% endif %}
-		</div>
-	</header>
+                    <a href="{{ url_for('index') }}">
+                        Cambiar base de datos
+                    </a>
+                </nav>
+            {% endif %}
+        </div>
+    </header>
 
     <main class="content">
         {% block content %}{% endblock %}
