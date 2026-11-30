@@ -5538,6 +5538,10 @@ LOCAL-2 | GAS_COMUNIDAD | Comunidad | 64,20
 
     assert "disabled" not in boton
 
+    # Si pueden generarse los apuntes automáticos,
+    # no debe mostrarse ningún mensaje de error.
+    assert 'id="error-apuntes-automaticos"' not in html
+
     # La preparación no guarda apuntes.
     with session_factory() as session:
         assert session.scalars(
@@ -5684,6 +5688,15 @@ GAS_COMUNIDAD = GASTO | Comunidad
 
     assert "disabled" in boton
 
+    # El usuario puede conocer el motivo por el que
+    # no está disponible la generación de apuntes.
+    assert 'id="error-apuntes-automaticos"' in html
+
+    assert (
+        "Ya existe un apunte para LOCAL-1, Comunidad 11/2026."
+        in html
+    )
+
     # El usuario pulsa de nuevo Crear apuntes automáticos.
     segunda = client.post(
         "/facturacion/apuntes-automaticos",
@@ -5789,6 +5802,12 @@ LOCAL-INEXISTENTE | GAS_COMUNIDAD | Comunidad | 64,20
     )[1].split(">", 1)[0]
 
     assert "disabled" in boton
+
+    # La pantalla informa del error de configuración
+    # que impide generar los apuntes automáticos.
+    assert 'id="error-apuntes-automaticos"' in html
+
+    assert "No existe el inmueble LOCAL-INEXISTENTE." in html
 
     with session_factory() as session:
         assert session.scalars(

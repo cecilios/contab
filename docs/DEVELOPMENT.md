@@ -285,6 +285,24 @@ Do not reduce test coverage merely to keep production code small.
 
 When a service already exhaustively tests a validation matrix, higher-level route/UI tests should verify delegation and visible behavior rather than duplicate every lower-level case.
 
+### Reuse common presentation styles
+
+When creating or modifying HTML forms, lists, reports or other screens, review the existing styles in `src/contab/static/css/contab.css` before introducing new CSS rules.
+
+* Prefer existing shared components and CSS classes.
+* Use the common `formulario-compacto` class for data entry and editing forms whenever appropriate.
+* Reuse existing field widths, form layouts, action groups, table styles, warnings and status indicators.
+* Introduce new CSS classes only when strictly necessary to meet a presentation requirement that cannot reasonably be satisfied by existing styles.
+* Avoid duplicating CSS declarations and introducing inline styles.
+* Place new rules in the appropriate section of the common stylesheet.
+* Use existing semantic CSS color variables instead of hardcoded colors, ensuring compatibility with both light and dark themes.
+* Preserve the specific layouts of reports, billing, reimbursements and reconciliation screens whenever their functional requirements justify them.
+* Printed output must remain in light mode, regardless of the selected screen theme. Use the existing `no-imprimir` class for elements that must be excluded from printing.
+
+Specific presentation rules should complement common styles, not duplicate them.
+
+Consistency, simplicity and maintainability take precedence over minor cosmetic differences between screens.
+
 ## Technical architecture
 
 Current stack:
@@ -614,7 +632,7 @@ The current property remains selectable when inactive, but switching to another 
 
 Conditional mandatory-field indicators are updated by JavaScript in the contract form.
 
-Presentation uses dedicated `formulario-contrato__*` and `finalizar-contrato__*` CSS classes without inline styles.
+Presentation uses the shared `formulario-compacto` styles and existing common field and action classes, complemented by `formulario-contrato__*` and `finalizar-contrato__*` classes only where specific presentation requirements justify them. Inline styles are avoided.
 
 ### Tests and schema
 

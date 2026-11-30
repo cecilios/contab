@@ -76,6 +76,16 @@
         <p class="error">{{ error }}</p>
     {% endif %}
 
+    {% if error_apuntes_automaticos %}
+        <p
+            id="error-apuntes-automaticos"
+            class="error no-imprimir"
+        >
+            No pueden crearse los apuntes automáticos:
+            {{ error_apuntes_automaticos }}
+        </p>
+    {% endif %}
+
     <form method="get" class="facturacion-preparacion">
         <label for="periodo">
             Período
