@@ -492,3 +492,174 @@ def test_indice_informes_enlaza_resumen_contratos():
     assert "Resumen económico de contratos" in response.text
     assert 'href="/contratos/resumen"' in response.text
 
+
+
+def test_indice_informes_enlaza_irnr():
+    app = _crear_app_test()
+    client = app.test_client()
+    client.post('/', data={'database': 'test'})
+
+    response = client.get('/informes/')
+
+    assert response.status_code == 200
+    assert 'IRNR. Modelo 210' in response.text
+    assert 'href="/informes/irnr"' in response.text
+
+
+def test_irnr_cabecera_y_valores_iniciales():
+    app = _crear_app_test()
+    client = app.test_client()
+    client.post('/', data={'database': 'test'})
+
+    response = client.get('/informes/irnr')
+
+    assert response.status_code == 200
+    assert 'IRNR. Modelo 210' in response.text
+    assert 'name="anio"' in response.text
+    assert 'name="tipo_gravamen"' in response.text
+    assert 'name="tipo_imputacion"' in response.text
+    assert f'value="{date.today().year}" selected' in response.text
+    assert 'value="2400" selected' in response.text
+    assert 'value="110" selected' in response.text
+    assert 'window.print()' in response.text
+    assert 'name="trimestre"' not in response.text
+    assert 'name="descontar_gastos"' not in response.text
+    assert 'Ejercicio en curso' in response.text
+    assert 'No hay declaraciones' in response.text
+    assert 'Otras rentas inmobiliarias' not in response.text
+
+
+def test_irnr_rechaza_parametros_invalidos():
+    app = _crear_app_test()
+    client = app.test_client()
+    client.post('/', data={'database': 'test'})
+
+    for parametros in (
+        {'anio': 'abc'},
+        {'anio': '2023'},
+        {'anio': str(date.today().year + 1)},
+        {'tipo_gravamen': 'abc'},
+        {'tipo_gravamen': '2500'},
+        {'tipo_imputacion': 'abc'},
+        {'tipo_imputacion': '150'},
+    ):
+        response = client.get('/informes/irnr', query_string=parametros)
+        assert response.status_code == 400, parametros
+
+
+def test_irnr_presenta_bloques_autonomos_y_otras_rentas():
+    from contab.models import ContratoInquilino, DatosFiscalesInmueble, Inquilino
+
+    app = _crear_app_test()
+    session_factory = app.extensions['contab_databases']['test']
+
+    with session_factory() as session:
+        # El usuario registra un piso alquilado once meses a un titular.
+        piso = _crear_inmueble_prueba(
+            referencia='PISO-IRNR', tipo='P', codigo_facturacion='PI',
+            descripcion='Piso', direccion='Calle Mayor, 12',
+            poblacion='Madrid', provincia='Madrid', codigo_postal='28013',
+            ref_catastral='1234567VK4713A0001AB',
+        )
+        contrato = Contrato(
+            inmueble=piso, fecha_inicio=date(2025, 1, 1),
+            fecha_fin=date(2025, 11, 30),
+            fecha_vencimiento=date(2030, 12, 31),
+            genera_factura=False, fecha_inicio_facturacion=date(2025, 1, 1),
+            fianza=0, direccion_facturacion='', poblacion_facturacion='',
+            provincia_facturacion='', concepto_factura='',
+        )
+        contrato.titulares.append(ContratoInquilino(
+            inquilino=Inquilino(nif='12345678Z', nombre='García García, Juan'),
+            orden=1,
+        ))
+        fiscal = DatosFiscalesInmueble(
+            inmueble=piso, ejercicio=2025, valor_catastral=36500000,
+            valor_suelo=10000000, valor_construccion=26500000,
+            amortizacion_aplicada=0,
+        )
+        # Contabiliza el alquiler y un certificado de la comunidad.
+        alquiler = ApunteContable(
+            inmueble=piso, fecha=date(2025, 1, 5), naturaleza='INGRESO',
+            categoria='ING_ALQUILERES', concepto='Alquiler enero',
+            base=100000, iva_importe=0, retencion_importe=0, total=100000,
+            tratamiento='CONTABILIZAR',
+        )
+        otra = ApunteContable(
+            inmueble=piso, fecha=date(2025, 12, 15), naturaleza='INGRESO',
+            categoria='ING_OTRAS_RENTAS', subcategoria='ANTENA_TELEFONIA',
+            concepto='Antena comunitaria', tercero_nombre='Comunidad Mayor',
+            tercero_nif='H12345678', referencia_documento='CERT-2025',
+            base=20000, iva_importe=0, retencion_importe=0, total=20000,
+            tratamiento='CONTABILIZAR',
+        )
+        session.add_all([piso, contrato, fiscal, alquiler, otra])
+        session.commit()
+
+    client = app.test_client()
+    client.post('/', data={'database': 'test'})
+
+    # Consulta el ejercicio cerrado con los dos porcentajes alternativos.
+    response = client.get('/informes/irnr', query_string={
+        'anio': '2025', 'tipo_gravamen': '1900', 'tipo_imputacion': '200',
+    })
+    assert response.status_code == 200
+    html = response.text
+    assert 'value="2025" selected' in html
+    assert 'value="1900" selected' in html
+    assert 'value="200" selected' in html
+    assert 'Ejercicio en curso' not in html
+
+    # Cada declaración contiene por sí sola la identificación del inmueble.
+    bloques = html.split('<article class="irnr-declaracion">')
+    assert len(bloques) == 3
+    alquiler_html, imputada_html = (b.split('</article>', 1)[0] for b in bloques[1:])
+    for bloque in (alquiler_html, imputada_html):
+        assert 'PISO-IRNR' in bloque
+        assert '1234567VK4713A0001AB' in bloque
+        assert 'Calle Mayor, 12' in bloque
+        assert '28013' in bloque
+        assert '2025' in bloque
+    assert '12345678Z' in alquiler_html
+    assert 'García García, Juan' in alquiler_html
+    assert '1.000,00' in alquiler_html
+    assert '190,00' in alquiler_html
+    assert '334' in alquiler_html
+    assert '31/12/2025' in imputada_html
+    assert '365.000,00' in imputada_html
+    assert '620,00' in imputada_html
+    assert '117,80' in imputada_html
+    assert '12345678Z' not in imputada_html
+
+    # Las otras rentas aparecen después de las declaraciones, como información.
+    otras_html = html.split('Otras rentas inmobiliarias', 1)[1]
+    assert 'Antena comunitaria' in otras_html
+    assert 'Comunidad Mayor' in otras_html
+    assert 'H12345678' in otras_html
+    assert 'CERT-2025' in otras_html
+    assert '200,00' in otras_html
+    assert '38,00' in otras_html
+    assert 'certificados' in otras_html
+    assert 'Antena comunitaria' not in alquiler_html
+    assert html.index('Otras rentas inmobiliarias') > html.rindex('</article>')
+
+
+def test_irnr_muestra_aviso_si_falta_valor_catastral():
+    app = _crear_app_test()
+    session_factory = app.extensions['contab_databases']['test']
+    with session_factory() as session:
+        session.add(_crear_inmueble_prueba(
+            referencia='LOCAL-SIN-CATASTRO', tipo='L', codigo_facturacion='LS',
+            descripcion='Local vacío', direccion='Calle Mayor',
+            poblacion='Madrid', provincia='Madrid',
+        ))
+        session.commit()
+
+    client = app.test_client()
+    client.post('/', data={'database': 'test'})
+    response = client.get('/informes/irnr', query_string={'anio': '2025'})
+
+    assert response.status_code == 200
+    assert 'LOCAL-SIN-CATASTRO' in response.text
+    assert 'Falta un valor catastral positivo' in response.text
+    assert 'No calculada' in response.text

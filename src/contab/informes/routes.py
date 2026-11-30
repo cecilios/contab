@@ -17,10 +17,18 @@ from decimal import (
 )
 
 from contab.config import cargar_categorias_contables
-from contab.formato import importe_a_texto
+from contab.formato import (
+    importe_a_texto,
+    porcentaje_a_texto_entrada,
+)
 from contab.informes.xlsx import (
     generar_xlsx_ingresos_gastos,
     generar_xlsx_resumen_iva,
+)
+from contab.informes.irnr import (
+    preparar_rendimientos_irnr,
+    preparar_rentas_imputadas_irnr,
+    preparar_otras_rentas_irnr,
 )
 from contab.context import (
     get_database_name,
@@ -296,4 +304,79 @@ def ingresos_gastos_anuales():
             importe_a_texto=importe_a_texto,
             database_name=get_database_name(),
         )
+
+
+@bp.get("/irnr")
+def irnr():
+    """Consulta el informe anual del modelo 210."""
+
+    anio_actual = date.today().year
+
+    try:
+        anio = int(
+            request.args.get("anio", str(anio_actual))
+        )
+        tipo_gravamen = int(
+            request.args.get("tipo_gravamen", "2400")
+        )
+        tipo_imputacion = int(
+            request.args.get("tipo_imputacion", "110")
+        )
+
+        if not 2024 <= anio <= anio_actual:
+            raise ValueError
+
+        if tipo_gravamen not in (1900, 2400):
+            raise ValueError
+
+        if tipo_imputacion not in (110, 200):
+            raise ValueError
+
+    except ValueError:
+        return "Debe indicar parámetros IRNR válidos.", 400
+
+    session_factory = get_session_factory()
+
+    with session_factory() as session:
+        rendimientos = preparar_rendimientos_irnr(
+            session,
+            anio=anio,
+            tipo_gravamen=tipo_gravamen,
+        )
+
+        imputadas = preparar_rentas_imputadas_irnr(
+            session,
+            anio=anio,
+            tipo_gravamen=tipo_gravamen,
+            tipo_imputacion=tipo_imputacion,
+        )
+
+        otras_rentas = preparar_otras_rentas_irnr(
+            session,
+            anio=anio,
+            tipo_gravamen=tipo_gravamen,
+        )
+
+        declaraciones = sorted(
+            rendimientos + imputadas,
+            key=lambda d: (
+                d.inmueble.referencia,
+                d.tipo_renta == "02",
+            ),
+        )
+
+        return render_template(
+            "informes/irnr.html",
+            anio=anio,
+            anios=range(anio_actual, 2023, -1),
+            ejercicio_en_curso=anio == anio_actual,
+            tipo_gravamen=tipo_gravamen,
+            tipo_imputacion=tipo_imputacion,
+            declaraciones=declaraciones,
+            otras_rentas=otras_rentas,
+            importe_a_texto=importe_a_texto,
+            porcentaje_a_texto_entrada=porcentaje_a_texto_entrada,
+            database_name=get_database_name(),
+        )
+
 

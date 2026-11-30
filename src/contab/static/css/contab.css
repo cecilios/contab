@@ -4,7 +4,7 @@
  * 01–04: estilos generales y componentes compartidos.
  * 05–08: particularidades de los formularios compactos.
  * 09–16: pantallas de gestión.
- * 17–20: informes.
+ * 17–21: informes.
  *
  * Mantener las reglas de impresión y de adaptación a pantalla
  * junto a su módulo, después de las reglas ordinarias.
@@ -246,7 +246,8 @@ button {
 
 /* Anchuras de los campos numéricos y de fecha. */
 
-input.campo-porcentaje {
+input.campo-porcentaje,
+select.campo-porcentaje {
     width: 7ch;
     min-width: 0;
     box-sizing: content-box;
@@ -272,6 +273,12 @@ input.campo-codigo-postal {
 
 /* Anchuras de los selectores. */
 
+input.ch3 {
+    width: 3ch;
+    min-width: 0;
+    box-sizing: content-box;
+}
+
 select.ch15 {
     width: 15ch;
     min-width: 0;
@@ -285,6 +292,12 @@ select.ch25 {
 }
 
 /* Referencia y código de facturación. */
+
+input.campo-ref-catastral {
+    width: 22ch;
+    min-width: 0;
+    box-sizing: content-box;
+}
 
 input.campo-referencia {
     width: 10ch;
@@ -300,7 +313,9 @@ input.campo-codigo-facturacion {
 
 /* Ejercicio fiscal: cuatro cifras más espacio para el selector. */
 
-input.campo-ejercicio {
+input.campo-ejercicio,
+select.campo-ejercicio,
+input.campo-corto {
     width: 8ch;
     min-width: 0;
     box-sizing: content-box;
@@ -433,12 +448,19 @@ fieldset {
     background-color: var(--color-fondo-protegido);
     color: var(--color-texto-protegido);
     border: 1px solid var(--color-borde-protegido);
-    cursor: not-allowed;
     opacity: 1;
 }
 
 .formulario-compacto label:has(input:disabled) {
     color: var(--color-texto-atenuado);
+    cursor: not-allowed;
+}
+
+.formulario-compacto input[readonly] {
+    cursor: text;
+}
+
+.formulario-compacto select:disabled {
     cursor: not-allowed;
 }
 
@@ -1540,14 +1562,6 @@ tbody tr:has(.acciones-factura details[open]) {
     }
 }
 
-/* Impresión. */
-
-@media print {
-    .situacion-contrato__filtros.no-imprimir {
-        display: none;
-    }
-}
-
 /* ==========================================================
    18. Informes: resumen económico de contratos
    ========================================================== */
@@ -1619,10 +1633,6 @@ tbody tr:has(.acciones-factura details[open]) {
 /* Impresión. */
 
 @media print {
-    .resumen-contratos__filtros.no-imprimir {
-        display: none;
-    }
-
     .resumen-contratos__tabla {
         width: 100%;
         table-layout: auto;
@@ -1743,10 +1753,6 @@ tbody tr:has(.acciones-factura details[open]) {
 /* Impresión. */
 
 @media print {
-    .iva-resumen__filtros.no-imprimir {
-        display: none;
-    }
-
     .iva-resumen__tabla {
         font-size: 10pt;
     }
@@ -1994,6 +2000,53 @@ tbody tr:has(.acciones-factura details[open]) {
 
     .ingresos-gastos__fila-total,
     .ingresos-gastos__resumen {
+        break-inside: avoid;
+    }
+}
+
+/* ==========================================================
+   21. Informes: IRNR. Modelo 210
+   ========================================================== */
+
+.irnr-declaracion {
+    margin-bottom: 4.5rem;
+}
+
+.irnr-declaracion h2 {
+    font-size: 1.5rem;
+    border-bottom: 1px solid var(--color-borde-separador);
+    margin: 0 0 1.0rem;
+}
+
+.irnr-otra-renta h3 {
+    font-size: 1.1rem;
+    margin: 0 0 0.4rem;
+}
+
+.irnr-declaracion p,
+.irnr-otra-renta p {
+    margin: 0.2rem 0;
+}
+
+.irnr-aviso {
+    color: var(--color-aviso);
+}
+
+.irnr input[readonly] {
+    background-color: transparent;
+    color: inherit;
+    border-color: var(--color-borde-separador);
+}
+
+/* Impresión. */
+
+@media print {
+    .irnr {
+        font-size: 10pt;
+    }
+
+    .irnr-declaracion,
+    .irnr-otra-renta {
         break-inside: avoid;
     }
 }

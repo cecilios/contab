@@ -91,9 +91,28 @@ At commit time:
 * propose only one or more commit messages;
 * use Spanish infinitive phrases.
 
-Documentation is a state/handoff mechanism, not a changelog.
+### Documentation principles
 
-Update it after meaningful functional blocks or before a significant pause.
+Functional documentation must be concise and user-oriented.
+Describe the application's concepts, available functionality
+and where to access it. Avoid technical details and exhaustive
+descriptions of individual screens or workflows.
+
+DEVELOPMENT.md is a technical handoff intended primarily for
+the development assistant. It complements the functional
+documentation with relevant design decisions, code locations,
+constraints and pitfalls needed to resume development.
+
+Do not duplicate functional documentation or describe details
+that can easily be recovered from the code and tests.
+
+Documentation is not a changelog. Update it after meaningful
+functional blocks.
+
+Do not maintain a roadmap or a list of potential future features.
+The project owner decides what to develop based on actual user needs.
+Document existing functionality, established decisions and relevant
+constraints, not speculative future developments.
 
 ## Product context
 
@@ -1277,8 +1296,12 @@ Implemented reports:
   details for a selected property, with quarterly totals.
 - `IVA. Resumen anual`: quarterly and annual VAT-oriented
   summary across applicable properties.
+- `IRNR. Modelo 210`: annual rental income and imputed
+  property income declarations, with additional rental
+  income shown separately.
 
-Both support HTML display, browser printing and XLSX export.
+All support HTML display and browser printing.
+XLSX export is available for the first two reports.
 
 The income/expense report also supports exporting all properties
 to one workbook, with one worksheet per property.
@@ -1382,6 +1405,40 @@ implemented in `seleccionar_inmuebles_exportacion_iva()`:
 This selection function remains in use despite its historical name.
 It must not be removed with the obsolete CSV/ZIP export code.
 
+### Annual IRNR report
+
+Calculation services: `src/contab/informes/irnr.py`.
+Tests: `tests/test_irnr.py` and `tests/test_informes_routes.py`.
+
+The report is read-only and requires no additional persistence.
+
+Relevant design decisions:
+
+- Annual rental income grouping from 2024 onwards.
+- Ordinary rental income includes independent P/G properties.
+  Commercial rents are excluded under the assumption that
+  withholding fully covers their tax liability.
+- Imputed income considers vacant days in all property types,
+  including inactive properties within their ownership period.
+- Accounting amounts represent the full property. Apply
+  `porcentaje_titular` once, never `porcentaje_derecho`.
+- Occupancy uses actual contract start and end dates, not
+  contractual expiration or billing dates. Acquisition day
+  is included and transmission day excluded.
+- Current-year calculations stop at today's date.
+- Type-T properties use participation-weighted vacant days
+  for their children, without premature rounding. The fiscal
+  treatment of fractional equivalent days requires review.
+- Missing cadastral values and invalid participation totals
+  must produce warnings rather than misleading calculations.
+- No expense deductions are currently implemented.
+- `ING_OTRAS_RENTAS` is shown separately for information.
+  Community certificates and payments on account require
+  review before determining filing obligations.
+
+The HTML report uses compact read-only fields to facilitate
+copying data into the tax return. Reuse shared form styles.
+Keep each declaration together when printing.
 
 ## Bank import and reconciliation
 
@@ -2351,73 +2408,4 @@ Transient editing already handles simple exceptional invoice lines.
 `Eliminar factura`, `Corregir revisión` and reimbursement undo solve cases that are still fully reversible.
 
 Do not stretch them to cases requiring preserved historical effects.
-
-## Known later work
-
-The following items are known but are not current blockers.
-
-### Accounting integrity controls
-
-Continue adding controls only where real use exposes ambiguity or risk.
-
-Likely areas include:
-
-```text
-missing expected recurring entries
-period gaps
-period overlaps
-probable duplicates without strong document identity
-year-end completeness checks
-```
-
-Avoid building a generic audit subsystem prematurely.
-
-### Fiscal reports
-
-Current IVA-oriented reports are implemented.
-
-Future annual reports should be driven by actual IRPF/IRNR preparation requirements.
-
-Preserve detailed accounting data so new groupings can be produced without changing historical entries.
-
-### Invoice annulment and rectification
-
-Future operations need explicit semantics.
-
-#### Anular
-
-Expected direction:
-
-```text
-original invoice remains historical
-invoice number remains consumed
-state becomes ANULADA
-```
-
-Exact accounting and reconciliation effects remain to be designed.
-
-#### Rectificar
-
-Expected direction:
-
-```text
-original invoice remains
-rectifying invoice is created
-relationship between both is preserved
-```
-
-This is also the likely mechanism for corrections after later accounting effects can no longer be safely removed.
-
-### More complex rent revisions
-
-Current revision behavior covers the known real contracts.
-
-Only generalize it if another contract requires different timing, index handling or arrears behavior.
-
-### Invoice document improvements
-
-The current HTML/printing workflow is sufficient.
-
-Further document-generation work should be driven by real use.
-
 

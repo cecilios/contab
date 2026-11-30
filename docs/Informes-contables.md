@@ -13,8 +13,7 @@ Los apuntes se registran una sola vez, con su clasificación contable. Los infor
 
 Desde Informes se elige el informe, el ejercicio y las opciones correspondientes.
 
-Los informes pueden consultarse en pantalla, imprimirse y exportarse a Excel (XLSX). La
-pantalla y el Excel utilizan los mismos datos y criterios contables.
+Los informes pueden consultarse en pantalla e imprimirse. Algunos permiten también exportar los datos a Excel.
 
 Los importes calculados por Contab se exportan como números. Excel puede utilizar fórmulas
 para los totales, pero no se exportan las fórmulas que reproducen repartos o criterios contables.
@@ -155,3 +154,26 @@ fiscal definitivo.
 
 El neto se calcula restando a los ingresos brutos los gastos y la retención real
 o Hacienda estimada. El IVA se muestra por separado y no se descuenta del neto.
+
+
+## Informe: IRNR. Modelo 210
+
+Accesible desde **Informes → IRNR. Modelo 210**.
+
+Proporciona los datos necesarios para preparar las declaraciones
+anuales del IRNR, tanto por rendimientos del alquiler como por
+rentas inmobiliarias imputadas.
+
+Permite seleccionar el ejercicio, el tipo de gravamen y el
+porcentaje de imputación. No contempla actualmente la deducción
+de gastos.
+
+Incluye también información sobre otras rentas inmobiliarias,
+como las atribuidas por comunidades de propietarios.
+
+Para obtener resultados correctos deben estar actualizados
+los datos de propiedad y los valores catastrales de los inmuebles.
+
+El informe puede imprimirse. Los datos del ejercicio en curso
+son provisionales.
+
