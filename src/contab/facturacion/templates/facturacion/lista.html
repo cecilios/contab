@@ -61,29 +61,40 @@
                     value="{{ periodo_texto }}"
                 >
 
-                <button
-                    id="crear-apuntes-automaticos"
-                    type="submit"
-                    {% if error_apuntes_automaticos %}disabled{% endif %}
-                >
-                    Crear apuntes automáticos
-                </button>
+
+                <div class="facturacion-apuntes-automaticos">
+                    <button
+                        id="crear-apuntes-automaticos"
+                        type="submit"
+                        {% if error_apuntes_automaticos %}disabled{% endif %}
+                    >
+                        Crear apuntes automáticos
+                    </button>
+
+                    {% if error_apuntes_automaticos %}
+                        <details id="ayuda-apuntes-automaticos">
+                            <summary
+                                class="facturacion-apuntes-automaticos__icono"
+                                aria-label="Motivo del bloqueo de los apuntes automáticos"
+                                title="Consultar motivo"
+                            >?</summary>
+
+                            <div
+                                id="error-apuntes-automaticos"
+                                class="facturacion-apuntes-automaticos__mensaje"
+                            >
+                                {{ error_apuntes_automaticos }}
+                            </div>
+                        </details>
+                    {% endif %}
+                </div>
+
             </form>
         {% endif %}
     </div>
 
     {% if error %}
         <p class="error">{{ error }}</p>
-    {% endif %}
-
-    {% if error_apuntes_automaticos %}
-        <p
-            id="error-apuntes-automaticos"
-            class="error no-imprimir"
-        >
-            No pueden crearse los apuntes automáticos:
-            {{ error_apuntes_automaticos }}
-        </p>
     {% endif %}
 
     <form method="get" class="facturacion-preparacion">
