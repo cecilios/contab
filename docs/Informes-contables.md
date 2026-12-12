@@ -112,6 +112,37 @@ Para los gastos repercutibles también se consideran las imputaciones guardadas 
 El informe no vuelve a calcular repartos espaciales ni temporales.
 
 
+## Informe: Detalle de ingresos y gastos
+
+Accesible desde **Informes → Detalle de ingresos y gastos**.
+
+Presenta los ingresos y gastos anuales de un inmueble,
+agrupados por categorías y subcategorías del plan contable,
+con sus correspondientes subtotales y totales.
+
+Los importes corresponden a las bases contables, sin IVA
+ni retenciones. El informe termina con el resultado económico
+del ejercicio, obtenido como diferencia entre ingresos y gastos.
+
+Se trata de un informe económico, no de un cálculo del
+rendimiento fiscal.
+
+Opcionalmente, permite mostrar los importes también en
+francos suizos (CHF), introduciendo manualmente el tipo
+de cambio EUR/CHF.
+
+El informe puede imprimirse y exportarse a Excel.
+Si se seleccionan todos los inmuebles, únicamente está
+disponible la exportación, que genera una hoja por inmueble,
+incluidos los inactivos.
+
+El tipo de cambio puede modificarse posteriormente en Excel,
+actualizándose los importes en CHF.
+
+Los totales en CHF se obtienen convirtiendo los correspondientes
+totales en euros, por lo que pueden existir pequeñas diferencias
+de redondeo respecto a la suma de los importes individuales.
+
 
 ## Informe: IVA. Resumen anual
 ------------------------------

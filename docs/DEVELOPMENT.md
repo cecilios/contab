@@ -91,17 +91,32 @@ At commit time:
 * propose only one or more commit messages;
 * use Spanish infinitive phrases.
 
+
 ### Documentation principles
 
-Functional documentation must be concise and user-oriented.
-Describe the application's concepts, available functionality
-and where to access it. Avoid technical details and exhaustive
-descriptions of individual screens or workflows.
+Each type of documentation has a distinct purpose:
 
-DEVELOPMENT.md is a technical handoff intended primarily for
-the development assistant. It complements the functional
-documentation with relevant design decisions, code locations,
-constraints and pitfalls needed to resume development.
+- `PROJECT.md`: project objectives, scope and guiding principles.
+- Functional documentation: application concepts, available
+  functionality, where to access it and relevant user-facing
+  particularities.
+- `DEVELOPMENT.md`: technical handoff intended primarily
+  for the development assistant.
+
+Functional documentation must be brief, clear and easy to read.
+Its purpose is to allow the user to quickly understand what
+the application does and what functionality is available.
+
+It is not an exhaustive user manual. Avoid technical details,
+step-by-step instructions and detailed descriptions of individual
+screens or workflows.
+
+Document only the concepts and particularities that are relevant
+to understanding and using the functionality.
+
+Technical documentation must preserve relevant design decisions,
+code locations, constraints and pitfalls needed to resume
+development.
 
 Do not duplicate functional documentation or describe details
 that can easily be recovered from the code and tests.
@@ -1294,6 +1309,9 @@ Implemented reports:
 
 - `Ingresos y gastos del año`: annual income and expense
   details for a selected property, with quarterly totals.
+- `Detalle de ingresos y gastos`: annual economic detail
+  grouped by accounting categories and subcategories,
+  with optional EUR/CHF conversion.
 - `IVA. Resumen anual`: quarterly and annual VAT-oriented
   summary across applicable properties.
 - `IRNR. Modelo 210`: annual rental income and imputed
@@ -1301,10 +1319,10 @@ Implemented reports:
   income shown separately.
 
 All support HTML display and browser printing.
-XLSX export is available for the first two reports.
+XLSX export is available for the first three reports.
 
-The income/expense report also supports exporting all properties
-to one workbook, with one worksheet per property.
+Both income/expense reports support exporting all properties
+to one workbook, with one independent worksheet per property.
 
 Report preparation is separate from presentation. HTML and XLSX
 reuse the same prepared accounting data; business calculations
@@ -1321,7 +1339,6 @@ Do not introduce a generic reporting framework.
 
 The common accounting semantics are:
 
-```text
 CONTABILIZAR
     → full recorded owner amount
 
@@ -1329,17 +1346,26 @@ FACTURAR
     → full original expense remains an owner expense
     → the later invoice generates a separate income entry
 
-REPERCUTIR
-    → owner expense base = source base
-      - persisted contract-attributed bases
-```
+For `REPERCUTIR`, only the residual owner expense belongs
+to the owner's economic results.
+
+Both income/expense reports omit entries whose residual
+owner base is zero.
+
+Fiscal eligibility and deductibility are determined by
+the specific rules of each fiscal report.
 
 For a distributed entry, the source base is the persisted
 `DistribucionApunte.base`, not the parent's full base.
 
-For `REPERCUTIR`, only the residual owner expense is
-fiscally computable. The income/expense detail report omits
-entries whose residual owner base is zero.
+For `REPERCUTIR`, only the residual owner expense belongs
+to the owner's economic results.
+
+Both income/expense reports omit entries whose residual
+owner base is zero.
+
+Fiscal eligibility and deductibility are determined by
+the specific rules of each fiscal report.
 
 Negative accounting entries retain their nature and category,
 and their signed amounts reduce the corresponding totals.
@@ -1404,6 +1430,292 @@ implemented in `seleccionar_inmuebles_exportacion_iva()`:
 
 This selection function remains in use despite its historical name.
 It must not be removed with the obsolete CSV/ZIP export code.
+
+
+### Detailed income and expense report
+
+The report `Detalle de ingresos y gastos` provides an annual
+economic view of a property based on the accounting plan,
+rather than a specific fiscal classification.
+
+Implementation:
+
+- Accounting preparation:
+  `src/contab/informes/detalle_ingresos_gastos.py`.
+- Web route:
+  `detalle_ingresos_gastos()` in `informes/routes.py`.
+- HTML template:
+  `informes/templates/informes/detalle_ingresos_gastos.html`.
+- XLSX generation:
+  `generar_xlsx_detalle_ingresos_gastos()` in
+  `informes/xlsx.py`.
+- Presentation styles:
+  the dedicated report section in `static/css/contab.css`.
+
+#### Report preparation
+
+The preparation is divided into two functions:
+
+- `preparar_apuntes_detalle_ingresos_gastos()` selects the
+  applicable accounting entries and determines their signed
+  owner amounts.
+- `preparar_detalle_ingresos_gastos()` organizes those entries
+  into the report hierarchy and calculates the totals.
+
+The prepared structure consists of:
+
+    DetalleIngresosGastos
+        BloqueDetalle
+            GrupoDetalle
+                LineaDetalle
+                SubgrupoDetalle
+                    LineaDetalle
+
+Each group, subgroup and block retains its corresponding
+total. The report also contains the final economic result.
+
+The report uses accounting bases, excluding VAT and withholding.
+
+It preserves persisted distributions and contract imputations.
+Negative entries retain their original accounting nature.
+
+The economic result is total income minus total expenses.
+It must not be interpreted as a fiscal taxable base.
+
+The annual income/expense report and the detailed income/expense
+report currently use equivalent owner-amount criteria, but
+retain independent report preparation functions.
+
+Small accounting operations may be shared when their semantics
+are genuinely identical.
+
+Do not force different reports to share selection,
+classification or amount-calculation policies.
+
+Future fiscal reports may require different classifications,
+eligibility criteria, depreciation calculations or entries
+from previous accounting years.
+
+Introduce shared abstractions only when concrete implemented
+reports demonstrate the need.
+
+#### Accounting hierarchy
+
+Groups correspond to accounting categories and subgroups
+correspond to their subcategories.
+
+Numeric accounting codes determine the presentation order.
+
+Subgroup codes are composed from the category code and its
+relative subcategory code.
+
+Accounting entries continue to store the stable mnemonic
+category and subcategory identifiers, not their presentation
+codes.
+
+Direct group entries appear before the subgroups.
+
+Within each group or subgroup, entries are ordered by date
+and accounting-entry identifier.
+
+Inactive categories and subcategories remain valid for
+historical entries.
+
+Empty groups and subgroups are omitted. Groups containing
+entries with a zero net amount are retained.
+
+Undefined categories, undefined subcategories and
+inconsistencies between entry nature and category nature
+are reported as errors rather than silently ignored.
+
+#### Monetary conversion
+
+EUR remains the accounting currency.
+
+All prepared accounting amounts are expressed as integer cents.
+
+Optional conversion to CHF is a presentation operation and
+does not modify or persist accounting data.
+
+Reusable monetary functions:
+
+- `texto_a_tipo_cambio()` in `contab/formato.py` parses a
+  strictly positive decimal exchange rate using a comma
+  as the decimal separator.
+- `convertir_importe()` in `contab/calculos.py` converts
+  integer-cent amounts using `Decimal` and `ROUND_HALF_UP`.
+- `tipo_cambio_inverso()` in `contab/calculos.py` calculates
+  the reciprocal exchange rate rounded to four decimals.
+
+The exchange rate represents CHF per EUR.
+
+Each displayed CHF amount is converted independently from
+its corresponding EUR amount.
+
+Subtotals, group totals, block totals and the economic
+result are calculated in EUR before conversion.
+
+Do not calculate CHF totals by adding previously rounded
+CHF detail amounts.
+
+Small differences between the sum of displayed CHF amounts
+and their corresponding total are therefore intentional.
+
+Exchange rates are entered manually for each consultation.
+They are not persisted or obtained from external services.
+
+#### Property selection and consultation
+
+The report uses a single GET route for HTML and XLSX:
+
+    /informes/detalle-ingresos-gastos
+
+Supported query parameters:
+
+- `anio`
+- `inmueble_id`
+- `mostrar_chf`
+- `tipo_cambio`
+- `exportar`
+
+XLSX export is requested through `exportar=xlsx`.
+
+The special property selection `todos` produces an
+informational message when consulted in HTML.
+
+Actual report preparation for all properties is deferred
+until XLSX export is requested.
+
+All properties are eligible, including inactive properties,
+type-T parents, their children and properties without
+accounting activity during the selected year.
+
+Printing and export actions are offered after consultation.
+
+The export URL retains the parameters of the completed
+consultation, rather than the current editable form values.
+
+Client-side JavaScript temporarily disables printing and
+export when the effective form parameters differ from
+the consulted parameters.
+
+Restoring the original parameters enables the actions again.
+
+No consultation state is stored in the database or Flask session.
+The export route remains independently callable and validates
+its own parameters.
+
+An export reproduces the selected report parameters using
+current accounting data. It is not a persisted report snapshot.
+
+#### XLSX generation
+
+The XLSX generator consumes the same prepared report
+structure as the HTML template.
+
+It does not repeat accounting selection, distribution
+or contract-attribution calculations.
+
+Each property has an independent worksheet.
+
+Reuse `_nombre_hoja_inmueble()` for valid and unique worksheet
+names and `_texto_excel()` for accounting text that could
+otherwise be interpreted as an Excel formula.
+
+The detail columns are:
+
+    Date | Concept | EUR
+
+or:
+
+    Date | Concept | EUR | CHF
+
+Dates and EUR amounts are written as native spreadsheet
+values, not formatted text.
+
+EUR subtotal and total formulas reference only their
+immediate components:
+
+- subgroup totals reference their detail rows;
+- group totals reference direct detail rows and subgroup totals;
+- block totals reference group totals;
+- the economic result subtracts the expense block total
+  from the income block total.
+
+This avoids double-counting intermediate totals.
+
+Monetary total formulas are rounded to two decimal places.
+
+When CHF conversion is enabled, each worksheet contains:
+
+- `C3`: editable direct exchange rate;
+- `C4`: reciprocal exchange rate formula.
+
+CHF formulas reference the corresponding EUR cell and
+the absolute exchange-rate reference `$C$3`.
+
+Every CHF total is converted directly from its EUR total.
+
+Exchange-rate changes in one worksheet do not affect
+the other worksheets.
+
+Spreadsheet numeric precision and regional number formatting
+depend on the spreadsheet application. Do not convert numeric
+amounts into text merely to enforce decimal separators.
+
+The workbook is generated in memory and requires no
+temporary server files.
+
+#### Presentation and printing
+
+The HTML and XLSX representations preserve the same
+economic hierarchy and totals.
+
+Both support A4 portrait printing.
+
+XLSX printing fits the report to one page horizontally
+without restricting the number of vertical pages.
+
+Column headings are repeated on printed pages.
+
+Visual spacing distinguishes consecutive subgroups,
+groups and the main report blocks.
+
+The XLSX report uses Liberation Sans, numeric amount
+formatting, indentation and emphasized subtotal and total rows.
+
+Presentation adjustments must not change the accounting
+values or formula dependencies.
+
+#### Tests
+
+The implementation is covered by:
+
+- `tests/test_detalle_ingresos_gastos.py`:
+  economic selection, grouping, ordering and totals.
+- `tests/test_formato.py`:
+  exchange-rate parsing and validation.
+- `tests/test_calculos.py`:
+  monetary conversion and rounding.
+- `tests/test_informes_routes.py`:
+  HTML consultation, validation, property selection
+  and XLSX download integration.
+- `tests/test_informes_xlsx.py`:
+  workbook structure, native cell types, formula dependencies,
+  exchange-rate references and presentation settings.
+
+`openpyxl` reads and writes spreadsheet formulas but does
+not evaluate them.
+
+Automated tests verify formula construction and references.
+Actual recalculation and print layout must also be checked
+in a spreadsheet application.
+
+Browser interaction and responsive layout are checked
+manually without introducing additional browser automation
+dependencies.
+
+
 
 ### Annual IRNR report
 

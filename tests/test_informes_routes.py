@@ -1,10 +1,19 @@
 """Pruebas de las rutas web del módulo de informes."""
 
+import pytest
+import re
+
 from datetime import date
+from html import unescape
 from io import BytesIO
+from openpyxl import load_workbook
+from urllib.parse import parse_qs, urlsplit
 
 from contab.app import create_app
-from contab.config import CategoriaContable
+from contab.config import (
+    CategoriaContable,
+    SubcategoriaContable,
+)
 from contab.database import Base
 from contab.models import (
     ApunteContable,
@@ -51,8 +60,374 @@ def _crear_inmueble_prueba(**datos) -> Inmueble:
     return Inmueble(**{**propiedad, **datos})
 
 
+def _crear_categorias_detalle() -> dict[str, CategoriaContable]:
+    """Construye el plan contable para las pruebas del detalle."""
+
+    return {
+        "GAS_TRIBUTOS": CategoriaContable(
+            codigo="GAS_TRIBUTOS",
+            codigo_contable="07",
+            naturaleza="GASTO",
+            nombre="Tributos y tasas",
+            activa=True,
+            subcategorias=(
+                SubcategoriaContable(
+                    codigo="TRU",
+                    codigo_contable="02",
+                    nombre="Tasa de residuos",
+                ),
+                SubcategoriaContable(
+                    codigo="IBI",
+                    codigo_contable="01",
+                    nombre="Impuesto sobre Bienes Inmuebles",
+                ),
+            ),
+        ),
+        "ING_ALQUILERES": CategoriaContable(
+            codigo="ING_ALQUILERES",
+            codigo_contable="00",
+            naturaleza="INGRESO",
+            nombre="Alquileres",
+            activa=True,
+            subcategorias=(),
+        ),
+        "GAS_COMUNIDAD": CategoriaContable(
+            codigo="GAS_COMUNIDAD",
+            codigo_contable="02",
+            naturaleza="GASTO",
+            nombre="Comunidad",
+            activa=True,
+            subcategorias=(),
+        ),
+    }
+
+
+def _extraer_filas_detalle(html: str) -> list[list[str]]:
+    """Extrae el contenido textual de las filas de una tabla HTML."""
+
+    filas = []
+
+    for fila in re.findall(
+        r"<tr\b[^>]*>(.*?)</tr>",
+        html,
+        flags=re.DOTALL,
+    ):
+        celdas = re.findall(
+            r"<t[dh]\b[^>]*>(.*?)</t[dh]>",
+            fila,
+            flags=re.DOTALL,
+        )
+
+        filas.append([
+            " ".join(
+                re.sub(r"<[^>]+>", "", celda).split()
+            )
+            for celda in celdas
+        ])
+
+    return filas
+
+
+def _fila_exportacion_detalle(
+    hoja,
+    concepto: str,
+) -> int:
+    """Localiza una fila por su concepto o etiqueta."""
+
+    filas = [
+        fila[0].row
+        for fila in hoja.iter_rows(
+            min_col=1,
+            max_col=2,
+        )
+        if any(
+            celda.value == concepto
+            for celda in fila
+        )
+    ]
+
+    assert len(filas) == 1
+
+    return filas[0]
+
+
+def _extraer_enlace_exportacion_detalle(
+    html: str,
+) -> str | None:
+    """Obtiene el enlace de exportación del informe consultado."""
+
+    for enlace in re.findall(
+        r'<a\b[^>]*\bhref="([^"]+)"[^>]*>',
+        html,
+    ):
+        enlace = unescape(enlace)
+        partes = urlsplit(enlace)
+
+        if partes.path != "/informes/detalle-ingresos-gastos":
+            continue
+
+        parametros = parse_qs(partes.query)
+
+        if parametros.get("exportar") == ["xlsx"]:
+            return enlace
+
+    return None
+
+
+@pytest.fixture
+def consulta_detalle_chf(monkeypatch):
+    """Prepara una contabilidad para las pruebas de conversión."""
+
+    app = _crear_app_test()
+
+    session_factory = app.extensions[
+        "contab_databases"
+    ]["test"]
+
+    monkeypatch.setattr(
+        "contab.informes.routes.cargar_categorias_contables",
+        _crear_categorias_detalle,
+    )
+
+    with session_factory() as session:
+        # El usuario dispone de un inmueble alquilado.
+        inmueble = _crear_inmueble_prueba(
+            referencia="LOCAL-CHF",
+            tipo="L",
+            codigo_facturacion="LC",
+            descripcion="Local comercial",
+            direccion="Calle Mayor",
+            poblacion="Pontevedra",
+            provincia="Pontevedra",
+        )
+
+        session.add(inmueble)
+
+        datos = [
+            (
+                date(2026, 1, 5),
+                "INGRESO",
+                "ING_ALQUILERES",
+                None,
+                "Alquiler enero",
+                123456,
+            ),
+            (
+                date(2026, 2, 10),
+                "GASTO",
+                "GAS_COMUNIDAD",
+                None,
+                "Comunidad febrero",
+                12000,
+            ),
+            (
+                date(2026, 3, 10),
+                "GASTO",
+                "GAS_TRIBUTOS",
+                "IBI",
+                "Primer recibo IBI",
+                1010,
+            ),
+            (
+                date(2026, 4, 10),
+                "GASTO",
+                "GAS_TRIBUTOS",
+                "IBI",
+                "Segundo recibo IBI",
+                1010,
+            ),
+            (
+                date(2026, 5, 10),
+                "GASTO",
+                "GAS_TRIBUTOS",
+                "IBI",
+                "Tercer recibo IBI",
+                1010,
+            ),
+            (
+                date(2026, 6, 10),
+                "GASTO",
+                "GAS_TRIBUTOS",
+                "TRU",
+                "Devolución tasa de residuos",
+                -2000,
+            ),
+        ]
+
+        # El usuario registra los ingresos, gastos y devoluciones.
+        for (
+            fecha,
+            naturaleza,
+            categoria,
+            subcategoria,
+            concepto,
+            importe,
+        ) in datos:
+            apunte = ApunteContable(
+                inmueble=inmueble,
+                fecha=fecha,
+                naturaleza=naturaleza,
+                categoria=categoria,
+                subcategoria=subcategoria,
+                concepto=concepto,
+                base=abs(importe),
+                iva_importe=0,
+                retencion_importe=0,
+                total=abs(importe),
+                tratamiento="CONTABILIZAR",
+                importe_negativo=importe < 0,
+            )
+
+            session.add(apunte)
+
+        session.commit()
+
+        inmueble_id = inmueble.id
+
+    client = app.test_client()
+    client.post("/", data={"database": "test"})
+
+    parametros = {
+        "anio": 2026,
+        "inmueble_id": inmueble_id,
+    }
+
+    return client, parametros
+
+
+@pytest.fixture
+def consulta_detalle_todos(monkeypatch):
+    """Prepara varios inmuebles para la exportación conjunta."""
+
+    app = _crear_app_test()
+
+    session_factory = app.extensions[
+        "contab_databases"
+    ]["test"]
+
+    monkeypatch.setattr(
+        "contab.informes.routes.cargar_categorias_contables",
+        _crear_categorias_detalle,
+    )
+
+    with session_factory() as session:
+        # El usuario dispone de tres inmuebles,
+        # uno de ellos inactivo.
+        local = _crear_inmueble_prueba(
+            referencia="B-LOCAL",
+            tipo="L",
+            codigo_facturacion="BL",
+            descripcion="Local comercial",
+            direccion="Calle Mayor",
+            poblacion="Pontevedra",
+            provincia="Pontevedra",
+        )
+
+        garaje = _crear_inmueble_prueba(
+            referencia="C-GARAJE",
+            tipo="P",
+            codigo_facturacion="CG",
+            descripcion="Plaza de garaje",
+            direccion="Calle Mayor",
+            poblacion="Pontevedra",
+            provincia="Pontevedra",
+        )
+
+        piso = _crear_inmueble_prueba(
+            referencia="A-PISO",
+            tipo="P",
+            codigo_facturacion="AP",
+            descripcion="Vivienda histórica",
+            direccion="Calle Mayor",
+            poblacion="Pontevedra",
+            provincia="Pontevedra",
+            activo=False,
+        )
+
+        session.add_all([
+            local,
+            garaje,
+            piso,
+        ])
+
+        session.flush()
+
+        datos = [
+            (
+                local,
+                date(2026, 1, 5),
+                "INGRESO",
+                "ING_ALQUILERES",
+                "Alquiler del local",
+                100000,
+            ),
+            (
+                local,
+                date(2026, 2, 10),
+                "GASTO",
+                "GAS_COMUNIDAD",
+                "Comunidad del local",
+                12000,
+            ),
+            (
+                piso,
+                date(2026, 3, 10),
+                "GASTO",
+                "GAS_COMUNIDAD",
+                "Comunidad del piso",
+                15000,
+            ),
+            (
+                local,
+                date(2025, 1, 5),
+                "INGRESO",
+                "ING_ALQUILERES",
+                "Alquiler del ejercicio anterior",
+                90000,
+            ),
+        ]
+
+        # El usuario registra los apuntes de los inmuebles.
+        for (
+            inmueble,
+            fecha,
+            naturaleza,
+            categoria,
+            concepto,
+            importe,
+        ) in datos:
+            apunte = ApunteContable(
+                inmueble=inmueble,
+                fecha=fecha,
+                naturaleza=naturaleza,
+                categoria=categoria,
+                concepto=concepto,
+                base=importe,
+                iva_importe=0,
+                retencion_importe=0,
+                total=importe,
+                tratamiento="CONTABILIZAR",
+            )
+
+            session.add(apunte)
+
+        session.commit()
+
+        identificadores = {
+            inmueble.referencia: inmueble.id
+            for inmueble in (local, garaje, piso)
+        }
+
+    client = app.test_client()
+    client.post("/", data={"database": "test"})
+
+    return client, identificadores
+
+
+
 def test_indice_de_informes() -> None:
     """Comprueba que aparecen los informes vigentes."""
+
     app = _crear_app_test()
     client = app.test_client()
 
@@ -68,6 +443,9 @@ def test_indice_de_informes() -> None:
 
     assert "Ingresos y gastos del año" in response.text
     assert 'href="/informes/ingresos-gastos-anuales"' in response.text
+
+    assert "Detalle de ingresos y gastos" in response.text
+    assert 'href="/informes/detalle-ingresos-gastos"' in response.text
 
     assert "IVA. Resumen anual" in response.text
     assert 'href="/informes/iva-resumen-anual"' in response.text
@@ -663,3 +1041,1951 @@ def test_irnr_muestra_aviso_si_falta_valor_catastral():
     assert 'LOCAL-SIN-CATASTRO' in response.text
     assert 'Falta un valor catastral positivo' in response.text
     assert 'No calculada' in response.text
+
+
+def test_detalle_ingresos_gastos_pantalla_inicial() -> None:
+    """Muestra el formulario sin generar todavía el informe."""
+
+    app = _crear_app_test()
+    client = app.test_client()
+
+    client.post(
+        "/",
+        data={"database": "test"},
+    )
+
+    # El usuario accede al informe desde el índice.
+    response = client.get(
+        "/informes/detalle-ingresos-gastos"
+    )
+
+    assert response.status_code == 200
+    assert response.mimetype == "text/html"
+
+    assert "Detalle de ingresos y gastos" in response.text
+
+    # El ejercicio predeterminado es el actual.
+    assert 'name="anio"' in response.text
+    assert f'value="{date.today().year}"' in response.text
+
+    # Todavía no hay ningún inmueble seleccionado.
+    assert 'name="inmueble_id"' in response.text
+    assert "Seleccione..." in response.text
+    assert "Consultar" in response.text
+
+    # No se ha generado ningún informe que pueda imprimirse.
+    assert "window.print()" not in response.text
+    assert "RESULTADO ECONÓMICO" not in response.text
+
+    assert "Volver a informes" in response.text
+    assert 'href="/informes/"' in response.text
+
+
+def test_detalle_ingresos_gastos_muestra_informe(
+    monkeypatch,
+) -> None:
+    """Presenta los grupos, subgrupos, apuntes y totales."""
+
+    app = _crear_app_test()
+    session_factory = app.extensions[
+        "contab_databases"
+    ]["test"]
+
+    monkeypatch.setattr(
+        "contab.informes.routes.cargar_categorias_contables",
+        _crear_categorias_detalle,
+    )
+
+    with session_factory() as session:
+        # El usuario dispone de un inmueble alquilado.
+        inmueble = _crear_inmueble_prueba(
+            referencia="LOCAL-1",
+            tipo="L",
+            codigo_facturacion="L1",
+            descripcion="Local comercial",
+            direccion="Calle Mayor",
+            poblacion="Pontevedra",
+            provincia="Pontevedra",
+        )
+
+        # Registra un alquiler con IVA y retención.
+        ingreso = ApunteContable(
+            inmueble=inmueble,
+            fecha=date(2026, 1, 5),
+            naturaleza="INGRESO",
+            categoria="ING_ALQUILERES",
+            concepto="Alquiler enero",
+            base=123456,
+            iva_importe=25926,
+            retencion_importe=23457,
+            total=125925,
+            tratamiento="CONTABILIZAR",
+        )
+
+        # Registra un gasto directamente asociado a su categoría.
+        comunidad = ApunteContable(
+            inmueble=inmueble,
+            fecha=date(2026, 2, 10),
+            naturaleza="GASTO",
+            categoria="GAS_COMUNIDAD",
+            concepto="Comunidad febrero",
+            base=12000,
+            iva_importe=0,
+            retencion_importe=0,
+            total=12000,
+            tratamiento="CONTABILIZAR",
+        )
+
+        # Registra dos gastos con subcategorías.
+        ibi = ApunteContable(
+            inmueble=inmueble,
+            fecha=date(2026, 5, 15),
+            naturaleza="GASTO",
+            categoria="GAS_TRIBUTOS",
+            subcategoria="IBI",
+            concepto="Recibo IBI",
+            base=25000,
+            iva_importe=0,
+            retencion_importe=0,
+            total=25000,
+            tratamiento="CONTABILIZAR",
+        )
+
+        residuos = ApunteContable(
+            inmueble=inmueble,
+            fecha=date(2026, 6, 20),
+            naturaleza="GASTO",
+            categoria="GAS_TRIBUTOS",
+            subcategoria="TRU",
+            concepto="Recibo tasa de residuos",
+            base=10000,
+            iva_importe=0,
+            retencion_importe=0,
+            total=10000,
+            tratamiento="CONTABILIZAR",
+        )
+
+        # Recibe una devolución parcial de la tasa.
+        devolucion = ApunteContable(
+            inmueble=inmueble,
+            fecha=date(2026, 7, 10),
+            naturaleza="GASTO",
+            categoria="GAS_TRIBUTOS",
+            subcategoria="TRU",
+            concepto="Devolución tasa de residuos",
+            base=2500,
+            iva_importe=0,
+            retencion_importe=0,
+            total=2500,
+            tratamiento="CONTABILIZAR",
+            importe_negativo=True,
+        )
+
+        session.add_all([
+            inmueble,
+            ingreso,
+            comunidad,
+            ibi,
+            residuos,
+            devolucion,
+        ])
+        session.commit()
+
+        inmueble_id = inmueble.id
+
+    client = app.test_client()
+    client.post("/", data={"database": "test"})
+
+    # El usuario selecciona el inmueble y el ejercicio.
+    response = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string={
+            "inmueble_id": inmueble_id,
+            "anio": 2026,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.mimetype == "text/html"
+
+    html = response.text
+
+    # Cabecera identificativa del informe.
+    assert "Detalle de ingresos y gastos del año 2026" in html
+    assert "LOCAL-1" in html
+    assert "Local comercial" in html
+
+    # Columnas del informe.
+    assert "Fecha" in html
+    assert "Concepto" in html
+    assert "EUR" in html
+
+    # Bloques, grupos y subgrupos.
+    assert "INGRESOS" in html
+    assert "GASTOS" in html
+
+    assert "00 — Alquileres" in html
+    assert "02 — Comunidad" in html
+    assert "07 — Tributos y tasas" in html
+
+    assert "07.01 — Impuesto sobre Bienes Inmuebles" in html
+    assert "07.02 — Tasa de residuos" in html
+
+    # Los grupos y subgrupos aparecen ordenados.
+    assert (
+        html.index("00 — Alquileres")
+        < html.index("02 — Comunidad")
+        < html.index("07 — Tributos y tasas")
+    )
+
+    assert (
+        html.index("07.01 — Impuesto sobre Bienes Inmuebles")
+        < html.index("07.02 — Tasa de residuos")
+    )
+
+    # Se muestran los conceptos originales.
+    assert "Alquiler enero" in html
+    assert "Comunidad febrero" in html
+    assert "Recibo IBI" in html
+    assert "Recibo tasa de residuos" in html
+    assert "Devolución tasa de residuos" in html
+
+    # Las fechas utilizan el formato de Contab.
+    assert "05/01/2026" in html
+    assert "10/02/2026" in html
+    assert "15/05/2026" in html
+    assert "20/06/2026" in html
+    assert "10/07/2026" in html
+
+    # Se muestran las bases contables con formato español.
+    assert "1.234,56" in html
+    assert "120,00" in html
+    assert "250,00" in html
+    assert "100,00" in html
+    assert "-25,00" in html
+
+    # No se utilizan el total del documento, IVA ni retención.
+    assert "1.259,25" not in html
+    assert "259,26" not in html
+    assert "234,57" not in html
+
+    # Subtotales de las subcategorías.
+    assert "Subtotal 07.01" in html
+    assert "Subtotal 07.02" in html
+    assert "75,00" in html
+
+    # Totales de las categorías.
+    assert "Total 00" in html
+    assert "Total 02" in html
+    assert "Total 07" in html
+    assert "325,00" in html
+
+    # Totales generales y resultado económico.
+    assert "TOTAL INGRESOS" in html
+    assert "TOTAL GASTOS" in html
+    assert "445,00" in html
+
+    assert "RESULTADO ECONÓMICO" in html
+    assert "789,56" in html
+
+    # El usuario puede imprimir el informe generado.
+    assert "Imprimir" in html
+    assert "window.print()" in html
+
+
+def test_detalle_ingresos_gastos_permite_inmuebles_inactivos(
+    monkeypatch,
+) -> None:
+    """Permite consultar la contabilidad histórica."""
+
+    app = _crear_app_test()
+    session_factory = app.extensions[
+        "contab_databases"
+    ]["test"]
+
+    monkeypatch.setattr(
+        "contab.informes.routes.cargar_categorias_contables",
+        _crear_categorias_detalle,
+    )
+
+    with session_factory() as session:
+        # El usuario dispone de un inmueble activo.
+        activo = _crear_inmueble_prueba(
+            referencia="Z-LOCAL",
+            tipo="L",
+            codigo_facturacion="ZL",
+            descripcion="Local activo",
+            direccion="Dirección local",
+            poblacion="Pontevedra",
+            provincia="Pontevedra",
+            activo=True,
+        )
+
+        # Conserva también un inmueble inactivo.
+        inactivo = _crear_inmueble_prueba(
+            referencia="A-PISO",
+            tipo="P",
+            codigo_facturacion="AP",
+            descripcion="Piso histórico",
+            direccion="Dirección piso",
+            poblacion="Pontevedra",
+            provincia="Pontevedra",
+            activo=False,
+        )
+
+        # El inmueble inactivo conserva apuntes históricos.
+        gasto = ApunteContable(
+            inmueble=inactivo,
+            fecha=date(2025, 3, 10),
+            naturaleza="GASTO",
+            categoria="GAS_COMUNIDAD",
+            concepto="Comunidad histórica",
+            base=12345,
+            iva_importe=0,
+            retencion_importe=0,
+            total=12345,
+            tratamiento="CONTABILIZAR",
+        )
+
+        session.add_all([
+            activo,
+            inactivo,
+            gasto,
+        ])
+        session.commit()
+
+        inactivo_id = inactivo.id
+
+    client = app.test_client()
+    client.post("/", data={"database": "test"})
+
+    # El usuario accede al formulario de selección.
+    inicial = client.get(
+        "/informes/detalle-ingresos-gastos"
+    )
+
+    assert inicial.status_code == 200
+
+    html = inicial.text
+
+    assert "A-PISO" in html
+    assert "Z-LOCAL" in html
+    assert "(inactivo)" in html
+
+    assert html.index("A-PISO") < html.index("Z-LOCAL")
+
+    # El usuario selecciona el inmueble inactivo y su ejercicio.
+    response = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string={
+            "inmueble_id": inactivo_id,
+            "anio": 2025,
+        },
+    )
+
+    assert response.status_code == 200
+
+    assert "Detalle de ingresos y gastos del año 2025" in response.text
+    assert "Piso histórico" in response.text
+    assert "Comunidad histórica" in response.text
+    assert "123,45" in response.text
+    assert "-123,45" in response.text
+
+    assert "window.print()" in response.text
+
+
+def test_detalle_ingresos_gastos_muestra_informe_vacio(
+    monkeypatch,
+) -> None:
+    """Muestra un informe válido cuando no hay apuntes."""
+
+    app = _crear_app_test()
+    session_factory = app.extensions[
+        "contab_databases"
+    ]["test"]
+
+    monkeypatch.setattr(
+        "contab.informes.routes.cargar_categorias_contables",
+        _crear_categorias_detalle,
+    )
+
+    with session_factory() as session:
+        # El usuario dispone de un inmueble sin actividad.
+        inmueble = _crear_inmueble_prueba(
+            referencia="PISO-VACIO",
+            tipo="P",
+            codigo_facturacion="PV",
+            descripcion="Piso sin actividad",
+            direccion="Dirección piso",
+            poblacion="Pontevedra",
+            provincia="Pontevedra",
+        )
+
+        session.add(inmueble)
+        session.commit()
+
+        inmueble_id = inmueble.id
+
+    client = app.test_client()
+    client.post("/", data={"database": "test"})
+
+    # El usuario consulta el ejercicio sin apuntes.
+    response = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string={
+            "inmueble_id": inmueble_id,
+            "anio": 2026,
+        },
+    )
+
+    assert response.status_code == 200
+
+    html = response.text
+
+    assert "Detalle de ingresos y gastos del año 2026" in html
+    assert "PISO-VACIO" in html
+
+    assert "INGRESOS" in html
+    assert "GASTOS" in html
+
+    assert "Sin ingresos en este ejercicio." in html
+    assert "Sin gastos en este ejercicio." in html
+
+    assert "TOTAL INGRESOS" in html
+    assert "TOTAL GASTOS" in html
+    assert "RESULTADO ECONÓMICO" in html
+
+    # No aparecen categorías sin apuntes.
+    assert "00 — Alquileres" not in html
+    assert "02 — Comunidad" not in html
+    assert "07 — Tributos y tasas" not in html
+
+    assert html.count("0,00") >= 3
+
+    # También se permite imprimir un informe vacío.
+    assert "window.print()" in html
+
+
+@pytest.mark.parametrize(
+    "anio",
+    [
+        "",
+        "abc",
+        "2026,5",
+        "2026.5",
+        "0",
+        "-1",
+        "10000",
+    ],
+)
+def test_detalle_ingresos_gastos_rechaza_ejercicio_invalido(
+    anio,
+) -> None:
+    """Rechaza ejercicios que no sean años válidos."""
+
+    app = _crear_app_test()
+    client = app.test_client()
+
+    client.post("/", data={"database": "test"})
+
+    # El usuario introduce un ejercicio incorrecto.
+    response = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string={"anio": anio},
+    )
+
+    assert response.status_code == 400
+    assert "ejercicio válido" in response.text
+
+
+@pytest.mark.parametrize(
+    "inmueble_id",
+    ["abc", "1,5", "1.5", "0", "-1"],
+)
+def test_detalle_ingresos_gastos_rechaza_inmueble_invalido(
+    inmueble_id,
+) -> None:
+    """Rechaza identificadores de inmueble inválidos."""
+
+    app = _crear_app_test()
+    client = app.test_client()
+
+    client.post("/", data={"database": "test"})
+
+    # El usuario introduce una selección incorrecta.
+    response = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string={
+            "inmueble_id": inmueble_id,
+            "anio": 2026,
+        },
+    )
+
+    assert response.status_code == 400
+    assert "inmueble válido" in response.text
+
+
+def test_detalle_ingresos_gastos_rechaza_inmueble_inexistente() -> None:
+    """Devuelve un error si el inmueble no existe."""
+
+    app = _crear_app_test()
+    client = app.test_client()
+
+    client.post("/", data={"database": "test"})
+
+    # El usuario solicita un inmueble que no existe.
+    response = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string={
+            "inmueble_id": 999999,
+            "anio": 2026,
+        },
+    )
+
+    assert response.status_code == 404
+    assert "El inmueble seleccionado no existe." in response.text
+
+
+@pytest.mark.parametrize(
+    ("naturaleza", "categoria", "subcategoria", "identificador"),
+    [
+        (
+            "GASTO",
+            "GAS_DESCONOCIDA",
+            None,
+            "GAS_DESCONOCIDA",
+        ),
+        (
+            "GASTO",
+            "GAS_TRIBUTOS",
+            "DESCONOCIDA",
+            "GAS_TRIBUTOS.DESCONOCIDA",
+        ),
+        (
+            "INGRESO",
+            "GAS_TRIBUTOS",
+            "IBI",
+            "GAS_TRIBUTOS",
+        ),
+    ],
+)
+def test_detalle_ingresos_gastos_informa_clasificacion_invalida(
+    monkeypatch,
+    naturaleza,
+    categoria,
+    subcategoria,
+    identificador,
+) -> None:
+    """Presenta un error descriptivo de clasificación."""
+
+    app = _crear_app_test()
+    session_factory = app.extensions[
+        "contab_databases"
+    ]["test"]
+
+    monkeypatch.setattr(
+        "contab.informes.routes.cargar_categorias_contables",
+        _crear_categorias_detalle,
+    )
+
+    with session_factory() as session:
+        inmueble = _crear_inmueble_prueba(
+            referencia="LOCAL-1",
+            tipo="L",
+            codigo_facturacion="L1",
+            descripcion="Local comercial",
+            direccion="Calle Mayor",
+            poblacion="Pontevedra",
+            provincia="Pontevedra",
+        )
+
+        # Existe un apunte incompatible con el plan contable.
+        apunte = ApunteContable(
+            inmueble=inmueble,
+            fecha=date(2026, 3, 10),
+            naturaleza=naturaleza,
+            categoria=categoria,
+            subcategoria=subcategoria,
+            concepto="Apunte con clasificación incorrecta",
+            base=10000,
+            iva_importe=0,
+            retencion_importe=0,
+            total=10000,
+            tratamiento="CONTABILIZAR",
+        )
+
+        session.add_all([inmueble, apunte])
+        session.commit()
+
+        inmueble_id = inmueble.id
+        apunte_id = apunte.id
+
+    client = app.test_client()
+    client.post("/", data={"database": "test"})
+
+    # El usuario solicita el informe del inmueble.
+    response = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string={
+            "inmueble_id": inmueble_id,
+            "anio": 2026,
+        },
+    )
+
+    assert response.status_code == 400
+
+    # El error permite localizar y corregir el apunte.
+    assert identificador in response.text
+    assert f"apunte {apunte_id}" in response.text.lower()
+
+    # No se genera un informe económicamente incompleto.
+    assert "RESULTADO ECONÓMICO" not in response.text
+
+
+def test_detalle_chf_controles_iniciales(
+    consulta_detalle_chf,
+) -> None:
+    """La conversión monetaria está desactivada inicialmente."""
+
+    client, _ = consulta_detalle_chf
+
+    # El usuario accede por primera vez al informe.
+    response = client.get(
+        "/informes/detalle-ingresos-gastos"
+    )
+
+    assert response.status_code == 200
+
+    html = response.text
+
+    assert "Mostrar importes en CHF" in html
+    assert "Tipo de cambio 1 EUR =" in html
+
+    casilla = re.search(
+        r'<input\b[^>]*\bname="mostrar_chf"[^>]*>',
+        html,
+    )
+
+    assert casilla is not None
+    assert 'type="checkbox"' in casilla.group()
+    assert 'value="1"' in casilla.group()
+    assert "checked" not in casilla.group()
+
+    campo = re.search(
+        r'<input\b[^>]*\bname="tipo_cambio"[^>]*>',
+        html,
+    )
+
+    assert campo is not None
+    assert 'type="text"' in campo.group()
+    assert 'inputmode="decimal"' in campo.group()
+    assert 'value=""' in campo.group()
+    assert "disabled" in campo.group()
+
+
+def test_detalle_chf_desactivado_conserva_informe_eur(
+    consulta_detalle_chf,
+) -> None:
+    """Mantiene la presentación original cuando no se solicita CHF."""
+
+    client, parametros = consulta_detalle_chf
+
+    # El usuario consulta el informe sin activar la conversión.
+    response = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string=parametros,
+    )
+
+    assert response.status_code == 200
+
+    filas = _extraer_filas_detalle(response.text)
+
+    assert ["Fecha", "Concepto", "EUR"] in filas
+
+    assert [
+        "05/01/2026",
+        "Alquiler enero",
+        "1.234,56",
+    ] in filas
+
+    assert [
+        "Subtotal 07.01 — Impuesto sobre Bienes Inmuebles",
+        "30,30",
+    ] in filas
+
+    assert [
+        "TOTAL INGRESOS",
+        "1.234,56",
+    ] in filas
+
+    assert [
+        "TOTAL GASTOS",
+        "130,30",
+    ] in filas
+
+    assert [
+        "RESULTADO ECONÓMICO",
+        "1.104,26",
+    ] in filas
+
+    assert 'class="detalle-ingresos-gastos__tipos-cambio"' not in response.text
+
+
+@pytest.mark.parametrize(
+    "tipo_cambio",
+    [
+        "0,964",
+        "abc",
+        "0.964",
+        "0",
+        "",
+    ],
+)
+def test_detalle_chf_ignora_cambio_si_esta_desactivado(
+    consulta_detalle_chf,
+    tipo_cambio: str,
+) -> None:
+    """No valida el tipo de cambio si no se solicita CHF."""
+
+    client, parametros = consulta_detalle_chf
+
+    # El usuario consulta el informe sin activar CHF,
+    # aunque haya quedado un valor en el campo del cambio.
+    response = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string={
+            **parametros,
+            "tipo_cambio": tipo_cambio,
+        },
+    )
+
+    assert response.status_code == 200
+
+    filas = _extraer_filas_detalle(response.text)
+
+    assert ["Fecha", "Concepto", "EUR"] in filas
+
+    assert [
+        "RESULTADO ECONÓMICO",
+        "1.104,26",
+    ] in filas
+
+    assert 'class="detalle-ingresos-gastos__tipos-cambio"' not in response.text
+
+
+def test_detalle_chf_muestra_importes_convertidos(
+    consulta_detalle_chf,
+) -> None:
+    """Presenta los importes originales y convertidos."""
+
+    client, parametros = consulta_detalle_chf
+
+    # El usuario activa CHF e introduce el tipo de cambio.
+    response = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string={
+            **parametros,
+            "mostrar_chf": "1",
+            "tipo_cambio": "0,964",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.mimetype == "text/html"
+
+    html = response.text
+    filas = _extraer_filas_detalle(html)
+
+    # La tabla contiene las dos monedas.
+    assert ["Fecha", "Concepto", "EUR", "CHF"] in filas
+
+    # Se muestran los tipos de cambio directo e inverso.
+    texto = " ".join(html.split())
+
+    assert "1 EUR = 0,964 CHF" in texto
+    assert "1 CHF = 1,0373 EUR" in texto
+
+    # Se conserva la selección del usuario.
+    casilla = re.search(
+        r'<input\b[^>]*\bname="mostrar_chf"[^>]*>',
+        html,
+    )
+
+    assert casilla is not None
+    assert "checked" in casilla.group()
+
+    campo = re.search(
+        r'<input\b[^>]*\bname="tipo_cambio"[^>]*>',
+        html,
+    )
+
+    assert campo is not None
+    assert 'value="0,964"' in campo.group()
+    assert "disabled" not in campo.group()
+
+    # Se convierten las líneas individuales de ingresos.
+    assert [
+        "05/01/2026",
+        "Alquiler enero",
+        "1.234,56",
+        "1.190,12",
+    ] in filas
+
+    # Se convierten las líneas directas de gastos.
+    assert [
+        "10/02/2026",
+        "Comunidad febrero",
+        "120,00",
+        "115,68",
+    ] in filas
+
+    # Se convierten las líneas pertenecientes a subgrupos.
+    assert [
+        "10/03/2026",
+        "Primer recibo IBI",
+        "10,10",
+        "9,74",
+    ] in filas
+
+    assert [
+        "10/04/2026",
+        "Segundo recibo IBI",
+        "10,10",
+        "9,74",
+    ] in filas
+
+    assert [
+        "10/05/2026",
+        "Tercer recibo IBI",
+        "10,10",
+        "9,74",
+    ] in filas
+
+    # Se conserva el signo de las devoluciones.
+    assert [
+        "10/06/2026",
+        "Devolución tasa de residuos",
+        "-20,00",
+        "-19,28",
+    ] in filas
+
+    # Se convierten los subtotales de subgrupo.
+    assert [
+        "Subtotal 07.01 — Impuesto sobre Bienes Inmuebles",
+        "30,30",
+        "29,21",
+    ] in filas
+
+    assert [
+        "Subtotal 07.02 — Tasa de residuos",
+        "-20,00",
+        "-19,28",
+    ] in filas
+
+    # Se convierten los totales de grupo.
+    assert [
+        "Total 00 — Alquileres",
+        "1.234,56",
+        "1.190,12",
+    ] in filas
+
+    assert [
+        "Total 02 — Comunidad",
+        "120,00",
+        "115,68",
+    ] in filas
+
+    assert [
+        "Total 07 — Tributos y tasas",
+        "10,30",
+        "9,93",
+    ] in filas
+
+    # Se convierten los totales de bloque.
+    assert [
+        "TOTAL INGRESOS",
+        "1.234,56",
+        "1.190,12",
+    ] in filas
+
+    assert [
+        "TOTAL GASTOS",
+        "130,30",
+        "125,61",
+    ] in filas
+
+    # Se convierte el resultado económico original.
+    assert [
+        "RESULTADO ECONÓMICO",
+        "1.104,26",
+        "1.064,51",
+    ] in filas
+
+    # El usuario puede imprimir el informe en ambas monedas.
+    assert "window.print()" in html
+
+
+def test_detalle_chf_convierte_totales_independientemente(
+    consulta_detalle_chf,
+) -> None:
+    """No suma importes CHF previamente redondeados."""
+
+    client, parametros = consulta_detalle_chf
+
+    # El usuario consulta el informe en ambas monedas.
+    response = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string={
+            **parametros,
+            "mostrar_chf": "1",
+            "tipo_cambio": "0,964",
+        },
+    )
+
+    assert response.status_code == 200
+
+    filas = _extraer_filas_detalle(response.text)
+
+    # Las tres líneas se redondean individualmente a 9,74 CHF.
+    lineas_ibi = [
+        fila
+        for fila in filas
+        if len(fila) == 4
+        and fila[1].endswith("recibo IBI")
+    ]
+
+    assert len(lineas_ibi) == 3
+
+    assert [
+        fila[3]
+        for fila in lineas_ibi
+    ] == [
+        "9,74",
+        "9,74",
+        "9,74",
+    ]
+
+    # La suma de las líneas sería 29,22 CHF,
+    # pero el subtotal se convierte desde 30,30 EUR.
+    subtotal = next(
+        fila
+        for fila in filas
+        if fila[0].startswith("Subtotal 07.01")
+    )
+
+    assert subtotal == [
+        "Subtotal 07.01 — Impuesto sobre Bienes Inmuebles",
+        "30,30",
+        "29,21",
+    ]
+
+
+def test_detalle_chf_permite_modificar_tipo_cambio(
+    consulta_detalle_chf,
+) -> None:
+    """Permite cambiar el tipo de cambio sin alterar los euros."""
+
+    client, parametros = consulta_detalle_chf
+
+    # El usuario consulta inicialmente con un cambio de 0,964.
+    primera = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string={
+            **parametros,
+            "mostrar_chf": "1",
+            "tipo_cambio": "0,964",
+        },
+    )
+
+    assert primera.status_code == 200
+
+    filas_primera = _extraer_filas_detalle(primera.text)
+
+    assert [
+        "RESULTADO ECONÓMICO",
+        "1.104,26",
+        "1.064,51",
+    ] in filas_primera
+
+    # El usuario modifica el tipo de cambio.
+    segunda = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string={
+            **parametros,
+            "mostrar_chf": "1",
+            "tipo_cambio": "0,8",
+        },
+    )
+
+    assert segunda.status_code == 200
+
+    filas_segunda = _extraer_filas_detalle(segunda.text)
+
+    assert [
+        "RESULTADO ECONÓMICO",
+        "1.104,26",
+        "883,41",
+    ] in filas_segunda
+
+    texto = " ".join(segunda.text.split())
+
+    assert "1 EUR = 0,8 CHF" in texto
+    assert "1 CHF = 1,2500 EUR" in texto
+
+    # Finalmente, el usuario desactiva la conversión.
+    tercera = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string=parametros,
+    )
+
+    assert tercera.status_code == 200
+
+    filas_tercera = _extraer_filas_detalle(tercera.text)
+
+    assert ["Fecha", "Concepto", "EUR"] in filas_tercera
+
+    assert [
+        "RESULTADO ECONÓMICO",
+        "1.104,26",
+    ] in filas_tercera
+
+
+@pytest.mark.parametrize(
+    "tipo_cambio",
+    [
+        "",
+        "abc",
+        "0",
+        "0,000",
+        "-0,964",
+        "0.964",
+        "0,96,4",
+        "1e-3",
+        "NaN",
+        "Infinity",
+    ],
+)
+def test_detalle_chf_rechaza_tipo_cambio_invalido(
+    consulta_detalle_chf,
+    tipo_cambio: str,
+) -> None:
+    """Rechaza la conversión cuando el cambio no es válido."""
+
+    client, parametros = consulta_detalle_chf
+
+    # El usuario activa CHF e introduce un cambio incorrecto.
+    response = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string={
+            **parametros,
+            "mostrar_chf": "1",
+            "tipo_cambio": tipo_cambio,
+        },
+    )
+
+    assert response.status_code == 400
+    assert "tipo de cambio" in response.text.lower()
+
+    # No se genera un informe con una conversión incorrecta.
+    assert "RESULTADO ECONÓMICO" not in response.text
+
+
+def test_detalle_chf_exige_tipo_cambio(
+    consulta_detalle_chf,
+) -> None:
+    """No permite solicitar CHF sin proporcionar el cambio."""
+
+    client, parametros = consulta_detalle_chf
+
+    # El usuario solicita CHF sin indicar un tipo de cambio.
+    response = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string={
+            **parametros,
+            "mostrar_chf": "1",
+        },
+    )
+
+    assert response.status_code == 400
+    assert "tipo de cambio" in response.text.lower()
+
+    assert "RESULTADO ECONÓMICO" not in response.text
+
+
+def test_detalle_chf_muestra_informe_vacio(
+    consulta_detalle_chf,
+) -> None:
+    """Presenta correctamente los totales cero en ambas monedas."""
+
+    client, parametros = consulta_detalle_chf
+
+    # El usuario consulta un ejercicio sin actividad contable.
+    response = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string={
+            **parametros,
+            "anio": 2025,
+            "mostrar_chf": "1",
+            "tipo_cambio": "0,964",
+        },
+    )
+
+    assert response.status_code == 200
+
+    html = response.text
+    filas = _extraer_filas_detalle(html)
+
+    assert ["Fecha", "Concepto", "EUR", "CHF"] in filas
+
+    assert "Sin ingresos en este ejercicio." in html
+    assert "Sin gastos en este ejercicio." in html
+
+    assert [
+        "TOTAL INGRESOS",
+        "0,00",
+        "0,00",
+    ] in filas
+
+    assert [
+        "TOTAL GASTOS",
+        "0,00",
+        "0,00",
+    ] in filas
+
+    assert [
+        "RESULTADO ECONÓMICO",
+        "0,00",
+        "0,00",
+    ] in filas
+
+    texto = " ".join(html.split())
+
+    assert "1 EUR = 0,964 CHF" in texto
+    assert "1 CHF = 1,0373 EUR" in texto
+
+    assert "window.print()" in html
+
+
+def test_detalle_xlsx_pantalla_inicial(
+    consulta_detalle_chf,
+) -> None:
+    """Ofrece la selección conjunta, pero exige consultar primero."""
+    # que la opción Todos está disponible desde el inicio, pero no se ofrece todavía la posibilidad de imprimir ni exportar.
+
+    client, _ = consulta_detalle_chf
+
+    # El usuario entra por primera vez en el informe.
+    response = client.get(
+        "/informes/detalle-ingresos-gastos"
+    )
+
+    assert response.status_code == 200
+
+    html = response.text
+
+    assert 'value="todos"' in html
+    assert "Todos los inmuebles" in html
+
+    assert "Consultar" in html
+
+    assert "Exportar a Excel" not in html
+    assert "window.print()" not in html
+
+    assert _extraer_enlace_exportacion_detalle(
+        html
+    ) is None
+
+
+def test_detalle_xlsx_enlace_tras_consultar(
+    consulta_detalle_chf,
+) -> None:
+    """Permite imprimir y exportar el informe consultado."""
+
+    client, parametros = consulta_detalle_chf
+
+    # El usuario consulta el informe de un inmueble.
+    response = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string=parametros,
+    )
+
+    assert response.status_code == 200
+
+    html = response.text
+
+    assert "RESULTADO ECONÓMICO" in html
+    assert "Consultar" in html
+    assert "Imprimir" in html
+    assert "window.print()" in html
+    assert "Exportar a Excel" in html
+
+    enlace = _extraer_enlace_exportacion_detalle(
+        html
+    )
+
+    assert enlace is not None
+
+    partes = urlsplit(enlace)
+
+    assert partes.path == (
+        "/informes/detalle-ingresos-gastos"
+    )
+
+    assert parse_qs(partes.query) == {
+        "anio": ["2026"],
+        "inmueble_id": [
+            str(parametros["inmueble_id"])
+        ],
+        "exportar": ["xlsx"],
+    }
+
+
+def test_detalle_xlsx_enlace_con_chf(
+    consulta_detalle_chf,
+) -> None:
+    """Conserva en la exportación los parámetros monetarios."""
+
+    client, parametros = consulta_detalle_chf
+
+    # El usuario consulta el informe con conversión a CHF.
+    response = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string={
+            **parametros,
+            "mostrar_chf": "1",
+            "tipo_cambio": "0,964123",
+        },
+    )
+
+    assert response.status_code == 200
+
+    enlace = _extraer_enlace_exportacion_detalle(
+        response.text
+    )
+
+    assert enlace is not None
+
+    assert parse_qs(
+        urlsplit(enlace).query
+    ) == {
+        "anio": ["2026"],
+        "inmueble_id": [
+            str(parametros["inmueble_id"])
+        ],
+        "mostrar_chf": ["1"],
+        "tipo_cambio": ["0,964123"],
+        "exportar": ["xlsx"],
+    }
+
+
+def test_detalle_xlsx_exporta_inmueble(
+    consulta_detalle_chf,
+) -> None:
+    """Descarga el informe consultado en formato XLSX."""
+    # Esta prueba reproduce la secuencia completa de utilización del informe:
+    # consultar y, después, pulsar Exportar a Excel.
+
+    client, parametros = consulta_detalle_chf
+
+    # El usuario consulta un inmueble sin conversión.
+    consulta = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string=parametros,
+    )
+
+    assert consulta.status_code == 200
+
+    enlace = _extraer_enlace_exportacion_detalle(
+        consulta.text
+    )
+
+    assert enlace is not None
+
+    # El usuario pulsa Exportar a Excel.
+    response = client.get(enlace)
+
+    assert response.status_code == 200
+
+    assert response.mimetype == (
+        "application/vnd.openxmlformats-officedocument."
+        "spreadsheetml.sheet"
+    )
+
+    disposicion = response.headers[
+        "Content-Disposition"
+    ]
+
+    assert "attachment" in disposicion
+
+    assert (
+        "detalle_ingresos_gastos_2026_LOCAL-CHF.xlsx"
+        in disposicion
+    )
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    assert libro.sheetnames == [
+        "LOCAL-CHF",
+    ]
+
+    hoja = libro["LOCAL-CHF"]
+
+    assert hoja.max_column == 3
+
+    assert hoja["A1"].value == (
+        "Detalle de ingresos y gastos del año 2026"
+    )
+
+    assert hoja["A2"].value == (
+        "LOCAL-CHF — Local comercial"
+    )
+
+    fila_alquiler = _fila_exportacion_detalle(
+        hoja,
+        "Alquiler enero",
+    )
+
+    assert hoja.cell(fila_alquiler, 3).value == 1234.56
+    assert hoja.cell(fila_alquiler, 3).data_type == "n"
+
+    fila_devolucion = _fila_exportacion_detalle(
+        hoja,
+        "Devolución tasa de residuos",
+    )
+
+    assert hoja.cell(fila_devolucion, 3).value == -20
+
+    fila_ingresos = _fila_exportacion_detalle(
+        hoja,
+        "TOTAL INGRESOS",
+    )
+
+    fila_gastos = _fila_exportacion_detalle(
+        hoja,
+        "TOTAL GASTOS",
+    )
+
+    fila_resultado = _fila_exportacion_detalle(
+        hoja,
+        "RESULTADO ECONÓMICO",
+    )
+
+    assert hoja.cell(fila_resultado, 3).value == (
+        f"=ROUND(C{fila_ingresos}-C{fila_gastos},2)"
+    )
+
+
+def test_detalle_xlsx_exporta_inmueble_con_chf(
+    consulta_detalle_chf,
+) -> None:
+    """Exporta las dos monedas y el tipo de cambio consultado."""
+
+    client, parametros = consulta_detalle_chf
+
+    # El usuario consulta el informe con CHF.
+    consulta = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string={
+            **parametros,
+            "mostrar_chf": "1",
+            "tipo_cambio": "0,964",
+        },
+    )
+
+    assert consulta.status_code == 200
+
+    enlace = _extraer_enlace_exportacion_detalle(
+        consulta.text
+    )
+
+    assert enlace is not None
+
+    # El usuario descarga el informe.
+    response = client.get(enlace)
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    assert libro.sheetnames == [
+        "LOCAL-CHF",
+    ]
+
+    hoja = libro["LOCAL-CHF"]
+
+    assert hoja.max_column == 4
+
+    assert hoja["C3"].value == 0.964
+    assert hoja["C3"].data_type == "n"
+
+    assert hoja["C4"].value == (
+        "=ROUND(1/$C$4,4)"
+    )
+
+    fila_alquiler = _fila_exportacion_detalle(
+        hoja,
+        "Alquiler enero",
+    )
+
+    assert hoja.cell(fila_alquiler, 3).value == 1234.56
+
+    assert hoja.cell(fila_alquiler, 4).value == (
+        f"=ROUND(C{fila_alquiler}*$C$4,2)"
+    )
+
+    subtotal = _fila_exportacion_detalle(
+        hoja,
+        "Subtotal 07.01 — Impuesto sobre Bienes Inmuebles",
+    )
+
+    assert hoja.cell(subtotal, 4).value == (
+        f"=ROUND(C{subtotal}*$C$4,2)"
+    )
+
+    resultado = _fila_exportacion_detalle(
+        hoja,
+        "RESULTADO ECONÓMICO",
+    )
+
+    assert hoja.cell(resultado, 4).value == (
+        f"=ROUND(C{resultado}*$C$4,2)"
+    )
+
+
+def test_detalle_xlsx_consulta_todos(
+    consulta_detalle_todos,
+) -> None:
+    """La consulta conjunta permite exportar, pero no imprimir."""
+
+    client, _ = consulta_detalle_todos
+
+    # El usuario selecciona todos los inmuebles
+    # y pulsa Consultar.
+    response = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string={
+            "anio": "2026",
+            "inmueble_id": "todos",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.mimetype == "text/html"
+
+    html = response.text
+
+    assert "El informe conjunto no se muestra en pantalla." in html
+
+    assert "Exportar a Excel" in html
+
+    assert (
+        "se generará una hoja por cada inmueble"
+        in html
+    )
+
+    assert "Consultar" in html
+
+    assert "window.print()" not in html
+    assert "RESULTADO ECONÓMICO" not in html
+
+    assert _extraer_filas_detalle(html) == []
+
+    opcion = re.search(
+        r'<option\b[^>]*\bvalue="todos"[^>]*>',
+        html,
+    )
+
+    assert opcion is not None
+    assert "selected" in opcion.group()
+
+    enlace = _extraer_enlace_exportacion_detalle(
+        html
+    )
+
+    assert enlace is not None
+
+    assert parse_qs(
+        urlsplit(enlace).query
+    ) == {
+        "anio": ["2026"],
+        "inmueble_id": ["todos"],
+        "exportar": ["xlsx"],
+    }
+
+
+@pytest.mark.parametrize(
+    "mostrar_chf",
+    [False, True],
+)
+def test_detalle_xlsx_exporta_todos(
+    consulta_detalle_todos,
+    mostrar_chf: bool,
+) -> None:
+    """Exporta todos los inmuebles en hojas independientes."""
+
+    client, _ = consulta_detalle_todos
+
+    parametros = {
+        "anio": "2026",
+        "inmueble_id": "todos",
+    }
+
+    if mostrar_chf:
+        parametros.update({
+            "mostrar_chf": "1",
+            "tipo_cambio": "0,964",
+        })
+
+    # El usuario consulta todos los inmuebles.
+    consulta = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string=parametros,
+    )
+
+    assert consulta.status_code == 200
+
+    enlace = _extraer_enlace_exportacion_detalle(
+        consulta.text
+    )
+
+    assert enlace is not None
+
+    # El usuario pulsa Exportar a Excel.
+    response = client.get(enlace)
+
+    assert response.status_code == 200
+
+    assert response.mimetype == (
+        "application/vnd.openxmlformats-officedocument."
+        "spreadsheetml.sheet"
+    )
+
+    assert (
+        "detalle_ingresos_gastos_2026.xlsx"
+        in response.headers["Content-Disposition"]
+    )
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    # Se incluyen los inmuebles inactivos y los que
+    # no tienen actividad contable, ordenados por referencia.
+    assert libro.sheetnames == [
+        "A-PISO",
+        "B-LOCAL",
+        "C-GARAJE",
+    ]
+
+    for hoja in libro.worksheets:
+        assert hoja.max_column == (
+            4 if mostrar_chf else 3
+        )
+
+        if mostrar_chf:
+            assert hoja["C3"].value == 0.964
+
+            assert hoja["C4"].value == (
+                "=ROUND(1/$C$4,4)"
+            )
+
+    # El inmueble inactivo conserva sus apuntes históricos.
+    piso = libro["A-PISO"]
+
+    comunidad_piso = _fila_exportacion_detalle(
+        piso,
+        "Comunidad del piso",
+    )
+
+    assert piso.cell(comunidad_piso, 3).value == 150
+
+    # El local contiene exclusivamente sus propios apuntes
+    # correspondientes al ejercicio consultado.
+    local = libro["B-LOCAL"]
+
+    alquiler_local = _fila_exportacion_detalle(
+        local,
+        "Alquiler del local",
+    )
+
+    comunidad_local = _fila_exportacion_detalle(
+        local,
+        "Comunidad del local",
+    )
+
+    assert local.cell(alquiler_local, 3).value == 1000
+    assert local.cell(comunidad_local, 3).value == 120
+
+    conceptos_local = [
+        celda.value
+        for fila in local.iter_rows(
+            min_col=1,
+            max_col=2,
+        )
+        for celda in fila
+    ]
+
+    assert "Comunidad del piso" not in conceptos_local
+
+    assert (
+        "Alquiler del ejercicio anterior"
+        not in conceptos_local
+    )
+
+    # El garaje, aunque esté vacío, tiene su propio informe.
+    garaje = libro["C-GARAJE"]
+
+    _fila_exportacion_detalle(
+        garaje,
+        "Sin ingresos en este ejercicio.",
+    )
+
+    _fila_exportacion_detalle(
+        garaje,
+        "Sin gastos en este ejercicio.",
+    )
+
+    total_ingresos = _fila_exportacion_detalle(
+        garaje,
+        "TOTAL INGRESOS",
+    )
+
+    total_gastos = _fila_exportacion_detalle(
+        garaje,
+        "TOTAL GASTOS",
+    )
+
+    assert garaje.cell(total_ingresos, 3).value == "=0"
+    assert garaje.cell(total_gastos, 3).value == "=0"
+
+
+def test_detalle_xlsx_exporta_inmueble_inactivo(
+    consulta_detalle_todos,
+) -> None:
+    """Permite exportar individualmente un inmueble inactivo."""
+
+    client, identificadores = consulta_detalle_todos
+
+    # El usuario consulta el inmueble inactivo.
+    consulta = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string={
+            "anio": "2026",
+            "inmueble_id": identificadores["A-PISO"],
+        },
+    )
+
+    assert consulta.status_code == 200
+
+    enlace = _extraer_enlace_exportacion_detalle(
+        consulta.text
+    )
+
+    assert enlace is not None
+
+    # El usuario exporta el informe histórico.
+    response = client.get(enlace)
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    assert libro.sheetnames == [
+        "A-PISO",
+    ]
+
+    hoja = libro["A-PISO"]
+
+    fila = _fila_exportacion_detalle(
+        hoja,
+        "Comunidad del piso",
+    )
+
+    assert hoja.cell(fila, 3).value == 150
+
+
+def test_detalle_xlsx_exporta_sin_inmuebles() -> None:
+    """Permite exportar desde una contabilidad vacía."""
+
+    app = _crear_app_test()
+    client = app.test_client()
+
+    client.post("/", data={"database": "test"})
+
+    # El usuario consulta todos los inmuebles
+    # de una contabilidad todavía vacía.
+    consulta = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string={
+            "anio": "2026",
+            "inmueble_id": "todos",
+        },
+    )
+
+    assert consulta.status_code == 200
+
+    enlace = _extraer_enlace_exportacion_detalle(
+        consulta.text
+    )
+
+    assert enlace is not None
+
+    # El usuario exporta la consulta vacía.
+    response = client.get(enlace)
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    assert libro.sheetnames == [
+        "Sin inmuebles",
+    ]
+
+    assert libro.active["A1"].value == (
+        "No hay inmuebles para exportar."
+    )
+
+
+def test_detalle_xlsx_exige_inmueble(
+    consulta_detalle_chf,
+) -> None:
+    """No permite exportar sin seleccionar un inmueble."""
+
+    client, _ = consulta_detalle_chf
+
+    response = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string={
+            "anio": "2026",
+            "exportar": "xlsx",
+        },
+    )
+
+    assert response.status_code == 400
+
+    assert (
+        "Debe seleccionar un inmueble"
+        in response.text
+    )
+
+    assert "Content-Disposition" not in response.headers
+
+
+@pytest.mark.parametrize(
+    ("cambios", "estado", "mensaje"),
+    [
+        (
+            {"anio": ""},
+            400,
+            "ejercicio válido",
+        ),
+        (
+            {"anio": "abc"},
+            400,
+            "ejercicio válido",
+        ),
+        (
+            {"anio": "10000"},
+            400,
+            "ejercicio válido",
+        ),
+        (
+            {"inmueble_id": "abc"},
+            400,
+            "inmueble válido",
+        ),
+        (
+            {"inmueble_id": "0"},
+            400,
+            "inmueble válido",
+        ),
+        (
+            {"inmueble_id": "-1"},
+            400,
+            "inmueble válido",
+        ),
+        (
+            {"inmueble_id": "999999"},
+            404,
+            "El inmueble seleccionado no existe.",
+        ),
+        (
+            {
+                "mostrar_chf": "1",
+                "tipo_cambio": "",
+            },
+            400,
+            "tipo de cambio",
+        ),
+        (
+            {
+                "mostrar_chf": "1",
+                "tipo_cambio": "0.964",
+            },
+            400,
+            "tipo de cambio",
+        ),
+        (
+            {
+                "mostrar_chf": "1",
+                "tipo_cambio": "0",
+            },
+            400,
+            "tipo de cambio",
+        ),
+        (
+            {
+                "inmueble_id": "todos",
+                "mostrar_chf": "1",
+                "tipo_cambio": "abc",
+            },
+            400,
+            "tipo de cambio",
+        ),
+    ],
+)
+def test_detalle_xlsx_rechaza_parametros_invalidos(
+    consulta_detalle_chf,
+    cambios: dict,
+    estado: int,
+    mensaje: str,
+) -> None:
+    """Aplica las mismas validaciones al consultar y exportar."""
+
+    client, parametros = consulta_detalle_chf
+
+    response = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string={
+            **parametros,
+            "exportar": "xlsx",
+            **cambios,
+        },
+    )
+
+    assert response.status_code == estado
+
+    assert mensaje.lower() in response.text.lower()
+
+    assert "Content-Disposition" not in response.headers
+
+
+def test_detalle_xlsx_ignora_cambio_desactivado(
+    consulta_detalle_chf,
+) -> None:
+    """Exporta solo EUR aunque se reciba un cambio inválido."""
+
+    client, parametros = consulta_detalle_chf
+
+    response = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string={
+            **parametros,
+            "exportar": "xlsx",
+            "tipo_cambio": "abc",
+        },
+    )
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    hoja = libro["LOCAL-CHF"]
+
+    assert hoja.max_column == 3
+
+    assert hoja["C3"].value is None
+
+
+def test_detalle_xlsx_conserva_parametros_consultados(
+    consulta_detalle_chf,
+) -> None:
+    """Cada enlace reproduce los parámetros de su consulta."""
+
+    client, parametros = consulta_detalle_chf
+
+    # El usuario realiza una primera consulta con CHF.
+    primera = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string={
+            **parametros,
+            "mostrar_chf": "1",
+            "tipo_cambio": "0,964",
+        },
+    )
+
+    assert primera.status_code == 200
+
+    enlace_primero = (
+        _extraer_enlace_exportacion_detalle(
+            primera.text
+        )
+    )
+
+    assert enlace_primero is not None
+
+    # El usuario consulta posteriormente otro ejercicio
+    # con un tipo de cambio diferente.
+    segunda = client.get(
+        "/informes/detalle-ingresos-gastos",
+        query_string={
+            **parametros,
+            "anio": "2025",
+            "mostrar_chf": "1",
+            "tipo_cambio": "0,8",
+        },
+    )
+
+    assert segunda.status_code == 200
+
+    enlace_segundo = (
+        _extraer_enlace_exportacion_detalle(
+            segunda.text
+        )
+    )
+
+    assert enlace_segundo is not None
+    assert enlace_primero != enlace_segundo
+
+    # La exportación de la segunda consulta utiliza
+    # el nuevo ejercicio y el nuevo cambio.
+    response = client.get(enlace_segundo)
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    assert libro.active["A1"].value == (
+        "Detalle de ingresos y gastos del año 2025"
+    )
+
+    assert libro.active["C3"].value == 0.8
+
+    # El enlace de la primera consulta sigue reproduciendo
+    # sus parámetros originales.
+    response = client.get(enlace_primero)
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    assert libro.active["A1"].value == (
+        "Detalle de ingresos y gastos del año 2026"
+    )
+
+    assert libro.active["C3"].value == 0.964
+

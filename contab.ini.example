@@ -12,27 +12,36 @@ principal = sqlite:///contab.db
 demo = IBERCAJA
 principal = CAIXABANK
 
+
 [categorias_contables]
-ING_ALQUILERES = INGRESO | Alquileres
-ING_OTRAS_RENTAS = INGRESO | Otras rentas del inmueble
-GAS_COMUNIDAD = GASTO | Comunidad
-GAS_FORMALIZACION_CONTRATO = GASTO | Formalización de contratos
-GAS_DEFENSA_JURIDICA = GASTO | Defensa jurídica
-GAS_SERVICIOS_SUMINISTROS = GASTO | Servicios y suministros
-GAS_SEGUROS = GASTO | Primas de seguros
-GAS_TRIBUTOS = GASTO | Tributos, tasas y recargos
-GAS_DUDOSO_COBRO = GASTO | Saldos de dudoso cobro
-GAS_OTROS_DEDUCIBLES = GASTO | Otros gastos fiscalmente deducibles
+
+# Identificador = Naturaleza | Código contable | Nombre | [Estado]
+
+ING_ALQUILERES = INGRESO | 00 | Alquileres
+ING_OTRAS_RENTAS = INGRESO | 01 | Otras rentas del inmueble
+GAS_COMUNIDAD = GASTO | 02 | Comunidad
+GAS_FORMALIZACION_CONTRATO = GASTO | 03 | Formalización de contratos
+GAS_DEFENSA_JURIDICA = GASTO | 04 | Defensa jurídica
+GAS_SERVICIOS_SUMINISTROS = GASTO | 05 | Servicios y suministros
+GAS_SEGUROS = GASTO | 06 | Primas de seguros
+GAS_TRIBUTOS = GASTO | 07 | Tributos, tasas y recargos
+GAS_DUDOSO_COBRO = GASTO | 08 | Saldos de dudoso cobro
+GAS_OTROS_DEDUCIBLES = GASTO | 09 | Otros gastos fiscalmente deducibles
 
 [subcategorias_contables]
-ING_OTRAS_RENTAS.ANTENA_TELEFONIA = Alquiler de espacio para antena de telefonía
-ING_OTRAS_RENTAS.VIVIENDA_COMUNITARIA = Alquiler de vivienda comunitaria
-ING_OTRAS_RENTAS.ESPACIO_COMUNITARIO = Alquiler de espacio comunitario
-ING_OTRAS_RENTAS.OTROS = Otros ingresos del inmueble
-GAS_SERVICIOS_SUMINISTROS.AGUA = Agua
-GAS_SERVICIOS_SUMINISTROS.GAS = Gas
-GAS_SERVICIOS_SUMINISTROS.ELECTRICIDAD = Electricidad
-GAS_SERVICIOS_SUMINISTROS.REPARACIONES_MANTENIMIENTO = Reparaciones y mantenimiento
-GAS_TRIBUTOS.IBI = Impuesto sobre Bienes Inmuebles
-GAS_TRIBUTOS.TRU = Tasa de Residuos Urbanos
-GAS_TRIBUTOS.OTROS = Otros tributos, tasas y recargos
+
+# Identificador = Código contable | Nombre | [Estado]
+
+ING_OTRAS_RENTAS.ANTENA_TELEFONIA = 01 | Alquiler de espacio para antena de telefonía
+ING_OTRAS_RENTAS.VIVIENDA_COMUNITARIA = 02 | Alquiler de vivienda comunitaria
+ING_OTRAS_RENTAS.ESPACIO_COMUNITARIO = 03 | Alquiler de espacio comunitario
+ING_OTRAS_RENTAS.OTROS = 04 | Otros ingresos del inmueble
+
+GAS_SERVICIOS_SUMINISTROS.AGUA = 01 | Agua
+GAS_SERVICIOS_SUMINISTROS.GAS = 02 | Gas
+GAS_SERVICIOS_SUMINISTROS.ELECTRICIDAD = 03 | Electricidad
+GAS_SERVICIOS_SUMINISTROS.REPARACIONES_MANTENIMIENTO = 04 | Reparaciones y mantenimiento
+
+GAS_TRIBUTOS.IBI = 01 | Impuesto sobre Bienes Inmuebles
+GAS_TRIBUTOS.TRU = 02 | Tasa de Residuos Urbanos
+GAS_TRIBUTOS.OTROS = 03 | Otros tributos, tasas y recargos

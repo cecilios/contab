@@ -17,11 +17,18 @@ from decimal import (
 )
 
 from contab.config import cargar_categorias_contables
+from contab.calculos import (
+    convertir_importe,
+    tipo_cambio_inverso,
+)
 from contab.formato import (
+    fecha_a_texto,
     importe_a_texto,
     porcentaje_a_texto_entrada,
+    texto_a_tipo_cambio,
 )
 from contab.informes.xlsx import (
+    generar_xlsx_detalle_ingresos_gastos,
     generar_xlsx_ingresos_gastos,
     generar_xlsx_resumen_iva,
 )
@@ -29,6 +36,9 @@ from contab.informes.irnr import (
     preparar_rendimientos_irnr,
     preparar_rentas_imputadas_irnr,
     preparar_otras_rentas_irnr,
+)
+from contab.informes.detalle_ingresos_gastos import (
+    preparar_detalle_ingresos_gastos,
 )
 from contab.context import (
     get_database_name,
@@ -302,6 +312,189 @@ def ingresos_gastos_anuales():
             anio=anio,
             informe=informe,
             importe_a_texto=importe_a_texto,
+            database_name=get_database_name(),
+        )
+
+
+@bp.get("/detalle-ingresos-gastos")
+def detalle_ingresos_gastos():
+    """Consulta o exporta el detalle anual de ingresos y gastos."""
+
+    anio_texto = request.args.get(
+        "anio",
+        str(date.today().year),
+    ).strip()
+
+    seleccion = request.args.get(
+        "inmueble_id",
+        "",
+    ).strip()
+
+    exportar = request.args.get("exportar") == "xlsx"
+
+    mostrar_chf = (
+        request.args.get("mostrar_chf") == "1"
+    )
+
+    tipo_cambio_texto = request.args.get(
+        "tipo_cambio",
+        "",
+    ).strip()
+
+    tipo_cambio = None
+    inverso_texto = ""
+
+    try:
+        anio = int(anio_texto)
+
+        if not 1 <= anio <= 9999:
+            raise ValueError
+
+    except ValueError:
+        return "Debe indicar un ejercicio válido.", 400
+
+    inmueble_id = None
+
+    if seleccion not in {"", "todos"}:
+        try:
+            inmueble_id = int(seleccion)
+
+            if inmueble_id <= 0:
+                raise ValueError
+
+        except ValueError:
+            return "Debe seleccionar un inmueble válido.", 400
+
+        seleccion = str(inmueble_id)
+
+    if exportar and not seleccion:
+        return "Debe seleccionar un inmueble.", 400
+
+    if mostrar_chf:
+        try:
+            tipo_cambio = texto_a_tipo_cambio(
+                tipo_cambio_texto,
+            )
+
+        except ValueError as exc:
+            return str(exc), 400, {
+                "Content-Type": "text/plain; charset=utf-8",
+            }
+
+        inverso_texto = format(
+            tipo_cambio_inverso(tipo_cambio),
+            ".4f",
+        ).replace(".", ",")
+
+    session_factory = get_session_factory()
+
+    with session_factory() as session:
+        inmuebles = session.scalars(
+            select(Inmueble).order_by(
+                Inmueble.referencia
+            )
+        ).all()
+
+        informes = []
+        seleccionados = []
+
+        if seleccion == "todos":
+            if exportar:
+                seleccionados = inmuebles
+
+        elif inmueble_id is not None:
+            inmueble = session.get(
+                Inmueble,
+                inmueble_id,
+            )
+
+            if inmueble is None:
+                return (
+                    "El inmueble seleccionado no existe.",
+                    404,
+                )
+
+            seleccionados = [inmueble]
+
+        if seleccionados:
+            categorias = cargar_categorias_contables()
+
+            # Obtener los apuntes potencialmente aplicables
+            # al ejercicio, incluidas las distribuciones.
+            apuntes = session.scalars(
+                select(ApunteContable)
+                .where(
+                    ApunteContable.fecha >= date(anio, 1, 1),
+                    ApunteContable.fecha <= date(anio, 12, 31),
+                )
+                .order_by(
+                    ApunteContable.fecha,
+                    ApunteContable.id,
+                )
+            ).all()
+
+            try:
+                informes = [
+                    preparar_detalle_ingresos_gastos(
+                        inmueble=inmueble,
+                        apuntes=apuntes,
+                        categorias=categorias,
+                        anio=anio,
+                    )
+                    for inmueble in seleccionados
+                ]
+
+            except ValueError as exc:
+                return str(exc), 400, {
+                    "Content-Type": "text/plain; charset=utf-8",
+                }
+
+        if exportar:
+            contenido = generar_xlsx_detalle_ingresos_gastos(
+                informes,
+                tipo_cambio=tipo_cambio,
+            )
+
+            if seleccion == "todos":
+                nombre = (
+                    f"detalle_ingresos_gastos_{anio}.xlsx"
+                )
+
+            else:
+                referencia = secure_filename(
+                    informes[0].inmueble.referencia
+                ) or str(inmueble_id)
+
+                nombre = (
+                    f"detalle_ingresos_gastos_{anio}_"
+                    f"{referencia}.xlsx"
+                )
+
+            return send_file(
+                BytesIO(contenido),
+                as_attachment=True,
+                download_name=nombre,
+                mimetype=(
+                    "application/vnd.openxmlformats-officedocument."
+                    "spreadsheetml.sheet"
+                ),
+            )
+
+        informe = informes[0] if informes else None
+
+        return render_template(
+            "informes/detalle_ingresos_gastos.html",
+            inmuebles=inmuebles,
+            seleccion=seleccion,
+            anio=anio,
+            informe=informe,
+            mostrar_chf=mostrar_chf,
+            tipo_cambio=tipo_cambio,
+            tipo_cambio_texto=tipo_cambio_texto,
+            inverso_texto=inverso_texto,
+            convertir_importe=convertir_importe,
+            importe_a_texto=importe_a_texto,
+            fecha_a_texto=fecha_a_texto,
             database_name=get_database_name(),
         )
 

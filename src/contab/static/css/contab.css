@@ -4,7 +4,7 @@
  * 01–04: estilos generales y componentes compartidos.
  * 05–08: particularidades de los formularios compactos.
  * 09–16: pantallas de gestión.
- * 17–21: informes.
+ * 17–22: informes.
  *
  * Mantener las reglas de impresión y de adaptación a pantalla
  * junto a su módulo, después de las reglas ordinarias.
@@ -2048,5 +2048,346 @@ tbody tr:has(.acciones-factura details[open]) {
     .irnr-declaracion,
     .irnr-otra-renta {
         break-inside: avoid;
+    }
+}
+
+/* ==========================================================
+   22. Informes: detalle de ingresos y gastos
+   ========================================================== */
+
+.detalle-ingresos-gastos__filtros {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    margin-bottom: 1.5rem;
+}
+
+.detalle-ingresos-gastos__fila-filtros {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    width: 100%;
+}
+
+.detalle-ingresos-gastos__campo-filtro {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.detalle-ingresos-gastos__campo-filtro select {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.detalle-ingresos-gastos__boton-exportar {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.5rem 1rem;
+    box-sizing: border-box;
+    border: 1px solid var(--color-borde-panel);
+    border-radius: 2px;
+    background-color: var(--color-fondo-cabecera-tabla);
+    font: 400 0.8333rem Arial, sans-serif;
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.detalle-ingresos-gastos__boton-exportar:link,
+.detalle-ingresos-gastos__boton-exportar:visited {
+    color: var(--color-texto);
+}
+
+.detalle-ingresos-gastos__boton-exportar:hover {
+    background-color: var(--color-fondo-resaltado);
+}
+
+.detalle-ingresos-gastos__boton-exportar[aria-disabled="true"] {
+    color: var(--color-texto-deshabilitado);
+    background-color: var(--color-fondo-protegido);
+    cursor: default;
+    pointer-events: none;
+}
+
+.detalle-ingresos-gastos__conversion {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 1.25rem;
+}
+
+.detalle-ingresos-gastos__tipo-cambio {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    white-space: nowrap;
+}
+
+input.detalle-ingresos-gastos__campo-cambio {
+    width: 8ch;
+    min-width: 0;
+    box-sizing: content-box;
+    text-align: right;
+}
+
+.detalle-ingresos-gastos__acciones {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-shrink: 0;
+}
+
+.detalle-ingresos-gastos__cabecera {
+    max-width: 58rem;
+    margin-bottom: 1.5rem;
+    text-align: center;
+}
+
+.detalle-ingresos-gastos__cabecera h2 {
+    margin: 0 0 0.5rem;
+}
+
+.detalle-ingresos-gastos__cabecera p {
+    margin: 0;
+    font-weight: bold;
+}
+
+.detalle-ingresos-gastos__cabecera
+.detalle-ingresos-gastos__tipos-cambio {
+    margin-top: 0.5rem;
+    font-size: 0.9em;
+    font-weight: normal;
+    font-variant-numeric: tabular-nums;
+}
+
+.detalle-ingresos-gastos__desplazamiento {
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+/* Tabla del informe. */
+
+.detalle-ingresos-gastos__tabla {
+    width: 100%;
+    max-width: 58rem;
+    min-width: 30rem;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: 0.9rem;
+}
+
+.detalle-ingresos-gastos__tabla--chf {
+    min-width: 40rem;
+}
+
+.detalle-ingresos-gastos__col-fecha {
+    width: 13ch;
+}
+
+.detalle-ingresos-gastos__col-importe {
+    width: 16ch;
+}
+
+.detalle-ingresos-gastos__tabla th,
+.detalle-ingresos-gastos__tabla td {
+    padding: 0.25rem 0.5rem;
+    text-align: left;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+}
+
+.detalle-ingresos-gastos__tabla thead th {
+    background-color: var(--color-fondo-cabecera-tabla);
+    border-bottom: 1px solid var(--color-borde-tabla);
+}
+
+/* Fechas e importes. */
+
+.detalle-ingresos-gastos__fecha {
+    white-space: nowrap;
+}
+
+.detalle-ingresos-gastos__tabla .detalle-ingresos-gastos__importe {
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Cabeceras de bloques, grupos y subgrupos. */
+
+.detalle-ingresos-gastos__bloque {
+    background-color: var(--color-fondo-cabecera-destacada);
+    font-size: 1.05em;
+}
+
+.detalle-ingresos-gastos__bloque th {
+    padding-top: 0.6rem;
+    padding-bottom: 0.6rem;
+    border-top: 1px solid var(--color-borde-tabla);
+    border-bottom: 1px solid var(--color-borde-tabla);
+}
+
+.detalle-ingresos-gastos__grupo {
+    background-color: var(--color-fondo-cabecera-tabla);
+}
+
+.detalle-ingresos-gastos__grupo th {
+    padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
+}
+
+.detalle-ingresos-gastos__subgrupo th {
+    padding-left: 1.5rem;
+    padding-top: 0.5rem;
+}
+
+/* Líneas de detalle. */
+
+.detalle-ingresos-gastos__linea td {
+    border-bottom: 1px solid var(--color-borde-suave);
+}
+
+.detalle-ingresos-gastos__tabla
+.detalle-ingresos-gastos__concepto-subgrupo {
+    padding-left: 1.5rem;
+}
+
+/* Subtotales y totales. */
+
+.detalle-ingresos-gastos__subtotal {
+    font-weight: bold;
+}
+
+.detalle-ingresos-gastos__subtotal th {
+    padding-left: 1.5rem;
+}
+
+.detalle-ingresos-gastos__subtotal th,
+.detalle-ingresos-gastos__subtotal td {
+    padding-top: 0.35rem;
+    padding-bottom: 0.5rem;
+}
+
+.detalle-ingresos-gastos__total-grupo {
+    font-weight: bold;
+    border-top: 1px solid var(--color-borde-total);
+}
+
+.detalle-ingresos-gastos__total-grupo th,
+.detalle-ingresos-gastos__total-grupo td {
+    padding-bottom: 0.6rem;
+}
+
+.detalle-ingresos-gastos__total-bloque {
+    font-weight: bold;
+    background-color: var(--color-fondo-cabecera-tabla);
+    border-top: 2px solid var(--color-borde-total);
+    border-bottom: 1px solid var(--color-borde-total);
+}
+
+.detalle-ingresos-gastos__total-bloque th,
+.detalle-ingresos-gastos__total-bloque td {
+    padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
+}
+
+.detalle-ingresos-gastos__resultado {
+    font-weight: bold;
+    background-color: var(--color-fondo-resaltado);
+    border-top: 2px solid var(--color-borde-separador);
+    border-bottom: 2px solid var(--color-borde-separador);
+}
+
+.detalle-ingresos-gastos__resultado th,
+.detalle-ingresos-gastos__resultado td {
+    padding-top: 0.6rem;
+    padding-bottom: 0.6rem;
+}
+
+/* Separación entre bloques principales. */
+
+.detalle-ingresos-gastos__separador td {
+    height: 3rem;
+    padding: 0;
+    border: none;
+    background: transparent;
+}
+
+/* Ejercicios sin actividad. */
+
+.detalle-ingresos-gastos__sin-apuntes {
+    font-style: italic;
+    color: var(--color-texto-secundario);
+}
+
+.detalle-ingresos-gastos__sin-apuntes td {
+    padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
+}
+
+/* Navegación. */
+
+.detalle-ingresos-gastos__navegacion {
+    margin-top: 2rem;
+}
+
+/* Impresión. */
+
+@media print {
+    .detalle-ingresos-gastos__cabecera {
+        max-width: none;
+        margin-bottom: 0.75rem;
+        break-after: avoid;
+    }
+
+    .detalle-ingresos-gastos__cabecera h2 {
+        font-size: 13pt;
+    }
+
+    .detalle-ingresos-gastos__desplazamiento {
+        overflow: visible;
+    }
+
+    .detalle-ingresos-gastos__tabla {
+        width: 100%;
+        min-width: 0;
+        max-width: none;
+        font-size: 9pt;
+    }
+
+    .detalle-ingresos-gastos__tabla--chf {
+        min-width: 0;
+    }
+
+    .detalle-ingresos-gastos__tabla th,
+    .detalle-ingresos-gastos__tabla td {
+        padding-top: 0.15rem;
+        padding-bottom: 0.15rem;
+    }
+
+    .detalle-ingresos-gastos__tabla thead {
+        display: table-header-group;
+    }
+
+    .detalle-ingresos-gastos__tabla tr {
+        break-inside: avoid;
+    }
+
+    .detalle-ingresos-gastos__bloque,
+    .detalle-ingresos-gastos__grupo,
+    .detalle-ingresos-gastos__subgrupo {
+        break-after: avoid;
+    }
+
+    .detalle-ingresos-gastos__subtotal,
+    .detalle-ingresos-gastos__total-grupo,
+    .detalle-ingresos-gastos__total-bloque,
+    .detalle-ingresos-gastos__resultado {
+        break-before: avoid;
     }
 }

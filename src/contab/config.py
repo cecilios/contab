@@ -9,6 +9,7 @@ from dataclasses import dataclass
 class ConfigError(Exception):
     """Indica un error en la configuración de Contab."""
 
+
 @dataclass(frozen=True)
 class SubcategoriaContable:
     """Subcategoría contable definida en la configuración."""
@@ -16,6 +17,7 @@ class SubcategoriaContable:
     codigo: str
     nombre: str
     activa: bool = True
+    codigo_contable: str = ""
 
 
 @dataclass(frozen=True)
@@ -27,6 +29,7 @@ class CategoriaContable:
     nombre: str
     activa: bool
     subcategorias: tuple[SubcategoriaContable, ...]
+    codigo_contable: str = ""
 
 
 @dataclass(frozen=True)
@@ -274,6 +277,19 @@ def _estado_configurado(
     )
 
 
+def _validar_codigo_contable(
+    codigo_contable: str,
+    elemento: str,
+) -> None:
+    """Valida que un código contable tenga dos dígitos ASCII."""
+
+    if re.fullmatch(r"[0-9]{2}", codigo_contable) is None:
+        raise ConfigError(
+            f"El código contable de {elemento} "
+            "debe contener exactamente dos dígitos (00-99)."
+        )
+
+
 def cargar_categorias_contables(
     ruta: str | Path | None = None,
 ) -> dict[str, CategoriaContable]:
@@ -309,6 +325,7 @@ def cargar_categorias_contables(
         )
 
     datos_categorias: dict[str, dict] = {}
+    codigos_categorias: dict[str, str] = {}
 
     for codigo_texto, valor in config[
         "categorias_contables"
@@ -316,19 +333,33 @@ def cargar_categorias_contables(
         codigo = codigo_texto.strip().upper()
         partes = [parte.strip() for parte in valor.split("|")]
 
-        if len(partes) not in (2, 3):
+        if len(partes) not in (3, 4):
             raise ConfigError(
                 f"La categoría {codigo} debe indicar "
-                "naturaleza, nombre y, opcionalmente, estado."
+                "naturaleza, código contable, nombre "
+                "y, opcionalmente, estado."
             )
 
-        naturaleza, nombre = partes[:2]
+        naturaleza, codigo_contable, nombre = partes[:3]
 
         naturaleza = naturaleza.upper()
 
         if naturaleza not in {"INGRESO", "GASTO"}:
             raise ConfigError(
                 f"La categoría {codigo} tiene una naturaleza no válida."
+            )
+
+        _validar_codigo_contable(
+            codigo_contable,
+            f"la categoría {codigo}",
+        )
+
+        if codigo_contable in codigos_categorias:
+            anterior = codigos_categorias[codigo_contable]
+
+            raise ConfigError(
+                f"Código contable duplicado {codigo_contable}: "
+                f"categorías {anterior} y {codigo}."
             )
 
         if not nombre:
@@ -338,15 +369,18 @@ def cargar_categorias_contables(
 
         activa = (
             _estado_configurado(
-                partes[2],
+                partes[3],
                 f"la categoría {codigo}",
             )
-            if len(partes) == 3
+            if len(partes) == 4
             else True
         )
 
+        codigos_categorias[codigo_contable] = codigo
+
         datos_categorias[codigo] = {
             "naturaleza": naturaleza,
+            "codigo_contable": codigo_contable,
             "nombre": nombre,
             "activa": activa,
             "subcategorias": [],
@@ -356,6 +390,8 @@ def cargar_categorias_contables(
         raise ConfigError(
             "No hay categorías contables configuradas."
         )
+
+    codigos_subcategorias: dict[tuple[str, str], str] = {}
 
     for clave_texto, valor in config[
         "subcategorias_contables"
@@ -378,13 +414,32 @@ def cargar_categorias_contables(
 
         partes = [parte.strip() for parte in valor.split("|")]
 
-        if len(partes) not in (1, 2):
+        if len(partes) not in (2, 3):
             raise ConfigError(
                 f"La subcategoría {clave} debe indicar "
-                "nombre y, opcionalmente, estado."
+                "código contable, nombre "
+                "y, opcionalmente, estado."
             )
 
-        nombre = partes[0]
+        codigo_contable, nombre = partes[:2]
+
+        _validar_codigo_contable(
+            codigo_contable,
+            f"la subcategoría {clave}",
+        )
+
+        clave_numerica = (
+            categoria_codigo,
+            codigo_contable,
+        )
+
+        if clave_numerica in codigos_subcategorias:
+            anterior = codigos_subcategorias[clave_numerica]
+
+            raise ConfigError(
+                f"Código contable duplicado {codigo_contable}: "
+                f"subcategorías {anterior} y {clave}."
+            )
 
         if not nombre:
             raise ConfigError(
@@ -393,12 +448,14 @@ def cargar_categorias_contables(
 
         activa = (
             _estado_configurado(
-                partes[1],
+                partes[2],
                 f"la subcategoría {clave}",
             )
-            if len(partes) == 2
+            if len(partes) == 3
             else True
         )
+
+        codigos_subcategorias[clave_numerica] = clave
 
         datos_categorias[categoria_codigo][
             "subcategorias"
@@ -407,6 +464,7 @@ def cargar_categorias_contables(
                 codigo=codigo,
                 nombre=nombre,
                 activa=activa,
+                codigo_contable=codigo_contable,
             )
         )
 
@@ -417,6 +475,7 @@ def cargar_categorias_contables(
             nombre=datos["nombre"],
             activa=datos["activa"],
             subcategorias=tuple(datos["subcategorias"]),
+            codigo_contable=datos["codigo_contable"],
         )
         for codigo, datos in datos_categorias.items()
     }
@@ -438,6 +497,7 @@ def categorias_contables_activas(
                 for subcategoria in categoria.subcategorias
                 if subcategoria.activa
             ),
+            codigo_contable=categoria.codigo_contable,
         )
         for categoria in categorias.values()
         if categoria.activa

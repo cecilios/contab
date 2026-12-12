@@ -1,3 +1,4 @@
+import re
 from decimal import Decimal, InvalidOperation
 from datetime import date, datetime
 
@@ -152,4 +153,28 @@ def periodo_a_texto_largo(periodo: date) -> str:
 
     return f"{mes.capitalize()} de {periodo.year}"
 
+
+def texto_a_tipo_cambio(texto: str) -> Decimal:
+    """Convierte un tipo de cambio con coma decimal a Decimal.
+
+    Solo admite valores estrictamente positivos, sin separadores
+    de miles ni notación científica.
+    """
+
+    texto = texto.strip()
+
+    if re.fullmatch(r"[0-9]+(?:,[0-9]+)?", texto) is None:
+        raise ValueError(
+            "El tipo de cambio debe ser un número positivo "
+            "con coma como separador decimal."
+        )
+
+    tipo_cambio = Decimal(texto.replace(",", "."))
+
+    if tipo_cambio <= 0:
+        raise ValueError(
+            "El tipo de cambio debe ser mayor que cero."
+        )
+
+    return tipo_cambio
 

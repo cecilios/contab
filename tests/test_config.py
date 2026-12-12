@@ -173,36 +173,369 @@ def test_cargar_categorias_contables(tmp_path: Path) -> None:
     ruta.write_text(
         """
 [categorias_contables]
-ING_ALQUILERES = INGRESO | Alquileres
-GAS_TRIBUTOS = GASTO | Tributos, tasas y recargos
+ING_ALQUILERES = INGRESO | 00 | Alquileres
+GAS_TRIBUTOS = GASTO | 03 | Tributos, tasas y recargos
 
 [subcategorias_contables]
-GAS_TRIBUTOS.IBI = Impuesto sobre Bienes Inmuebles
-GAS_TRIBUTOS.TRU = Tasa de Residuos Urbanos
+GAS_TRIBUTOS.IBI = 01 | Impuesto sobre Bienes Inmuebles
+GAS_TRIBUTOS.TRU = 02 | Tasa de Residuos Urbanos
 """.strip(),
         encoding="utf-8",
     )
 
     categorias = cargar_categorias_contables(ruta)
 
-    assert categorias["ING_ALQUILERES"].naturaleza == "INGRESO"
-    assert categorias["ING_ALQUILERES"].nombre == "Alquileres"
-    assert categorias["ING_ALQUILERES"].activa is True
-    assert categorias["ING_ALQUILERES"].subcategorias == ()
+    alquileres = categorias["ING_ALQUILERES"]
+
+    assert alquileres.codigo == "ING_ALQUILERES"
+    assert alquileres.codigo_contable == "00"
+    assert alquileres.naturaleza == "INGRESO"
+    assert alquileres.nombre == "Alquileres"
+    assert alquileres.activa is True
+    assert alquileres.subcategorias == ()
 
     tributos = categorias["GAS_TRIBUTOS"]
 
+    assert tributos.codigo == "GAS_TRIBUTOS"
+    assert tributos.codigo_contable == "03"
     assert tributos.naturaleza == "GASTO"
+    assert tributos.nombre == "Tributos, tasas y recargos"
+    assert tributos.activa is True
+
+    assert len(tributos.subcategorias) == 2
+
+    ibi, tru = tributos.subcategorias
+
+    assert ibi.codigo == "IBI"
+    assert ibi.codigo_contable == "01"
+    assert ibi.nombre == "Impuesto sobre Bienes Inmuebles"
+    assert ibi.activa is True
+
+    assert tru.codigo == "TRU"
+    assert tru.codigo_contable == "02"
+    assert tru.nombre == "Tasa de Residuos Urbanos"
+    assert tru.activa is True
+
+
+def test_cargar_categorias_contables_con_estado_explicito(
+    tmp_path: Path,
+) -> None:
+    ruta = tmp_path / "contab.ini"
+    ruta.write_text(
+        """
+[categorias_contables]
+GAS_TRIBUTOS = GASTO | 03 | Tributos | activa
+GAS_ANTIGUO = GASTO | 99 | Gastos antiguos | inactiva
+
+[subcategorias_contables]
+GAS_TRIBUTOS.IBI = 01 | IBI | activa
+GAS_TRIBUTOS.ANTIGUO = 99 | Tributo antiguo | inactiva
+""".strip(),
+        encoding="utf-8",
+    )
+
+    categorias = cargar_categorias_contables(ruta)
+
+    tributos = categorias["GAS_TRIBUTOS"]
+    antiguo = categorias["GAS_ANTIGUO"]
+
+    assert tributos.activa is True
+    assert tributos.codigo_contable == "03"
+
+    assert antiguo.activa is False
+    assert antiguo.codigo_contable == "99"
+
+    ibi, subcategoria_antigua = tributos.subcategorias
+
+    assert ibi.activa is True
+    assert ibi.codigo_contable == "01"
+
+    assert subcategoria_antigua.activa is False
+    assert subcategoria_antigua.codigo_contable == "99"
+
+
+@pytest.mark.parametrize(
+    ("categoria", "subcategoria", "identificador"),
+    [
+        (
+            "GASTO | Tributos",
+            "01 | IBI",
+            "GAS_TRIBUTOS",
+        ),
+        (
+            "GASTO | Tributos | activa",
+            "01 | IBI",
+            "GAS_TRIBUTOS",
+        ),
+        (
+            "GASTO | | Tributos",
+            "01 | IBI",
+            "GAS_TRIBUTOS",
+        ),
+        (
+            "GASTO | 03 | Tributos",
+            "IBI",
+            "GAS_TRIBUTOS.IBI",
+        ),
+        (
+            "GASTO | 03 | Tributos",
+            "IBI | activa",
+            "GAS_TRIBUTOS.IBI",
+        ),
+        (
+            "GASTO | 03 | Tributos",
+            "| IBI",
+            "GAS_TRIBUTOS.IBI",
+        ),
+    ],
+)
+def test_cargar_categorias_contables_exige_codigo_contable(
+    tmp_path: Path,
+    categoria: str,
+    subcategoria: str,
+    identificador: str,
+) -> None:
+    ruta = tmp_path / "contab.ini"
+    ruta.write_text(
+        f"""
+[categorias_contables]
+GAS_TRIBUTOS = {categoria}
+
+[subcategorias_contables]
+GAS_TRIBUTOS.IBI = {subcategoria}
+""".strip(),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigError) as error:
+        cargar_categorias_contables(ruta)
+
+    mensaje = str(error.value)
+
+    assert identificador in mensaje
+    assert "código contable" in mensaje.lower()
+
+
+@pytest.mark.parametrize(
+    "codigo",
+    [
+        "1",
+        "001",
+        "03.01",
+        "AB",
+        "A1",
+        "1A",
+        "-1",
+        "+1",
+        "0 1",
+        "０１",
+        "١٢",
+    ],
+)
+@pytest.mark.parametrize(
+    "nivel",
+    [
+        "categoria",
+        "subcategoria",
+    ],
+)
+def test_cargar_categorias_contables_rechaza_codigo_invalido(
+    tmp_path: Path,
+    codigo: str,
+    nivel: str,
+) -> None:
+    ruta = tmp_path / "contab.ini"
+
+    codigo_categoria = "03"
+    codigo_subcategoria = "01"
+
+    if nivel == "categoria":
+        codigo_categoria = codigo
+        identificador = "GAS_TRIBUTOS"
+    else:
+        codigo_subcategoria = codigo
+        identificador = "GAS_TRIBUTOS.IBI"
+
+    ruta.write_text(
+        f"""
+[categorias_contables]
+GAS_TRIBUTOS = GASTO | {codigo_categoria} | Tributos
+
+[subcategorias_contables]
+GAS_TRIBUTOS.IBI = {codigo_subcategoria} | IBI
+""".strip(),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigError) as error:
+        cargar_categorias_contables(ruta)
+
+    mensaje = str(error.value)
+
+    assert identificador in mensaje
+    assert "código contable" in mensaje.lower()
+
+
+@pytest.mark.parametrize(
+    "estado",
+    [
+        "activa",
+        "inactiva",
+    ],
+)
+def test_cargar_categorias_contables_rechaza_codigo_categoria_duplicado(
+    tmp_path: Path,
+    estado: str,
+) -> None:
+    ruta = tmp_path / "contab.ini"
+    ruta.write_text(
+        f"""
+[categorias_contables]
+ING_ALQUILERES = INGRESO | 03 | Alquileres
+GAS_TRIBUTOS = GASTO | 03 | Tributos | {estado}
+
+[subcategorias_contables]
+""".strip(),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigError) as error:
+        cargar_categorias_contables(ruta)
+
+    mensaje = str(error.value)
+
+    assert "03" in mensaje
+    assert "duplicado" in mensaje.lower()
+    assert "ING_ALQUILERES" in mensaje
+    assert "GAS_TRIBUTOS" in mensaje
+
+
+@pytest.mark.parametrize(
+    "estado",
+    [
+        "activa",
+        "inactiva",
+    ],
+)
+def test_cargar_categorias_contables_rechaza_codigo_subcategoria_duplicado(
+    tmp_path: Path,
+    estado: str,
+) -> None:
+    ruta = tmp_path / "contab.ini"
+    ruta.write_text(
+        f"""
+[categorias_contables]
+GAS_TRIBUTOS = GASTO | 03 | Tributos
+
+[subcategorias_contables]
+GAS_TRIBUTOS.IBI = 01 | IBI
+GAS_TRIBUTOS.TRU = 01 | Tasa de residuos | {estado}
+""".strip(),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigError) as error:
+        cargar_categorias_contables(ruta)
+
+    mensaje = str(error.value)
+
+    assert "01" in mensaje
+    assert "duplicado" in mensaje.lower()
+    assert "GAS_TRIBUTOS.IBI" in mensaje
+    assert "GAS_TRIBUTOS.TRU" in mensaje
+
+
+def test_cargar_categorias_contables_permite_codigos_relativos_repetidos(
+    tmp_path: Path,
+) -> None:
+    ruta = tmp_path / "contab.ini"
+    ruta.write_text(
+        """
+[categorias_contables]
+GAS_TRIBUTOS = GASTO | 03 | Tributos
+GAS_SERVICIOS_SUMINISTROS = GASTO | 04 | Servicios y suministros
+
+[subcategorias_contables]
+GAS_TRIBUTOS.IBI = 01 | IBI
+GAS_SERVICIOS_SUMINISTROS.AGUA = 01 | Agua
+""".strip(),
+        encoding="utf-8",
+    )
+
+    categorias = cargar_categorias_contables(ruta)
+
+    tributos = categorias["GAS_TRIBUTOS"]
+    suministros = categorias["GAS_SERVICIOS_SUMINISTROS"]
+
+    ibi = tributos.subcategorias[0]
+    agua = suministros.subcategorias[0]
+
+    assert ibi.codigo_contable == "01"
+    assert agua.codigo_contable == "01"
+
+    assert (
+        f"{tributos.codigo_contable}.{ibi.codigo_contable}"
+        == "03.01"
+    )
+
+    assert (
+        f"{suministros.codigo_contable}.{agua.codigo_contable}"
+        == "04.01"
+    )
+
+
+def test_cargar_categorias_contables_conserva_orden_declaracion(
+    tmp_path: Path,
+) -> None:
+    ruta = tmp_path / "contab.ini"
+    ruta.write_text(
+        """
+[categorias_contables]
+GAS_TRIBUTOS = GASTO | 03 | Tributos
+ING_ALQUILERES = INGRESO | 00 | Alquileres
+GAS_SEGUROS = GASTO | 99 | Seguros
+GAS_COMUNIDAD = GASTO | 01 | Comunidad
+
+[subcategorias_contables]
+GAS_TRIBUTOS.IBI = 05 | IBI
+GAS_TRIBUTOS.TRU = 01 | Tasa de residuos
+GAS_TRIBUTOS.OTROS = 99 | Otros tributos
+""".strip(),
+        encoding="utf-8",
+    )
+
+    categorias = cargar_categorias_contables(ruta)
+
+    assert list(categorias) == [
+        "GAS_TRIBUTOS",
+        "ING_ALQUILERES",
+        "GAS_SEGUROS",
+        "GAS_COMUNIDAD",
+    ]
+
+    assert [
+        categoria.codigo_contable
+        for categoria in categorias.values()
+    ] == ["03", "00", "99", "01"]
+
+    subcategorias = categorias["GAS_TRIBUTOS"].subcategorias
+
     assert [
         subcategoria.codigo
-        for subcategoria in tributos.subcategorias
-    ] == ["IBI", "TRU"]
+        for subcategoria in subcategorias
+    ] == ["IBI", "TRU", "OTROS"]
+
+    assert [
+        subcategoria.codigo_contable
+        for subcategoria in subcategorias
+    ] == ["05", "01", "99"]
 
 
 def test_categorias_contables_activas_filtra_elementos() -> None:
     categorias = {
         "ING_ALQUILERES": CategoriaContable(
             codigo="ING_ALQUILERES",
+            codigo_contable="00",
             naturaleza="INGRESO",
             nombre="Alquileres",
             activa=True,
@@ -210,6 +543,7 @@ def test_categorias_contables_activas_filtra_elementos() -> None:
         ),
         "GAS_ANTIGUO": CategoriaContable(
             codigo="GAS_ANTIGUO",
+            codigo_contable="99",
             naturaleza="GASTO",
             nombre="Categoría antigua",
             activa=False,
@@ -219,10 +553,16 @@ def test_categorias_contables_activas_filtra_elementos() -> None:
 
     activas = categorias_contables_activas(categorias)
 
-    assert [
-        categoria.codigo
-        for categoria in activas
-    ] == ["ING_ALQUILERES"]
+    assert len(activas) == 1
+
+    alquileres = activas[0]
+
+    assert alquileres.codigo == "ING_ALQUILERES"
+    assert alquileres.codigo_contable == "00"
+    assert alquileres.nombre == "Alquileres"
+    assert alquileres.naturaleza == "INGRESO"
+    assert alquileres.activa is True
+    assert alquileres.subcategorias == ()
 
 
 def test_validar_clasificacion_contable() -> None:
@@ -306,6 +646,79 @@ def test_validar_clasificacion_contable_rechaza_datos_invalidos(
         )
 
 
+def test_validar_clasificacion_contable_utiliza_identificadores_internos(
+    tmp_path: Path,
+) -> None:
+    ruta = tmp_path / "contab.ini"
+    ruta.write_text(
+        """
+[categorias_contables]
+GAS_TRIBUTOS = GASTO | 03 | Tributos
+
+[subcategorias_contables]
+GAS_TRIBUTOS.IBI = 01 | IBI
+""".strip(),
+        encoding="utf-8",
+    )
+
+    categorias = cargar_categorias_contables(ruta)
+
+    # El usuario selecciona la clasificación del apunte.
+    validar_clasificacion_contable(
+        categorias,
+        "GASTO",
+        "GAS_TRIBUTOS",
+        "IBI",
+    )
+
+    # Se rechaza el código numérico como identificador de categoría.
+    with pytest.raises(ValueError, match="no existe"):
+        validar_clasificacion_contable(
+            categorias,
+            "GASTO",
+            "03",
+            "IBI",
+        )
+
+    # Se rechaza el código numérico como identificador de subcategoría.
+    with pytest.raises(ValueError, match="no pertenece"):
+        validar_clasificacion_contable(
+            categorias,
+            "GASTO",
+            "GAS_TRIBUTOS",
+            "01",
+        )
+
+    # El usuario reorganiza la numeración del plan contable.
+    ruta.write_text(
+        """
+[categorias_contables]
+GAS_TRIBUTOS = GASTO | 07 | Tributos
+
+[subcategorias_contables]
+GAS_TRIBUTOS.IBI = 05 | IBI
+""".strip(),
+        encoding="utf-8",
+    )
+
+    categorias = cargar_categorias_contables(ruta)
+
+    assert categorias["GAS_TRIBUTOS"].codigo_contable == "07"
+
+    assert (
+        categorias["GAS_TRIBUTOS"].subcategorias[0].codigo_contable
+        == "05"
+    )
+
+    # La clasificación original del apunte sigue siendo válida.
+    validar_clasificacion_contable(
+        categorias,
+        "GASTO",
+        "GAS_TRIBUTOS",
+        "IBI",
+    )
+
+
 def test_validar_clasificacion_permite_codigos_inactivos_historicos() -> None:
     categorias = {
         "GAS_ANTIGUO": CategoriaContable(
@@ -336,17 +749,20 @@ def test_categorias_activas_filtra_subcategorias_inactivas() -> None:
     categorias = {
         "GAS_TRIBUTOS": CategoriaContable(
             codigo="GAS_TRIBUTOS",
+            codigo_contable="03",
             naturaleza="GASTO",
             nombre="Tributos",
             activa=True,
             subcategorias=(
                 SubcategoriaContable(
                     codigo="IBI",
+                    codigo_contable="01",
                     nombre="IBI",
                     activa=True,
                 ),
                 SubcategoriaContable(
                     codigo="ANTIGUA",
+                    codigo_contable="99",
                     nombre="Tributo antiguo",
                     activa=False,
                 ),
@@ -356,10 +772,24 @@ def test_categorias_activas_filtra_subcategorias_inactivas() -> None:
 
     activas = categorias_contables_activas(categorias)
 
-    assert [
-        subcategoria.codigo
-        for subcategoria in activas[0].subcategorias
-    ] == ["IBI"]
+    assert len(activas) == 1
+
+    tributos = activas[0]
+
+    assert tributos.codigo == "GAS_TRIBUTOS"
+    assert tributos.codigo_contable == "03"
+
+    assert len(tributos.subcategorias) == 1
+
+    ibi = tributos.subcategorias[0]
+
+    assert ibi.codigo == "IBI"
+    assert ibi.codigo_contable == "01"
+    assert ibi.nombre == "IBI"
+    assert ibi.activa is True
+
+    # El filtrado no modifica el plan contable original.
+    assert len(categorias["GAS_TRIBUTOS"].subcategorias) == 2
 
 
 def test_cargar_bancos(

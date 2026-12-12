@@ -1,0 +1,425 @@
+
+{% extends "base.html" %}
+
+{% block title %}
+    Detalle de ingresos y gastos - Contab
+{% endblock %}
+
+{% macro mostrar_importes(importe) %}
+    <td class="detalle-ingresos-gastos__importe">
+        {{ importe_a_texto(importe) }}
+    </td>
+
+    {% if mostrar_chf %}
+        <td class="detalle-ingresos-gastos__importe">
+            {{ importe_a_texto(
+                convertir_importe(importe, tipo_cambio)
+            ) }}
+        </td>
+    {% endif %}
+{% endmacro %}
+
+{% macro mostrar_linea(linea, en_subgrupo=false) %}
+    <tr class="detalle-ingresos-gastos__linea">
+        <td class="detalle-ingresos-gastos__fecha">
+            {{ fecha_a_texto(linea.fecha) }}
+        </td>
+
+        <td
+            {% if en_subgrupo %}
+                class="detalle-ingresos-gastos__concepto-subgrupo"
+            {% endif %}
+        >
+            {{ linea.concepto }}
+        </td>
+
+        {{ mostrar_importes(linea.importe) }}
+    </tr>
+{% endmacro %}
+
+{% macro mostrar_bloque(bloque) %}
+    {% set numero_columnas = 4 if mostrar_chf else 3 %}
+
+    <tr class="detalle-ingresos-gastos__bloque">
+        <th colspan="{{ numero_columnas }}">
+            {{ bloque.nombre }}
+        </th>
+    </tr>
+
+    {% for grupo in bloque.grupos %}
+        <tr class="detalle-ingresos-gastos__grupo">
+            <th colspan="{{ numero_columnas }}">
+                {{ grupo.codigo }} — {{ grupo.nombre }}
+            </th>
+        </tr>
+
+        {% for linea in grupo.lineas %}
+            {{ mostrar_linea(linea) }}
+        {% endfor %}
+
+        {% for subgrupo in grupo.subgrupos %}
+            <tr class="detalle-ingresos-gastos__subgrupo">
+                <th colspan="{{ numero_columnas }}">
+                    {{ subgrupo.codigo }} — {{ subgrupo.nombre }}
+                </th>
+            </tr>
+
+            {% for linea in subgrupo.lineas %}
+                {{ mostrar_linea(linea, true) }}
+            {% endfor %}
+
+            <tr class="detalle-ingresos-gastos__subtotal">
+                <th colspan="2">
+                    Subtotal {{ subgrupo.codigo }} — {{ subgrupo.nombre }}
+                </th>
+
+                {{ mostrar_importes(subgrupo.total) }}
+            </tr>
+        {% endfor %}
+
+        <tr class="detalle-ingresos-gastos__total-grupo">
+            <th colspan="2">
+                Total {{ grupo.codigo }} — {{ grupo.nombre }}
+            </th>
+
+            {{ mostrar_importes(grupo.total) }}
+        </tr>
+
+    {% else %}
+        <tr class="detalle-ingresos-gastos__sin-apuntes">
+            <td colspan="{{ numero_columnas }}">
+                Sin {{ bloque.nombre|lower }} en este ejercicio.
+            </td>
+        </tr>
+    {% endfor %}
+
+    <tr class="detalle-ingresos-gastos__total-bloque">
+        <th colspan="2">
+            TOTAL {{ bloque.nombre }}
+        </th>
+
+        {{ mostrar_importes(bloque.total) }}
+    </tr>
+{% endmacro %}
+
+{% block content %}
+
+<section class="detalle-ingresos-gastos">
+
+    <h1 class="no-imprimir">
+        Detalle de ingresos y gastos
+    </h1>
+
+    <form
+        method="get"
+        id="formulario-detalle-ingresos-gastos"
+        class="detalle-ingresos-gastos__filtros no-imprimir"
+    >
+        <div class="detalle-ingresos-gastos__fila-filtros">
+
+            <div class="detalle-ingresos-gastos__campo-filtro">
+                <label for="anio">Ejercicio:</label>
+
+                <input
+                    type="number"
+                    id="anio"
+                    name="anio"
+                    min="1"
+                    max="9999"
+                    value="{{ anio }}"
+                    required
+                    class="campo-ejercicio"
+                >
+            </div>
+
+            <div class="detalle-ingresos-gastos__campo-filtro">
+                <label for="inmueble_id">Inmueble:</label>
+
+                <select
+                    id="inmueble_id"
+                    name="inmueble_id"
+                    required
+                >
+                    <option value="">Seleccione...</option>
+
+                    <option
+                        value="todos"
+                        {% if seleccion == "todos" %}selected{% endif %}
+                    >
+                        Todos los inmuebles
+                    </option>
+
+                    {% for inmueble in inmuebles %}
+                        <option
+                            value="{{ inmueble.id }}"
+                            {% if seleccion == inmueble.id|string %}
+                                selected
+                            {% endif %}
+                        >
+                            {{ inmueble.referencia }}
+                            - {{ inmueble.descripcion }}
+                            {% if not inmueble.activo %}
+                                (inactivo)
+                            {% endif %}
+                        </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="detalle-ingresos-gastos__acciones">
+                <button type="submit">Consultar</button>
+
+                {% if informe %}
+                    <button
+                        type="button"
+                        id="imprimir-detalle"
+                        onclick="window.print()"
+                    >
+                        Imprimir
+                    </button>
+                {% endif %}
+
+                {% if informe or seleccion == "todos" %}
+                    <a
+                        id="exportar-detalle"
+                        class="detalle-ingresos-gastos__boton-exportar"
+                        href="{{ url_for(
+                            'informes.detalle_ingresos_gastos',
+                            anio=anio,
+                            inmueble_id=seleccion,
+                            mostrar_chf='1' if mostrar_chf else none,
+                            tipo_cambio=tipo_cambio_texto if mostrar_chf else none,
+                            exportar='xlsx'
+                        ) }}"
+                    >
+                        Exportar a Excel
+                    </a>
+                {% endif %}
+            </div>
+
+        </div>
+
+        <div class="detalle-ingresos-gastos__conversion">
+            <div class="checkbox-field">
+                <label for="mostrar_chf">
+                    <input
+                        type="checkbox"
+                        id="mostrar_chf"
+                        name="mostrar_chf"
+                        value="1"
+                        {% if mostrar_chf %}checked{% endif %}
+                    >
+                    Mostrar importes en CHF
+                </label>
+            </div>
+
+            <div class="detalle-ingresos-gastos__tipo-cambio">
+                <label for="tipo_cambio">
+                    Tipo de cambio 1 EUR =
+                </label>
+
+                <input
+                    type="text"
+                    id="tipo_cambio"
+                    name="tipo_cambio"
+                    inputmode="decimal"
+                    value="{{ tipo_cambio_texto }}"
+                    class="detalle-ingresos-gastos__campo-cambio"
+                    {% if mostrar_chf %}
+                        required
+                    {% else %}
+                        disabled
+                    {% endif %}
+                >
+
+                <span>CHF</span>
+            </div>
+        </div>
+    </form>
+
+    {% if seleccion == "todos" %}
+
+        <p class="detalle-ingresos-gastos__aviso-conjunto no-imprimir">
+            El informe conjunto no se muestra en pantalla.
+            Para obtenerlo, utilice Exportar a Excel:
+            se generará una hoja por cada inmueble.
+        </p>
+
+    {% elif informe %}
+
+        <header class="detalle-ingresos-gastos__cabecera">
+            <h2>
+                Detalle de ingresos y gastos del año {{ informe.anio }}
+            </h2>
+
+            <p>
+                {{ informe.inmueble.referencia }}
+                — {{ informe.inmueble.descripcion }}
+            </p>
+
+            {% if mostrar_chf %}
+                <p class="detalle-ingresos-gastos__tipos-cambio">
+                    1 EUR = {{ tipo_cambio_texto }} CHF
+                    ·
+                    1 CHF = {{ inverso_texto }} EUR
+                </p>
+            {% endif %}
+        </header>
+
+        <div class="detalle-ingresos-gastos__desplazamiento">
+
+            <table class="detalle-ingresos-gastos__tabla{% if mostrar_chf %} detalle-ingresos-gastos__tabla--chf{% endif %}">
+                <colgroup>
+                    <col class="detalle-ingresos-gastos__col-fecha">
+                    <col class="detalle-ingresos-gastos__col-concepto">
+                    <col class="detalle-ingresos-gastos__col-importe">
+
+                    {% if mostrar_chf %}
+                        <col class="detalle-ingresos-gastos__col-importe">
+                    {% endif %}
+                </colgroup>
+
+                <thead>
+                    <tr>
+                        <th>Fecha</th>
+                        <th>Concepto</th>
+                        <th class="detalle-ingresos-gastos__importe">
+                            EUR
+                        </th>
+
+                        {% if mostrar_chf %}
+                            <th class="detalle-ingresos-gastos__importe">
+                                CHF
+                            </th>
+                        {% endif %}
+                    </tr>
+                </thead>
+
+                <tbody>
+                    {{ mostrar_bloque(informe.ingresos) }}
+
+                    <tr class="detalle-ingresos-gastos__separador" aria-hidden="true">
+                        <td colspan="{{ 4 if mostrar_chf else 3 }}"></td>
+                    </tr>
+
+                    {{ mostrar_bloque(informe.gastos) }}
+
+                    <tr class="detalle-ingresos-gastos__separador" aria-hidden="true">
+                        <td colspan="{{ 4 if mostrar_chf else 3 }}"></td>
+                    </tr>
+
+                    <tr class="detalle-ingresos-gastos__resultado">
+                        <th colspan="2">
+                            RESULTADO ECONÓMICO
+                        </th>
+
+                        {{ mostrar_importes(informe.resultado) }}
+                    </tr>
+                </tbody>
+            </table>
+
+        </div>
+
+    {% endif %}
+
+    <nav class="detalle-ingresos-gastos__navegacion no-imprimir">
+        <a href="{{ url_for('informes.indice') }}">
+            Volver a informes
+        </a>
+    </nav>
+
+</section>
+
+<script>
+    (() => {
+        const formulario = document.getElementById(
+            "formulario-detalle-ingresos-gastos"
+        );
+
+        const ejercicio = document.getElementById("anio");
+        const inmueble = document.getElementById("inmueble_id");
+        const casilla = document.getElementById("mostrar_chf");
+        const campo = document.getElementById("tipo_cambio");
+
+        const imprimir = document.getElementById(
+            "imprimir-detalle"
+        );
+
+        const exportar = document.getElementById(
+            "exportar-detalle"
+        );
+
+        const enlaceExportacion = exportar
+            ? exportar.getAttribute("href")
+            : null;
+
+        function obtenerParametros() {
+            return {
+                anio: ejercicio.value,
+                inmueble: inmueble.value,
+                mostrarChf: casilla.checked,
+                tipoCambio: casilla.checked
+                    ? campo.value.trim()
+                    : ""
+            };
+        }
+
+        const parametrosConsultados = obtenerParametros();
+
+        function actualizarCampoCambio() {
+            campo.disabled = !casilla.checked;
+            campo.required = casilla.checked;
+        }
+
+        function actualizarAcciones() {
+            const actuales = obtenerParametros();
+
+            const modificados = (
+                actuales.anio !== parametrosConsultados.anio
+                || actuales.inmueble !== parametrosConsultados.inmueble
+                || actuales.mostrarChf !== parametrosConsultados.mostrarChf
+                || actuales.tipoCambio !== parametrosConsultados.tipoCambio
+            );
+
+            if (imprimir) {
+                imprimir.disabled = modificados;
+            }
+
+            if (exportar) {
+                if (modificados) {
+                    exportar.removeAttribute("href");
+                    exportar.setAttribute("aria-disabled", "true");
+                    exportar.setAttribute("tabindex", "-1");
+                } else {
+                    exportar.setAttribute("href", enlaceExportacion);
+                    exportar.removeAttribute("aria-disabled");
+                    exportar.removeAttribute("tabindex");
+                }
+            }
+        }
+
+        function actualizarFormulario() {
+            actualizarCampoCambio();
+            actualizarAcciones();
+        }
+
+        formulario.addEventListener(
+            "input",
+            actualizarFormulario
+        );
+
+        formulario.addEventListener(
+            "change",
+            actualizarFormulario
+        );
+
+        window.addEventListener(
+            "pageshow",
+            actualizarFormulario
+        );
+
+        actualizarFormulario();
+    })();
+</script>
+
+{% endblock %}

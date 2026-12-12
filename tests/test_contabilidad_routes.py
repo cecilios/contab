@@ -610,12 +610,12 @@ def test_formulario_nuevo_apunte_responde(
     ruta.write_text(
         """
 [categorias_contables]
-ING_ALQUILERES = INGRESO | Alquileres
-GAS_TRIBUTOS = GASTO | Tributos
+ING_ALQUILERES = INGRESO | 00 | Alquileres
+GAS_TRIBUTOS = GASTO | 04 | Tributos
 
 [subcategorias_contables]
-GAS_TRIBUTOS.IBI = Impuesto sobre Bienes Inmuebles
-GAS_TRIBUTOS.TRU = Tasa de Residuos Urbanos
+GAS_TRIBUTOS.IBI = 01 | Impuesto sobre Bienes Inmuebles
+GAS_TRIBUTOS.TRU = 02 | Tasa de Residuos Urbanos
 """.strip(),
         encoding="utf-8",
     )
@@ -656,7 +656,7 @@ def test_formulario_apunte_solo_ofrece_dos_opciones_dia_hasta(
     ruta.write_text(
         """
 [categorias_contables]
-GAS_COMUNIDAD = GASTO | Comunidad
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
 """.strip(),
@@ -714,7 +714,7 @@ def test_formulario_apunte_muestra_indicadores_dias_periodo(
     ruta.write_text(
         """
 [categorias_contables]
-GAS_COMUNIDAD = GASTO | Comunidad
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
 """.strip(),
@@ -755,10 +755,10 @@ def test_crear_apunte_desde_formulario(
     ruta.write_text(
         """
 [categorias_contables]
-GAS_TRIBUTOS = GASTO | Tributos
+GAS_TRIBUTOS = GASTO | 04 | Tributos
 
 [subcategorias_contables]
-GAS_TRIBUTOS.TRU = Tasa de Residuos Urbanos
+GAS_TRIBUTOS.TRU = 02 | Tasa de Residuos Urbanos
 """.strip(),
         encoding="utf-8",
     )
@@ -980,7 +980,7 @@ def test_crear_apunte_negativo_desde_formulario(
     ruta.write_text(
         """
 [categorias_contables]
-GAS_COMUNIDAD = GASTO | Comunidad
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
 """.strip(),
@@ -1093,7 +1093,7 @@ def test_crear_apunte_repercutir_crea_movimiento_previsto(
     ruta.write_text(
         """
     [categorias_contables]
-    GAS_COMUNIDAD = GASTO | Comunidad
+    GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
     [subcategorias_contables]
     """.strip(),
@@ -1222,7 +1222,7 @@ def test_crear_apunte_sin_movimiento_previsto(
     ruta.write_text(
         """
 [categorias_contables]
-GAS_COMUNIDAD = GASTO | Comunidad
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
 """.strip(),
@@ -1325,7 +1325,7 @@ def test_nuevo_apunte_rechaza_fechas_previstas_invertidas(
     ruta.write_text(
         """
 [categorias_contables]
-GAS_COMUNIDAD = GASTO | Comunidad
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
 """.strip(),
@@ -1398,7 +1398,7 @@ def test_nuevo_apunte_ignora_fechas_previstas_si_no_crea_movimiento(
     ruta.write_text(
         """
 [categorias_contables]
-GAS_COMUNIDAD = GASTO | Comunidad
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
 """.strip(),
@@ -1470,7 +1470,7 @@ def test_nuevo_apunte_exige_revalidar_si_cambian_fechas_previstas(
     ruta.write_text(
         """
 [categorias_contables]
-GAS_COMUNIDAD = GASTO | Comunidad
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
 """.strip(),
@@ -1568,7 +1568,7 @@ def test_crear_apunte_invalido_no_guarda_datos(
     ruta.write_text(
         """
 [categorias_contables]
-GAS_COMUNIDAD = GASTO | Comunidad
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
 """.strip(),
@@ -1638,13 +1638,13 @@ def test_formulario_editar_apunte_muestra_datos(
     ruta.write_text(
         """
 [categorias_contables]
-GAS_TRIBUTOS = GASTO | Tributos
-GAS_COMUNIDAD = GASTO | Comunidad
-ING_ALQUILERES = INGRESO | Alquileres
-ING_OTROS = INGRESO | Otros ingresos
+GAS_TRIBUTOS = GASTO | 04 | Tributos
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
+ING_ALQUILERES = INGRESO | 00 | Alquileres
+ING_OTROS = INGRESO | 01 | Otros ingresos
 
 [subcategorias_contables]
-GAS_TRIBUTOS.TRU = Tasa de Residuos Urbanos
+GAS_TRIBUTOS.TRU = 02 | Tasa de Residuos Urbanos
 """.strip(),
         encoding="utf-8",
     )
@@ -1726,11 +1726,11 @@ def test_editar_apunte_guarda_cambios(
     ruta.write_text(
         """
 [categorias_contables]
-GAS_COMUNIDAD = GASTO | Comunidad
-GAS_TRIBUTOS = GASTO | Tributos
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
+GAS_TRIBUTOS = GASTO | 04 | Tributos
 
 [subcategorias_contables]
-GAS_TRIBUTOS.IBI = Impuesto sobre Bienes Inmuebles
+GAS_TRIBUTOS.IBI = 01 | Impuesto sobre Bienes Inmuebles
 """.strip(),
         encoding="utf-8",
     )
@@ -1859,7 +1859,7 @@ def test_editar_apunte_negativo_muestra_importes_con_signo(
     ruta.write_text(
         """
 [categorias_contables]
-GAS_COMUNIDAD = GASTO | Comunidad
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
 """.strip(),
@@ -1951,7 +1951,7 @@ def test_editar_apunte_guarda_signo_y_actualiza_previsto(
     ruta.write_text(
         """
 [categorias_contables]
-GAS_COMUNIDAD = GASTO | Comunidad
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
 """.strip(),
@@ -2531,7 +2531,7 @@ def test_crear_movimiento_previsto_sin_fechas_no_usa_fecha_apunte(
     ruta.write_text(
         """
 [categorias_contables]
-GAS_COMUNIDAD = GASTO | Comunidad
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
 """.strip(),
@@ -2635,7 +2635,7 @@ def test_crear_movimiento_previsto_con_solo_fecha_desde(
     ruta.write_text(
         """
 [categorias_contables]
-GAS_COMUNIDAD = GASTO | Comunidad
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
 """.strip(),
@@ -2739,7 +2739,7 @@ def test_nuevo_apunte_rechaza_fecha_prevista_hasta_sin_desde(
     ruta.write_text(
         """
 [categorias_contables]
-GAS_COMUNIDAD = GASTO | Comunidad
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
 """.strip(),
@@ -2821,7 +2821,7 @@ def test_nuevo_apunte_exige_revalidar_si_se_desactiva_movimiento(
     ruta.write_text(
         """
 [categorias_contables]
-GAS_COMUNIDAD = GASTO | Comunidad
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
 """.strip(),
@@ -3253,7 +3253,7 @@ def test_editar_apunte_conciliado_sincroniza_datos_descriptivos(
     ruta.write_text(
         """
 [categorias_contables]
-GAS_COMUNIDAD = GASTO | Comunidad
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
 """.strip(),
@@ -3409,10 +3409,10 @@ def test_editar_apunte_conciliado_rechaza_cambio_importe(
     ruta.write_text(
         """
 [categorias_contables]
-GAS_COMUNIDAD = GASTO | Comunidad
-GAS_REPARACIONES = GASTO | Reparaciones
-ING_ALQUILERES = INGRESO | Alquileres
-ING_OTROS = INGRESO | Otros ingresos
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
+GAS_REPARACIONES = GASTO | 06 | Reparaciones
+ING_ALQUILERES = INGRESO | 00 | Alquileres
+ING_OTROS = INGRESO | 01 | Otros ingresos
 
 [subcategorias_contables]
 """.strip(),
@@ -3597,7 +3597,7 @@ def test_flujo_apunte_conciliacion_automatica_protege_importe(
     ruta.write_text(
         """
 [categorias_contables]
-GAS_COMUNIDAD = GASTO | Comunidad
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
 """.strip(),
@@ -3874,10 +3874,10 @@ def test_flujo_apunte_conciliacion_manual_sincroniza_descripcion(
     ruta.write_text(
         """
 [categorias_contables]
-GAS_TRIBUTOS = GASTO | Tributos
+GAS_TRIBUTOS = GASTO | 04 | Tributos
 
 [subcategorias_contables]
-GAS_TRIBUTOS.IBI = IBI
+GAS_TRIBUTOS.IBI = 01 | IBI
 """.strip(),
         encoding="utf-8",
     )
@@ -4264,10 +4264,10 @@ def test_validar_apunte_agua_avisa_de_discontinuidad(
     ruta.write_text(
         """
 [categorias_contables]
-GAS_SERVICIOS_SUMINISTROS = GASTO | Servicios y suministros
+GAS_SERVICIOS_SUMINISTROS = GASTO | 05 | Servicios y suministros
 
 [subcategorias_contables]
-GAS_SERVICIOS_SUMINISTROS.AGUA = Agua
+GAS_SERVICIOS_SUMINISTROS.AGUA = 01 | Agua
 """.strip(),
         encoding="utf-8",
     )
@@ -4393,10 +4393,10 @@ def test_editar_apunte_con_imputacion_persistida(
     ruta.write_text(
         """
 [categorias_contables]
-GAS_COMUNIDAD = GASTO | Comunidad
-GAS_REPARACIONES = GASTO | Reparaciones
-ING_ALQUILERES = INGRESO | Alquileres
-ING_OTROS = INGRESO | Otros ingresos
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
+GAS_REPARACIONES = GASTO | 06 | Reparaciones
+ING_ALQUILERES = INGRESO | 00 | Alquileres
+ING_OTROS = INGRESO | 01 | Otros ingresos
 
 [subcategorias_contables]
 """.strip(),
@@ -4655,9 +4655,9 @@ def test_editar_apunte_con_factura_rechaza_cambio_importe(
     ruta.write_text(
         """
 [categorias_contables]
-ING_ALQUILERES = INGRESO | Alquileres
-ING_OTROS = INGRESO | Otros ingresos
-GAS_COMUNIDAD = GASTO | Comunidad
+ING_ALQUILERES = INGRESO | 00 | Alquileres
+ING_OTROS = INGRESO | 01 | Otros ingresos
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
 """.strip(),
@@ -5048,10 +5048,10 @@ def test_formulario_ingreso_conciliado_limita_clasificaciones(
     ruta.write_text(
         """
 [categorias_contables]
-ING_ALQUILERES = INGRESO | Alquileres
-ING_OTROS = INGRESO | Otros ingresos
-ING_INTERESES = INGRESO | Intereses
-GAS_COMUNIDAD = GASTO | Comunidad
+ING_ALQUILERES = INGRESO | 00 | Alquileres
+ING_OTROS = INGRESO | 01 | Otros ingresos
+ING_INTERESES = INGRESO | 02 | Intereses
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
 """.strip(),
@@ -5165,8 +5165,8 @@ def test_formulario_limita_tratamientos_segun_naturaleza(
     ruta.write_text(
         """
 [categorias_contables]
-ING_OTROS = INGRESO | Otros ingresos
-GAS_COMUNIDAD = GASTO | Comunidad
+ING_OTROS = INGRESO | 01 | Otros ingresos
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
 """.strip(),
@@ -5273,15 +5273,15 @@ def test_editar_apunte_con_elementos_inactivos(
     ruta.write_text(
         """
 [categorias_contables]
-GAS_COMUNIDAD = GASTO | Comunidad
-GAS_ANTIGUA = GASTO | Categoría antigua | inactiva
-GAS_OTRA = GASTO | Otra categoría antigua | inactiva
-GAS_TRIBUTOS = GASTO | Tributos
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
+GAS_ANTIGUA = GASTO | 97 | Categoría antigua | inactiva
+GAS_OTRA = GASTO | 98 | Otra categoría antigua | inactiva
+GAS_TRIBUTOS = GASTO | 04 | Tributos
 
 [subcategorias_contables]
-GAS_TRIBUTOS.IBI = IBI
-GAS_TRIBUTOS.ANTIGUA = Tasa antigua | inactiva
-GAS_TRIBUTOS.OTRA = Otra tasa antigua | inactiva
+GAS_TRIBUTOS.IBI = 01 | IBI
+GAS_TRIBUTOS.ANTIGUA = 98 | Tasa antigua | inactiva
+GAS_TRIBUTOS.OTRA = 99 | Otra tasa antigua | inactiva
 """.strip(),
         encoding="utf-8",
     )

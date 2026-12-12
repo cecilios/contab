@@ -535,7 +535,7 @@ def test_contabilizar_factura_conserva_aviso_revision(
     ruta.write_text(
         """
 [categorias_contables]
-ING_ALQUILERES = INGRESO | Alquileres
+ING_ALQUILERES = INGRESO | 00 | Alquileres
 
 [subcategorias_contables]
 """.strip(),
@@ -670,7 +670,7 @@ def test_contabilizar_ingreso_sin_factura_persiste_operacion_completa(
     ruta.write_text(
         """
 [categorias_contables]
-ING_ALQUILERES = INGRESO | Alquileres
+ING_ALQUILERES = INGRESO | 00 | Alquileres
 
 [subcategorias_contables]
 """.strip(),
@@ -795,7 +795,7 @@ def test_listar_facturacion_bloquea_revision_pendiente(
     ruta.write_text(
         """
 [categorias_contables]
-ING_ALQUILERES = INGRESO | Alquileres
+ING_ALQUILERES = INGRESO | 00 | Alquileres
 
 [subcategorias_contables]
 """.strip(),
@@ -900,7 +900,7 @@ def test_contabilizar_factura_rechaza_revision_pendiente(
     ruta.write_text(
         """
 [categorias_contables]
-ING_ALQUILERES = INGRESO | Alquileres
+ING_ALQUILERES = INGRESO | 00 | Alquileres
 
 [subcategorias_contables]
 """.strip(),
@@ -4878,8 +4878,8 @@ def test_previsualizar_factura_rechaza_cambio_importe_gasto_facturable(
     ruta.write_text(
         """
 [categorias_contables]
-ING_ALQUILERES = INGRESO | Alquileres
-GAS_COMUNIDAD = GASTO | Comunidad
+ING_ALQUILERES = INGRESO | 00 | Alquileres
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
 """.strip(),
@@ -5022,8 +5022,8 @@ def test_contabilizar_factura_rechaza_cambio_importe_gasto_facturable(
     ruta.write_text(
         """
 [categorias_contables]
-ING_ALQUILERES = INGRESO | Alquileres
-GAS_COMUNIDAD = GASTO | Comunidad
+ING_ALQUILERES = INGRESO | 00 | Alquileres
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
 """.strip(),
@@ -5461,7 +5461,7 @@ def test_crear_apuntes_automaticos_desde_facturacion(
     ruta_config.write_text(
         """
 [categorias_contables]
-GAS_COMUNIDAD = GASTO | Comunidad
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
 """.strip(),
@@ -5619,7 +5619,7 @@ def test_crear_apuntes_automaticos_rechaza_segunda_generacion(
     ruta_config.write_text(
         """
 [categorias_contables]
-GAS_COMUNIDAD = GASTO | Comunidad
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
 """.strip(),
@@ -5746,7 +5746,7 @@ def test_crear_apuntes_automaticos_no_guarda_si_uno_falla(
     ruta_config.write_text(
         """
 [categorias_contables]
-GAS_COMUNIDAD = GASTO | Comunidad
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
 """.strip(),
@@ -5873,8 +5873,8 @@ def test_factura_negativa_permite_previsualizar_pero_no_contabilizar(
     ruta.write_text(
         """
 [categorias_contables]
-ING_ALQUILERES = INGRESO | Alquileres
-GAS_COMUNIDAD = GASTO | Comunidad
+ING_ALQUILERES = INGRESO | 00 | Alquileres
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
 """.strip(),
