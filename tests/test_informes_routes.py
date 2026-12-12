@@ -2423,7 +2423,7 @@ def test_detalle_xlsx_exporta_inmueble_con_chf(
     assert hoja["C3"].data_type == "n"
 
     assert hoja["C4"].value == (
-        "=ROUND(1/$C$4,4)"
+        "=ROUND(1/$C$3,4)"
     )
 
     fila_alquiler = _fila_exportacion_detalle(
@@ -2434,7 +2434,7 @@ def test_detalle_xlsx_exporta_inmueble_con_chf(
     assert hoja.cell(fila_alquiler, 3).value == 1234.56
 
     assert hoja.cell(fila_alquiler, 4).value == (
-        f"=ROUND(C{fila_alquiler}*$C$4,2)"
+        f"=ROUND(C{fila_alquiler}*$C$3,2)"
     )
 
     subtotal = _fila_exportacion_detalle(
@@ -2443,7 +2443,7 @@ def test_detalle_xlsx_exporta_inmueble_con_chf(
     )
 
     assert hoja.cell(subtotal, 4).value == (
-        f"=ROUND(C{subtotal}*$C$4,2)"
+        f"=ROUND(C{subtotal}*$C$3,2)"
     )
 
     resultado = _fila_exportacion_detalle(
@@ -2452,7 +2452,7 @@ def test_detalle_xlsx_exporta_inmueble_con_chf(
     )
 
     assert hoja.cell(resultado, 4).value == (
-        f"=ROUND(C{resultado}*$C$4,2)"
+        f"=ROUND(C{resultado}*$C$3,2)"
     )
 
 
@@ -2590,7 +2590,7 @@ def test_detalle_xlsx_exporta_todos(
             assert hoja["C3"].value == 0.964
 
             assert hoja["C4"].value == (
-                "=ROUND(1/$C$4,4)"
+                "=ROUND(1/$C$3,4)"
             )
 
     # El inmueble inactivo conserva sus apuntes históricos.
