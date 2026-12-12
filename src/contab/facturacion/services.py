@@ -692,7 +692,8 @@ def preparar_registro_contable_factura(
         fecha_prevista_hasta=periodo_hasta,
         fecha=factura.fecha_emision,
         naturaleza="INGRESO",
-        categoria="ING_ALQUILERES",
+        categoria="ING_INGRESOS",
+        subcategoria="ALQUILERES",
         concepto=_concepto_alquiler_mensual(
             contrato.concepto_factura,
             periodo_desde,
@@ -749,7 +750,8 @@ def contabilizar_ingreso_sin_factura(
         fecha_prevista_hasta=periodo_hasta,
         fecha=fecha,
         naturaleza="INGRESO",
-        categoria="ING_ALQUILERES",
+        categoria="ING_INGRESOS",
+        subcategoria="ALQUILERES",
         concepto=_concepto_alquiler_mensual(
             contrato.concepto_factura,
             periodo,
@@ -1672,7 +1674,8 @@ def preparar_reapertura_revision(
 
         if (
             apunte.naturaleza == "INGRESO"
-            and apunte.categoria == "ING_ALQUILERES"
+            and apunte.categoria == "ING_INGRESOS"
+            and apunte.subcategoria == "ALQUILERES"
             and apunte.periodo_desde is not None
             and apunte.periodo_desde >= periodo_aplicacion
         ):

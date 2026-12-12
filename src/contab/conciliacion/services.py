@@ -647,7 +647,8 @@ def crear_movimiento_desde_apunte(
 
     if (
         apunte.naturaleza == "INGRESO"
-        and apunte.categoria == "ING_ALQUILERES"
+        and apunte.categoria == "ING_INGRESOS"
+        and apunte.subcategoria == "ALQUILERES"
     ):
         contrato = resolver_contrato_alquiler(
             apunte,
@@ -2619,7 +2620,8 @@ def buscar_movimiento_alquiler(
             for movimiento in contrato.movimientos_previstos
             if movimiento.apunte is not None
             and movimiento.apunte.naturaleza == "INGRESO"
-            and movimiento.apunte.categoria == "ING_ALQUILERES"
+            and movimiento.apunte.categoria == "ING_INGRESOS"
+            and movimiento.apunte.subcategoria == "ALQUILERES"
             and movimiento.apunte.periodo_desde == periodo_desde
             and movimiento.apunte.periodo_hasta == periodo_hasta
         ),

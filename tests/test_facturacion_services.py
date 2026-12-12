@@ -5,7 +5,10 @@ import pytest
 from datetime import date
 from sqlalchemy import select
 
-from contab.config import CategoriaContable
+from contab.config import (
+    CategoriaContable,
+    SubcategoriaContable,
+)
 from contab.models import (
     AjusteRenta,
     AnexoContrato,
@@ -213,6 +216,27 @@ def _crear_inmueble_prueba(**datos) -> Inmueble:
         }
 
     return Inmueble(**{**propiedad, **datos})
+
+
+@pytest.fixture
+def categorias_alquiler():
+    """Proporciona la clasificación funcional de los alquileres."""
+
+    return {
+        "ING_INGRESOS": CategoriaContable(
+            codigo="ING_INGRESOS",
+            naturaleza="INGRESO",
+            nombre="Ingresos",
+            activa=True,
+            subcategorias=(
+                SubcategoriaContable(
+                    codigo="ALQUILERES",
+                    nombre="Alquileres",
+                    activa=True,
+                ),
+            ),
+        ),
+    }
 
 
 
@@ -1048,12 +1072,18 @@ def test_preparar_registro_contable_factura(
     """Comprueba los efectos contables de una factura emitida."""
 
     categorias = {
-        "ING_ALQUILERES": CategoriaContable(
-            codigo="ING_ALQUILERES",
+        "ING_INGRESOS": CategoriaContable(
+            codigo="ING_INGRESOS",
             naturaleza="INGRESO",
-            nombre="Alquileres",
+            nombre="Ingresos",
             activa=True,
-            subcategorias=(),
+            subcategorias=(
+                SubcategoriaContable(
+                    codigo="ALQUILERES",
+                    nombre="Alquileres",
+                    activa=True,
+                ),
+            ),
         ),
     }
 
@@ -1111,8 +1141,8 @@ def test_preparar_registro_contable_factura(
     assert apunte.inmueble is contrato.inmueble
     assert apunte.fecha == date(2026, 11, 2)
     assert apunte.naturaleza == "INGRESO"
-    assert apunte.categoria == "ING_ALQUILERES"
-    assert apunte.subcategoria is None
+    assert apunte.categoria == "ING_INGRESOS"
+    assert apunte.subcategoria == "ALQUILERES"
 
     assert apunte.concepto == (
         "Alquiler del local 2B. Octubre de 2026"
@@ -1155,12 +1185,18 @@ def test_preparar_registro_contable_factura_calcula_fin_de_febrero(
     """Usa todo el mes como ventana prevista de cobro."""
 
     categorias = {
-        "ING_ALQUILERES": CategoriaContable(
-            codigo="ING_ALQUILERES",
+        "ING_INGRESOS": CategoriaContable(
+            codigo="ING_INGRESOS",
             naturaleza="INGRESO",
-            nombre="Alquileres",
+            nombre="Ingresos",
             activa=True,
-            subcategorias=(),
+            subcategorias=(
+                SubcategoriaContable(
+                    codigo="ALQUILERES",
+                    nombre="Alquileres",
+                    activa=True,
+                ),
+            ),
         ),
     }
 
@@ -1198,12 +1234,18 @@ def test_preparar_registro_contable_factura_calcula_fin_de_diciembre(
     """Calcula correctamente el cambio de año."""
 
     categorias = {
-        "ING_ALQUILERES": CategoriaContable(
-            codigo="ING_ALQUILERES",
+        "ING_INGRESOS": CategoriaContable(
+            codigo="ING_INGRESOS",
             naturaleza="INGRESO",
-            nombre="Alquileres",
+            nombre="Ingresos",
             activa=True,
-            subcategorias=(),
+            subcategorias=(
+                SubcategoriaContable(
+                    codigo="ALQUILERES",
+                    nombre="Alquileres",
+                    activa=True,
+                ),
+            ),
         ),
     }
 
@@ -1622,12 +1664,18 @@ def test_emitir_factura_prepara_operacion_completa(
     """Prepara factura, apunte y cobro previsto sin persistirlos."""
 
     categorias = {
-        "ING_ALQUILERES": CategoriaContable(
-            codigo="ING_ALQUILERES",
+        "ING_INGRESOS": CategoriaContable(
+            codigo="ING_INGRESOS",
             naturaleza="INGRESO",
-            nombre="Alquileres",
+            nombre="Ingresos",
             activa=True,
-            subcategorias=(),
+            subcategorias=(
+                SubcategoriaContable(
+                    codigo="ALQUILERES",
+                    nombre="Alquileres",
+                    activa=True,
+                ),
+            ),
         ),
     }
 
@@ -1691,12 +1739,18 @@ def test_emitir_factura_rechaza_periodo_ya_facturado(
     """No permite emitir dos facturas ordinarias del mismo período."""
 
     categorias = {
-        "ING_ALQUILERES": CategoriaContable(
-            codigo="ING_ALQUILERES",
+        "ING_INGRESOS": CategoriaContable(
+            codigo="ING_INGRESOS",
             naturaleza="INGRESO",
-            nombre="Alquileres",
+            nombre="Ingresos",
             activa=True,
-            subcategorias=(),
+            subcategorias=(
+                SubcategoriaContable(
+                    codigo="ALQUILERES",
+                    nombre="Alquileres",
+                    activa=True,
+                ),
+            ),
         ),
     }
 
@@ -1875,11 +1929,20 @@ def test_preparar_periodo_facturacion_otro_no_contabilizado(
     assert ingreso.movimiento is None
 
 
+@pytest.mark.parametrize(
+    "subcategoria, reconoce_alquiler",
+    [
+        ("ALQUILERES", True),
+        ("RENTAS_COMUNIDAD", False),
+    ],
+)
 def test_preparar_periodo_facturacion_reconoce_otro_contabilizado(
     session,
     contrato,
+    subcategoria,
+    reconoce_alquiler,
 ) -> None:
-    """Reconoce un ingreso ya contabilizado del contrato y período."""
+    """Reconoce únicamente alquileres del contrato y período."""
 
     _anadir_titular(contrato)
 
@@ -1895,8 +1958,9 @@ def test_preparar_periodo_facturacion_reconoce_otro_contabilizado(
         inmueble=contrato.inmueble,
         fecha=date(2026, 10, 1),
         naturaleza="INGRESO",
-        categoria="ING_ALQUILERES",
-        concepto="Alquiler",
+        categoria="ING_INGRESOS",
+        subcategoria=subcategoria,
+        concepto="Ingreso de octubre",
         periodo_desde=date(2026, 10, 1),
         periodo_hasta=date(2026, 10, 31),
         dia_hasta_incluido=True,
@@ -1914,7 +1978,7 @@ def test_preparar_periodo_facturacion_reconoce_otro_contabilizado(
         fecha_prevista_desde=date(2026, 10, 1),
         fecha_prevista_hasta=date(2026, 10, 31),
         naturaleza="INGRESO",
-        concepto="Alquiler",
+        concepto=apunte.concepto,
         importe_esperado=80000,
         estado="PENDIENTE",
     )
@@ -1922,6 +1986,7 @@ def test_preparar_periodo_facturacion_reconoce_otro_contabilizado(
     session.add(movimiento)
     session.commit()
 
+    # El usuario consulta la facturación de octubre.
     preparacion = preparar_periodo_facturacion(
         session,
         contratos=[contrato],
@@ -1930,7 +1995,10 @@ def test_preparar_periodo_facturacion_reconoce_otro_contabilizado(
     )
 
     assert len(preparacion.otros) == 1
-    assert preparacion.otros[0].movimiento is movimiento
+
+    assert preparacion.otros[0].movimiento is (
+        movimiento if reconoce_alquiler else None
+    )
 
 
 def test_preparar_periodo_facturacion_no_confunde_otro_de_otro_mes(
@@ -1953,7 +2021,8 @@ def test_preparar_periodo_facturacion_no_confunde_otro_de_otro_mes(
         inmueble=contrato.inmueble,
         fecha=date(2026, 9, 1),
         naturaleza="INGRESO",
-        categoria="ING_ALQUILERES",
+        categoria="ING_INGRESOS",
+        subcategoria="ALQUILERES",
         concepto="Alquiler",
         periodo_desde=date(2026, 9, 1),
         periodo_hasta=date(2026, 9, 30),
@@ -1998,12 +2067,18 @@ def test_contabilizar_ingreso_sin_factura_prepara_operacion_completa(
     """Prepara apunte y cobro previsto de un alquiler sin factura."""
 
     categorias = {
-        "ING_ALQUILERES": CategoriaContable(
-            codigo="ING_ALQUILERES",
+        "ING_INGRESOS": CategoriaContable(
+            codigo="ING_INGRESOS",
             naturaleza="INGRESO",
-            nombre="Alquileres",
+            nombre="Ingresos",
             activa=True,
-            subcategorias=(),
+            subcategorias=(
+                SubcategoriaContable(
+                    codigo="ALQUILERES",
+                    nombre="Alquileres",
+                    activa=True,
+                ),
+            ),
         ),
     }
 
@@ -2037,7 +2112,8 @@ def test_contabilizar_ingreso_sin_factura_prepara_operacion_completa(
     assert apunte.inmueble is contrato.inmueble
     assert apunte.fecha == date(2026, 11, 2)
     assert apunte.naturaleza == "INGRESO"
-    assert apunte.categoria == "ING_ALQUILERES"
+    assert apunte.categoria == "ING_INGRESOS"
+    assert apunte.subcategoria == "ALQUILERES"
 
     assert apunte.concepto == (
         "Alquiler del piso 3A. Octubre de 2026"
@@ -2074,12 +2150,18 @@ def test_contabilizar_ingreso_sin_factura_rechaza_duplicado(
     """Impide contabilizar dos veces el mismo contrato y período."""
 
     categorias = {
-        "ING_ALQUILERES": CategoriaContable(
-            codigo="ING_ALQUILERES",
+        "ING_INGRESOS": CategoriaContable(
+            codigo="ING_INGRESOS",
             naturaleza="INGRESO",
-            nombre="Alquileres",
+            nombre="Ingresos",
             activa=True,
-            subcategorias=(),
+            subcategorias=(
+                SubcategoriaContable(
+                    codigo="ALQUILERES",
+                    nombre="Alquileres",
+                    activa=True,
+                ),
+            ),
         ),
     }
 
@@ -2097,7 +2179,8 @@ def test_contabilizar_ingreso_sin_factura_rechaza_duplicado(
         inmueble=contrato.inmueble,
         fecha=date(2026, 10, 1),
         naturaleza="INGRESO",
-        categoria="ING_ALQUILERES",
+        categoria="ING_INGRESOS",
+        subcategoria="ALQUILERES",
         concepto="Alquiler",
         periodo_desde=date(2026, 10, 1),
         periodo_hasta=date(2026, 10, 31),
@@ -2261,12 +2344,18 @@ def test_emitir_factura_usa_factura_editada(
     """Emite y contabiliza los datos de la factura editada."""
 
     categorias = {
-        "ING_ALQUILERES": CategoriaContable(
-            codigo="ING_ALQUILERES",
+        "ING_INGRESOS": CategoriaContable(
+            codigo="ING_INGRESOS",
             naturaleza="INGRESO",
-            nombre="Alquileres",
+            nombre="Ingresos",
             activa=True,
-            subcategorias=(),
+            subcategorias=(
+                SubcategoriaContable(
+                    codigo="ALQUILERES",
+                    nombre="Alquileres",
+                    activa=True,
+                ),
+            ),
         ),
     }
 
@@ -3035,12 +3124,18 @@ def test_preparar_eliminacion_factura_devuelve_elementos_a_eliminar(
     """Prepara la eliminación completa de una factura pendiente de cobro."""
 
     categorias = {
-        "ING_ALQUILERES": CategoriaContable(
-            codigo="ING_ALQUILERES",
+        "ING_INGRESOS": CategoriaContable(
+            codigo="ING_INGRESOS",
             naturaleza="INGRESO",
-            nombre="Alquileres",
+            nombre="Ingresos",
             activa=True,
-            subcategorias=(),
+            subcategorias=(
+                SubcategoriaContable(
+                    codigo="ALQUILERES",
+                    nombre="Alquileres",
+                    activa=True,
+                ),
+            ),
         ),
     }
 
@@ -3118,12 +3213,18 @@ def test_preparar_eliminacion_factura_rechaza_movimiento_parcial(
     """No permite eliminar una factura parcialmente conciliada."""
 
     categorias = {
-        "ING_ALQUILERES": CategoriaContable(
-            codigo="ING_ALQUILERES",
+        "ING_INGRESOS": CategoriaContable(
+            codigo="ING_INGRESOS",
             naturaleza="INGRESO",
-            nombre="Alquileres",
+            nombre="Ingresos",
             activa=True,
-            subcategorias=(),
+            subcategorias=(
+                SubcategoriaContable(
+                    codigo="ALQUILERES",
+                    nombre="Alquileres",
+                    activa=True,
+                ),
+            ),
         ),
     }
 
@@ -3166,12 +3267,18 @@ def test_preparar_eliminacion_factura_rechaza_movimiento_conciliado(
     """No permite eliminar una factura ya conciliada."""
 
     categorias = {
-        "ING_ALQUILERES": CategoriaContable(
-            codigo="ING_ALQUILERES",
+        "ING_INGRESOS": CategoriaContable(
+            codigo="ING_INGRESOS",
             naturaleza="INGRESO",
-            nombre="Alquileres",
+            nombre="Ingresos",
             activa=True,
-            subcategorias=(),
+            subcategorias=(
+                SubcategoriaContable(
+                    codigo="ALQUILERES",
+                    nombre="Alquileres",
+                    activa=True,
+                ),
+            ),
         ),
     }
 
@@ -3276,12 +3383,18 @@ def test_preparar_eliminacion_factura_rechaza_varios_movimientos_previstos(
     """No elimina automáticamente una factura con varios movimientos asociados."""
 
     categorias = {
-        "ING_ALQUILERES": CategoriaContable(
-            codigo="ING_ALQUILERES",
+        "ING_INGRESOS": CategoriaContable(
+            codigo="ING_INGRESOS",
             naturaleza="INGRESO",
-            nombre="Alquileres",
+            nombre="Ingresos",
             activa=True,
-            subcategorias=(),
+            subcategorias=(
+                SubcategoriaContable(
+                    codigo="ALQUILERES",
+                    nombre="Alquileres",
+                    activa=True,
+                ),
+            ),
         ),
     }
 
@@ -4131,7 +4244,7 @@ def test_preparar_reapertura_revision_requiere_siguiente_revision(
 def test_preparar_reapertura_revision_rechaza_apunte_de_aplicacion(
     session,
     contrato,
-    categorias,
+    categorias_alquiler,
 ) -> None:
     """No reabre una revisión con efectos contables ya registrados."""
 
@@ -4181,7 +4294,7 @@ def test_preparar_reapertura_revision_rechaza_apunte_de_aplicacion(
         contrato=contrato,
         periodo=date(2026, 5, 1),
         fecha=date(2026, 5, 1),
-        categorias=categorias,
+        categorias=categorias_alquiler,
     )
 
     session.add_all(
@@ -4204,7 +4317,7 @@ def test_preparar_reapertura_revision_rechaza_apunte_de_aplicacion(
 def test_preparar_reapertura_revision_admite_apunte_del_mes_previsto(
     session,
     contrato,
-    categorias,
+    categorias_alquiler,
 ) -> None:
     """El apunte anterior a la aplicación de la revisión no la bloquea."""
 
@@ -4254,7 +4367,7 @@ def test_preparar_reapertura_revision_admite_apunte_del_mes_previsto(
         contrato=contrato,
         periodo=date(2026, 4, 1),
         fecha=date(2026, 4, 1),
-        categorias=categorias,
+        categorias=categorias_alquiler,
     )
 
     session.add_all(
@@ -5302,12 +5415,18 @@ def test_emitir_factura_vincula_gasto_facturable_a_linea(
     )
 
     categorias = {
-        "ING_ALQUILERES": CategoriaContable(
-            codigo="ING_ALQUILERES",
+        "ING_INGRESOS": CategoriaContable(
+            codigo="ING_INGRESOS",
             naturaleza="INGRESO",
-            nombre="Alquileres",
+            nombre="Ingresos",
             activa=True,
-            subcategorias=(),
+            subcategorias=(
+                SubcategoriaContable(
+                    codigo="ALQUILERES",
+                    nombre="Alquileres",
+                    activa=True,
+                ),
+            ),
         ),
         "GAS_COMUNIDAD": CategoriaContable(
             codigo="GAS_COMUNIDAD",
@@ -5585,12 +5704,18 @@ def test_emitir_factura_persiste_gasto_distribuido_de_inmueble_t(
     contrato_a, contrato_b = contratos
 
     categorias = {
-        "ING_ALQUILERES": CategoriaContable(
-            codigo="ING_ALQUILERES",
+        "ING_INGRESOS": CategoriaContable(
+            codigo="ING_INGRESOS",
             naturaleza="INGRESO",
-            nombre="Alquileres",
+            nombre="Ingresos",
             activa=True,
-            subcategorias=(),
+            subcategorias=(
+                SubcategoriaContable(
+                    codigo="ALQUILERES",
+                    nombre="Alquileres",
+                    activa=True,
+                ),
+            ),
         ),
         "GAS_COMUNIDAD": CategoriaContable(
             codigo="GAS_COMUNIDAD",
@@ -5725,7 +5850,7 @@ def test_emitir_factura_persiste_gasto_distribuido_de_inmueble_t(
 def test_emitir_factura_sin_gasto_retirado_lo_mantiene_pendiente(
     session,
     contrato,
-    categorias,
+    categorias_alquiler,
 ) -> None:
     """No persiste imputaciones de gastos retirados por el usuario."""
 
@@ -5738,7 +5863,7 @@ def test_emitir_factura_sin_gasto_retirado_lo_mantiene_pendiente(
         )
     )
 
-    categorias = dict(categorias)
+    categorias = dict(categorias_alquiler)
 
     categorias["GAS_COMUNIDAD"] = CategoriaContable(
         codigo="GAS_COMUNIDAD",

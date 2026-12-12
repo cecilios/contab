@@ -769,6 +769,37 @@ Invoice references and individual invoice line descriptions retain their own pur
 Actual bank movements retain their original bank descriptions.
 
 
+### Accounting plan dependencies
+
+Generic accounting operations and economic reports should be independent of the category and subcategory identifiers defined by the user.
+
+Some operations, however, need to identify specific economic concepts. These operations currently rely on hardcoded accounting classifications.
+
+#### Current dependencies
+
+| Module | Functional dependency |
+|---|---|
+| `contabilidad/services.py` | Identification, protection and reclassification of rental income. |
+| `contabilidad/routes.py` | Restrictions on rental classification in editing forms and assistance with utility billing periods. |
+| `conciliacion/services.py` | Automatic identification of rental contracts and lookup of rental transactions by period. |
+| `facturacion/services.py` | Automatic classification of rental income and validation of rental revision reopening. |
+| `contratos/services.py` | Identification of recorded rental income to protect contractual data. |
+| `contabilidad/situacion_contrato.py` | Identification of rental income and related refunds when calculating contract balances. |
+| `informes/irnr.py` | Selection of rental income and other property income for tax reporting. |
+
+Some tests also depend on these identifiers because they exercise the corresponding application functionality.
+
+#### Future improvements
+
+- Define functional accounting classifications through configuration rather than hardcoded identifiers.
+- Allow functional classifications to refer to either a category or a category/subcategory combination.
+- Validate functional classifications against the configured accounting plan.
+- Adapt the affected operations and their tests to use these definitions.
+- Keep tax reporting classification rules independent of the structure of the general accounting plan.
+- Review reports and templates for any remaining assumptions about specific accounting categories.
+- Verify that the same functionality works with different accounting plans.
+
+Generic accounting tests should continue to use independent, ad hoc accounting plans. Changes to a user's accounting plan should not require modifications to application code or generic tests.
 ## Accounting form validation
 
 The accounting form follows:

@@ -96,6 +96,7 @@ CAMPOS_PROTEGIDOS_ALQUILER = (
     "inmueble",
     "naturaleza",
     "categoria",
+    "subcategoria",
     "periodo_desde",
     "periodo_hasta",
     "dia_hasta_incluido",
@@ -169,7 +170,8 @@ def _es_alquiler_vinculado(
 
     return (
         apunte.naturaleza == "INGRESO"
-        and apunte.categoria == "ING_ALQUILERES"
+        and apunte.categoria == "ING_INGRESOS"
+        and apunte.subcategoria == "ALQUILERES"
         and any(
             movimiento.contrato is not None
             for movimiento in apunte.movimientos_previstos
@@ -1657,7 +1659,8 @@ def puede_reclasificarse_como_alquiler(
 
     return (
         apunte.naturaleza == "INGRESO"
-        and apunte.categoria == "ING_ALQUILERES"
+        and apunte.categoria == "ING_INGRESOS"
+        and apunte.subcategoria == "ALQUILERES"
     ) or not _tiene_movimientos_conciliados(apunte)
 
 
@@ -1671,12 +1674,14 @@ def validar_reclasificacion_como_alquiler(
 
     era_alquiler = (
         apunte.naturaleza == "INGRESO"
-        and apunte.categoria == "ING_ALQUILERES"
+        and apunte.categoria == "ING_INGRESOS"
+        and apunte.subcategoria == "ALQUILERES"
     )
 
     sera_alquiler = (
         datos["naturaleza"] == "INGRESO"
-        and datos["categoria"] == "ING_ALQUILERES"
+        and datos["categoria"] == "ING_INGRESOS"
+        and datos["subcategoria"] == "ALQUILERES"
     )
 
     if era_alquiler or not sera_alquiler:

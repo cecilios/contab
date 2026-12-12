@@ -959,7 +959,8 @@ def test_irnr_presenta_bloques_autonomos_y_otras_rentas():
         # Contabiliza el alquiler y un certificado de la comunidad.
         alquiler = ApunteContable(
             inmueble=piso, fecha=date(2025, 1, 5), naturaleza='INGRESO',
-            categoria='ING_ALQUILERES', concepto='Alquiler enero',
+            categoria='ING_INGRESOS', subcategoria='ALQUILERES',
+            concepto='Alquiler enero',
             base=100000, iva_importe=0, retencion_importe=0, total=100000,
             tratamiento='CONTABILIZAR',
         )

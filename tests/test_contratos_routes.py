@@ -10,7 +10,10 @@ from werkzeug.datastructures import MultiDict
 from contab.app import create_app
 from contab.database import Base
 from contab.contratos.routes import _titulares_formulario, _resolver_titulares
-from contab.config import CategoriaContable
+from contab.config import (
+    CategoriaContable,
+    SubcategoriaContable,
+)
 
 from contab.facturacion.services import (
     contabilizar_ingreso_sin_factura,
@@ -4316,12 +4319,18 @@ def test_fecha_fin_respeta_alquiler_sin_factura(
     assert response.status_code == 302
 
     categorias = {
-        "ING_ALQUILERES": CategoriaContable(
-            codigo="ING_ALQUILERES",
+        "ING_INGRESOS": CategoriaContable(
+            codigo="ING_INGRESOS",
             naturaleza="INGRESO",
-            nombre="Alquileres",
+            nombre="Ingresos",
             activa=True,
-            subcategorias=(),
+            subcategorias=(
+                SubcategoriaContable(
+                    codigo="ALQUILERES",
+                    nombre="Alquileres",
+                    activa=True,
+                ),
+            ),
         ),
     }
 
@@ -4482,12 +4491,18 @@ def test_editar_contrato_protege_inicio_facturacion(
 
         elif historico == "alquiler-sin-factura":
             categorias = {
-                "ING_ALQUILERES": CategoriaContable(
-                    codigo="ING_ALQUILERES",
+                "ING_INGRESOS": CategoriaContable(
+                    codigo="ING_INGRESOS",
                     naturaleza="INGRESO",
-                    nombre="Alquileres",
+                    nombre="Ingresos",
                     activa=True,
-                    subcategorias=(),
+                    subcategorias=(
+                        SubcategoriaContable(
+                            codigo="ALQUILERES",
+                            nombre="Alquileres",
+                            activa=True,
+                        ),
+                    ),
                 ),
             }
 
@@ -4679,12 +4694,18 @@ def test_editar_contrato_protege_renta_inicial(
 
         elif historico == "alquiler-sin-factura":
             categorias = {
-                "ING_ALQUILERES": CategoriaContable(
-                    codigo="ING_ALQUILERES",
+                "ING_INGRESOS": CategoriaContable(
+                    codigo="ING_INGRESOS",
                     naturaleza="INGRESO",
-                    nombre="Alquileres",
+                    nombre="Ingresos",
                     activa=True,
-                    subcategorias=(),
+                    subcategorias=(
+                        SubcategoriaContable(
+                            codigo="ALQUILERES",
+                            nombre="Alquileres",
+                            activa=True,
+                        ),
+                    ),
                 ),
             }
 
@@ -4995,12 +5016,18 @@ def test_editar_contrato_protege_genera_factura(
 
         elif historico == "alquiler-sin-factura":
             categorias = {
-                "ING_ALQUILERES": CategoriaContable(
-                    codigo="ING_ALQUILERES",
+                "ING_INGRESOS": CategoriaContable(
+                    codigo="ING_INGRESOS",
                     naturaleza="INGRESO",
-                    nombre="Alquileres",
+                    nombre="Ingresos",
                     activa=True,
-                    subcategorias=(),
+                    subcategorias=(
+                        SubcategoriaContable(
+                            codigo="ALQUILERES",
+                            nombre="Alquileres",
+                            activa=True,
+                        ),
+                    ),
                 ),
             }
 

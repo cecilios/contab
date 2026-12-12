@@ -417,7 +417,8 @@ def contrato_tiene_alquileres_registrados(
     return any(
         movimiento.apunte is not None
         and movimiento.apunte.naturaleza == "INGRESO"
-        and movimiento.apunte.categoria == "ING_ALQUILERES"
+        and movimiento.apunte.categoria == "ING_INGRESOS"
+        and movimiento.apunte.subcategoria == "ALQUILERES"
         for movimiento in contrato.movimientos_previstos
     )
 
@@ -612,7 +613,8 @@ def validar_fecha_fin_contrato(
         if (
             apunte is not None
             and apunte.naturaleza == "INGRESO"
-            and apunte.categoria == "ING_ALQUILERES"
+            and apunte.categoria == "ING_INGRESOS"
+            and apunte.subcategoria == "ALQUILERES"
             and apunte.periodo_desde is not None
             and apunte.periodo_desde > fecha_fin
         ):

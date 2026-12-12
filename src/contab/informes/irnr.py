@@ -139,7 +139,8 @@ def preparar_rendimientos_irnr(
                 ApunteContable.fecha >= desde,
                 ApunteContable.fecha <= hasta,
                 ApunteContable.naturaleza == "INGRESO",
-                ApunteContable.categoria == "ING_ALQUILERES",
+                ApunteContable.categoria == "ING_INGRESOS",
+                ApunteContable.subcategoria == "ALQUILERES",
             )
         ).all()
 

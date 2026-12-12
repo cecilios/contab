@@ -88,7 +88,7 @@ def _crear_apunte(session, inmueble, importe, fecha, **datos):
         "inmueble": inmueble,
         "fecha": fecha,
         "naturaleza": "INGRESO",
-        "categoria": "ING_ALQUILERES",
+        "categoria": "ING_INGRESOS",
         "concepto": "Alquiler",
         "base": abs(importe),
         "iva_importe": 0,
@@ -97,6 +97,10 @@ def _crear_apunte(session, inmueble, importe, fecha, **datos):
         "tratamiento": "CONTABILIZAR",
     }
     valores.update(datos)
+
+    if valores["categoria"] == "ING_INGRESOS":
+        valores.setdefault("subcategoria", "ALQUILERES")
+
     valores["total"] = (
         valores["base"] + valores["iva_importe"] - valores["retencion_importe"]
     )
@@ -212,6 +216,15 @@ def test_rendimientos_filtra_ejercicio_y_aplica_signo(session):
         session, piso, 5000, date(2025, 2, 1),
         categoria="ING_OTRAS_RENTAS", subcategoria="OTROS",
         concepto="Otro ingreso del inmueble",
+    )
+
+    # Registra una renta de la comunidad perteneciente
+    # a la misma categoría que los alquileres.
+    _crear_apunte(
+        session, piso, 15000, date(2025, 3, 1),
+        categoria="ING_INGRESOS",
+        subcategoria="RENTAS_COMUNIDAD",
+        concepto="Renta de la comunidad",
     )
 
     resultado, = _consultar(session)

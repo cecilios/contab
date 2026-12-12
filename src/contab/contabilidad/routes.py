@@ -652,26 +652,32 @@ def _categorias_para_editar_apunte(
         ):
             continue
 
+        subcategorias = categoria.subcategorias
+
         if (
-            categoria.codigo == "ING_ALQUILERES"
+            categoria.codigo == "ING_INGRESOS"
             and not puede_reclasificarse_como_alquiler(apunte)
         ):
-            continue
+            subcategorias = tuple(
+                subcategoria
+                for subcategoria in subcategorias
+                if subcategoria.codigo != "ALQUILERES"
+            )
 
         if "subcategoria" in campos_protegidos:
             subcategorias = tuple(
                 subcategoria
-                for subcategoria in categoria.subcategorias
+                for subcategoria in subcategorias
                 if subcategoria.codigo == apunte.subcategoria
             )
 
-            if categoria.subcategorias and not subcategorias:
-                continue
+        if categoria.subcategorias and not subcategorias:
+            continue
 
-            categoria = replace(
-                categoria,
-                subcategorias=subcategorias,
-            )
+        categoria = replace(
+            categoria,
+            subcategorias=subcategorias,
+        )
 
         resultado.append(categoria)
 

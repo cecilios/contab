@@ -4655,11 +4655,13 @@ def test_editar_apunte_con_factura_rechaza_cambio_importe(
     ruta.write_text(
         """
 [categorias_contables]
-ING_ALQUILERES = INGRESO | 00 | Alquileres
+ING_INGRESOS = INGRESO | 00 | Ingresos
 ING_OTROS = INGRESO | 01 | Otros ingresos
 GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
+ING_INGRESOS.ALQUILERES = 01 | Alquileres
+ING_INGRESOS.RENTAS_COMUNIDAD = 02 | Rentas de la Comunidad
 """.strip(),
         encoding="utf-8",
     )
@@ -4705,7 +4707,8 @@ GAS_COMUNIDAD = GASTO | 03 | Comunidad
             inmueble=inmueble,
             fecha=date(2026, 10, 1),
             naturaleza="INGRESO",
-            categoria="ING_ALQUILERES",
+            categoria="ING_INGRESOS",
+            subcategoria="ALQUILERES",
             concepto="Alquiler. Octubre de 2026",
             base=100000,
             iva_importe=21000,
@@ -4802,7 +4805,7 @@ GAS_COMUNIDAD = GASTO | 03 | Comunidad
     assert _valor_campo_oculto(
         response,
         "clasificacion",
-    ) == "ING_ALQUILERES"
+    ) == "ING_INGRESOS.ALQUILERES"
 
     assert _valor_campo_oculto(
         response,
@@ -4827,7 +4830,7 @@ GAS_COMUNIDAD = GASTO | 03 | Comunidad
         )
 
     assert _opciones_clasificacion(response) == {
-        "ING_ALQUILERES",
+        "ING_INGRESOS.ALQUILERES",
     }
 
     # Los datos descriptivos siguen siendo editables.
@@ -4843,7 +4846,7 @@ GAS_COMUNIDAD = GASTO | 03 | Comunidad
     datos = {
         "inmueble_id": str(inmueble_id),
         "fecha": "01/10/2026",
-        "clasificacion": "ING_ALQUILERES",
+        "clasificacion": "ING_INGRESOS.ALQUILERES",
         "concepto": "Alquiler. Octubre de 2026",
         "periodo_desde": "10/2026",
         "periodo_hasta": "",
@@ -5048,12 +5051,14 @@ def test_formulario_ingreso_conciliado_limita_clasificaciones(
     ruta.write_text(
         """
 [categorias_contables]
-ING_ALQUILERES = INGRESO | 00 | Alquileres
+ING_INGRESOS = INGRESO | 00 | Ingresos
 ING_OTROS = INGRESO | 01 | Otros ingresos
 ING_INTERESES = INGRESO | 02 | Intereses
 GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
+ING_INGRESOS.ALQUILERES = 01 | Alquileres
+ING_INGRESOS.RENTAS_COMUNIDAD = 02 | Rentas de la Comunidad
 """.strip(),
         encoding="utf-8",
     )
@@ -5129,9 +5134,10 @@ GAS_COMUNIDAD = GASTO | 03 | Comunidad
         "clasificacion",
     )
 
-    # Puede seleccionar otras categorías de ingreso,
+    # Puede seleccionar otras clasificaciones de ingreso,
     # excepto la de alquileres.
     assert _opciones_clasificacion(response) == {
+        "ING_INGRESOS.RENTAS_COMUNIDAD",
         "ING_OTROS",
         "ING_INTERESES",
     }

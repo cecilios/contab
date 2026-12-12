@@ -140,7 +140,8 @@ def calcular_situacion_contrato(
         select(ApunteContable)
         .where(
             ApunteContable.naturaleza == "INGRESO",
-            ApunteContable.categoria == "ING_ALQUILERES",
+            ApunteContable.categoria == "ING_INGRESOS",
+            ApunteContable.subcategoria == "ALQUILERES",
             ApunteContable.fecha <= fecha_hasta,
             movimiento_del_contrato,
             ~apunte_con_factura,
@@ -235,7 +236,8 @@ def calcular_situacion_contrato(
                         MovimientoPrevisto.apunte.has(
                             and_(
                                 ApunteContable.naturaleza == "INGRESO",
-                                ApunteContable.categoria == "ING_ALQUILERES",
+                                ApunteContable.categoria == "ING_INGRESOS",
+                                ApunteContable.subcategoria == "ALQUILERES",
                                 ApunteContable.importe_negativo.is_(True),
                             )
                         ),
@@ -307,7 +309,8 @@ def calcular_situacion_contrato(
                         MovimientoPrevisto.apunte.has(
                             and_(
                                 ApunteContable.naturaleza == "INGRESO",
-                                ApunteContable.categoria == "ING_ALQUILERES",
+                                ApunteContable.categoria == "ING_INGRESOS",
+                                ApunteContable.subcategoria == "ALQUILERES",
                                 ApunteContable.importe_negativo.is_(True),
                             )
                         ),

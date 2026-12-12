@@ -170,17 +170,40 @@ def _crear_inmueble_prueba(**datos) -> Inmueble:
 
 
 @pytest.fixture
-def apunte_con_factura(session, contrato):
+def categorias_alquiler():
+    """Proporciona la clasificación funcional de los alquileres."""
+
+    return {
+        "ING_INGRESOS": CategoriaContable(
+            codigo="ING_INGRESOS",
+            naturaleza="INGRESO",
+            nombre="Ingresos",
+            activa=True,
+            codigo_contable="00",
+            subcategorias=(
+                SubcategoriaContable(
+                    codigo="ALQUILERES",
+                    nombre="Alquileres",
+                    codigo_contable="01",
+                    activa=True,
+                ),
+                SubcategoriaContable(
+                    codigo="RENTAS_COMUNIDAD",
+                    nombre="Rentas de la Comunidad",
+                    codigo_contable="02",
+                    activa=True,
+                ),
+            ),
+        ),
+    }
+
+
+@pytest.fixture
+def apunte_con_factura(session, contrato, categorias_alquiler):
     """Prepara una factura emitida cuyo cobro sigue pendiente."""
 
     categorias = {
-        "ING_ALQUILERES": CategoriaContable(
-            codigo="ING_ALQUILERES",
-            naturaleza="INGRESO",
-            nombre="Alquileres",
-            activa=True,
-            subcategorias=(),
-        ),
+        **categorias_alquiler,
         "ING_OTROS": CategoriaContable(
             codigo="ING_OTROS",
             naturaleza="INGRESO",
@@ -275,7 +298,7 @@ def _datos_edicion_apunte(apunte):
 
 
 @pytest.fixture
-def apunte_alquiler_sin_factura(session, contrato):
+def apunte_alquiler_sin_factura(session, contrato, categorias_alquiler):
     """Prepara un alquiler contabilizado sin factura."""
 
     from contab.models import (
@@ -285,13 +308,7 @@ def apunte_alquiler_sin_factura(session, contrato):
     )
 
     categorias = {
-        "ING_ALQUILERES": CategoriaContable(
-            codigo="ING_ALQUILERES",
-            naturaleza="INGRESO",
-            nombre="Alquileres",
-            activa=True,
-            subcategorias=(),
-        ),
+        **categorias_alquiler,
         "ING_OTROS": CategoriaContable(
             codigo="ING_OTROS",
             naturaleza="INGRESO",
@@ -353,10 +370,10 @@ def apunte_alquiler_sin_factura(session, contrato):
 
 
 @pytest.fixture
-def ingreso_para_reclasificar(session, contrato, categorias):
+def ingreso_para_reclasificar(session, contrato, categorias_alquiler):
     """Prepara un ingreso ordinario con un movimiento previsto."""
 
-    categorias = categorias.copy()
+    categorias = categorias_alquiler.copy()
 
     categorias["ING_OTROS"] = CategoriaContable(
         codigo="ING_OTROS",
@@ -3943,19 +3960,21 @@ def test_modificar_signo_apunte_actualiza_movimiento_pendiente(
 
 
 def test_preparar_registro_contable_alquiler(
-    contrato, categorias,
+    contrato, categorias_alquiler,
 ):
     registro = preparar_registro_contable(
         inmueble=contrato.inmueble,
-        categorias=categorias,
+        categorias=categorias_alquiler,
         fecha=date(2026, 6, 1),
         naturaleza="INGRESO",
-        categoria="ING_ALQUILERES",
+        categoria="ING_INGRESOS",
+        subcategoria="ALQUILERES",
         concepto="Alquiler junio",
         base=85000,
     )
 
-    assert registro.apunte.categoria == "ING_ALQUILERES"
+    assert registro.apunte.categoria == "ING_INGRESOS"
+    assert registro.apunte.subcategoria == "ALQUILERES"
 
     movimiento = registro.movimiento_previsto
 
@@ -4143,9 +4162,13 @@ def test_registro_calcula_imputaciones_sin_persistirlas(
         {
             "naturaleza": "GASTO",
             "categoria": "GAS_COMUNIDAD",
+            "subcategoria": "",
         },
-        {"categoria": "ING_OTROS"},
-        {"subcategoria": "LOCAL"},
+        {
+            "categoria": "ING_OTROS",
+            "subcategoria": "",
+        },
+        {"subcategoria": "RENTAS_COMUNIDAD"},
         {"periodo_desde": date(2026, 10, 2)},
         {"periodo_hasta": date(2026, 10, 30)},
         {"dia_hasta_incluido": False},
@@ -4176,25 +4199,6 @@ def test_modificar_apunte_con_factura_rechaza_campos_protegidos(
     datos_originales = _datos_edicion_apunte(apunte)
     datos = datos_originales.copy()
     datos.update(cambios)
-
-    # Simular que se ha incorporado una subcategoría
-    # a la configuración después de emitir la factura.
-    if "subcategoria" in cambios:
-        categorias = categorias.copy()
-
-        categorias["ING_ALQUILERES"] = CategoriaContable(
-            codigo="ING_ALQUILERES",
-            naturaleza="INGRESO",
-            nombre="Alquileres",
-            activa=True,
-            subcategorias=(
-                SubcategoriaContable(
-                    codigo="LOCAL",
-                    nombre="Local",
-                    activa=True,
-                ),
-            ),
-        )
 
     # El usuario intenta modificar un dato protegido
     # del apunte generado por la factura.
@@ -4335,8 +4339,13 @@ def test_modificar_apunte_con_factura_permite_datos_descriptivos(
         {
             "naturaleza": "GASTO",
             "categoria": "GAS_COMUNIDAD",
+            "subcategoria": "",
         },
-        {"categoria": "ING_OTROS"},
+        {
+            "categoria": "ING_OTROS",
+            "subcategoria": "",
+        },
+        {"subcategoria": "RENTAS_COMUNIDAD"},
         {"periodo_desde": date(2026, 10, 2)},
         {"periodo_hasta": date(2026, 10, 30)},
         {"dia_hasta_incluido": False},
@@ -4553,7 +4562,8 @@ def test_reclasificar_apunte_como_alquiler_vincula_contrato(
     datos = _datos_edicion_apunte(apunte)
 
     datos.update({
-        "categoria": "ING_ALQUILERES",
+        "categoria": "ING_INGRESOS",
+        "subcategoria": "ALQUILERES",
         "concepto": "Alquiler de octubre",
     })
 
@@ -4568,7 +4578,8 @@ def test_reclasificar_apunte_como_alquiler_vincula_contrato(
 
     session.commit()
 
-    assert apunte.categoria == "ING_ALQUILERES"
+    assert apunte.categoria == "ING_INGRESOS"
+    assert apunte.subcategoria == "ALQUILERES"
     assert movimiento.contrato is contrato
     assert movimiento.apunte is apunte
     assert movimiento.inmueble is contrato.inmueble
@@ -4609,7 +4620,8 @@ def test_reclasificar_apunte_como_alquiler_sin_contrato_vigente(
 
     datos_originales = _datos_edicion_apunte(apunte)
     datos = datos_originales.copy()
-    datos["categoria"] = "ING_ALQUILERES"
+    datos["categoria"] = "ING_INGRESOS"
+    datos["subcategoria"] = "ALQUILERES"
 
     # El usuario intenta reclasificar un ingreso de octubre,
     # pero el contrato terminó en septiembre.
@@ -4656,7 +4668,8 @@ def test_reclasificar_apunte_como_alquiler_con_varios_contratos(
 
     datos_originales = _datos_edicion_apunte(apunte)
     datos = datos_originales.copy()
-    datos["categoria"] = "ING_ALQUILERES"
+    datos["categoria"] = "ING_INGRESOS"
+    datos["subcategoria"] = "ALQUILERES"
 
     # Existen dos contratos vigentes para el inmueble.
     # Contab no debe elegir arbitrariamente uno de ellos.
@@ -4699,7 +4712,8 @@ def test_reclasificar_apunte_como_alquiler_conciliado_se_rechaza(
 
     datos_originales = _datos_edicion_apunte(apunte)
     datos = datos_originales.copy()
-    datos["categoria"] = "ING_ALQUILERES"
+    datos["categoria"] = "ING_INGRESOS"
+    datos["subcategoria"] = "ALQUILERES"
 
     # El usuario intenta atribuir a un contrato un ingreso
     # cuya conciliación ya está total o parcialmente realizada.
@@ -4742,7 +4756,8 @@ def test_reclasificar_apunte_como_alquiler_ya_contabilizado(
 
     datos_originales = _datos_edicion_apunte(apunte)
     datos = datos_originales.copy()
-    datos["categoria"] = "ING_ALQUILERES"
+    datos["categoria"] = "ING_INGRESOS"
+    datos["subcategoria"] = "ALQUILERES"
 
     # El usuario intenta reclasificar otro ingreso
     # como el alquiler de un mes ya contabilizado.
@@ -4763,7 +4778,8 @@ def test_reclasificar_apunte_como_alquiler_ya_contabilizado(
     assert movimiento.estado == "PENDIENTE"
 
     # El alquiler original tampoco debe modificarse.
-    assert alquiler.categoria == "ING_ALQUILERES"
+    assert alquiler.categoria == "ING_INGRESOS"
+    assert alquiler.subcategoria == "ALQUILERES"
     assert alquiler.total == 80000
     assert cobro.apunte is alquiler
     assert cobro.contrato is not None
@@ -4788,7 +4804,8 @@ def test_reclasificar_apunte_como_alquiler_sin_movimiento(
     assert not apunte.movimientos_previstos
 
     datos = _datos_edicion_apunte(apunte)
-    datos["categoria"] = "ING_ALQUILERES"
+    datos["categoria"] = "ING_INGRESOS"
+    datos["subcategoria"] = "ALQUILERES"
 
     # El usuario corrige únicamente la clasificación contable.
     modificar_apunte_contable(
@@ -4800,7 +4817,8 @@ def test_reclasificar_apunte_como_alquiler_sin_movimiento(
 
     session.commit()
 
-    assert apunte.categoria == "ING_ALQUILERES"
+    assert apunte.categoria == "ING_INGRESOS"
+    assert apunte.subcategoria == "ALQUILERES"
     assert apunte.total == 80000
     assert not apunte.movimientos_previstos
 

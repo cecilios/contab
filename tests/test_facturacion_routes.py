@@ -188,7 +188,8 @@ def _anadir_registro_contable_factura_para_test(
         inmueble=factura.contrato.inmueble,
         fecha=factura.fecha_emision,
         naturaleza="INGRESO",
-        categoria="ING_ALQUILERES",
+        categoria="ING_INGRESOS",
+        subcategoria="ALQUILERES",
         tratamiento="CONTABILIZAR",
         concepto="Alquiler local",
         periodo_desde=factura.periodo,
@@ -535,9 +536,10 @@ def test_contabilizar_factura_conserva_aviso_revision(
     ruta.write_text(
         """
 [categorias_contables]
-ING_ALQUILERES = INGRESO | 00 | Alquileres
+ING_INGRESOS = INGRESO | 00 | Ingresos
 
 [subcategorias_contables]
+ING_INGRESOS.ALQUILERES = 01 | Alquileres
 """.strip(),
         encoding="utf-8",
     )
@@ -670,9 +672,10 @@ def test_contabilizar_ingreso_sin_factura_persiste_operacion_completa(
     ruta.write_text(
         """
 [categorias_contables]
-ING_ALQUILERES = INGRESO | 00 | Alquileres
+ING_INGRESOS = INGRESO | 00 | Ingresos
 
 [subcategorias_contables]
+ING_INGRESOS.ALQUILERES = 01 | Alquileres
 """.strip(),
         encoding="utf-8",
     )
@@ -771,7 +774,8 @@ ING_ALQUILERES = INGRESO | 00 | Alquileres
         )
 
         assert apunte is not None
-        assert apunte.categoria == "ING_ALQUILERES"
+        assert apunte.categoria == "ING_INGRESOS"
+        assert apunte.subcategoria == "ALQUILERES"
         assert apunte.periodo_desde == date(2026, 10, 1)
         assert apunte.periodo_hasta == date(2026, 10, 31)
         assert apunte.total == 80000
@@ -795,9 +799,10 @@ def test_listar_facturacion_bloquea_revision_pendiente(
     ruta.write_text(
         """
 [categorias_contables]
-ING_ALQUILERES = INGRESO | 00 | Alquileres
+ING_INGRESOS = INGRESO | 00 | Ingresos
 
 [subcategorias_contables]
+ING_INGRESOS.ALQUILERES = 01 | Alquileres
 """.strip(),
         encoding="utf-8",
     )
@@ -900,9 +905,10 @@ def test_contabilizar_factura_rechaza_revision_pendiente(
     ruta.write_text(
         """
 [categorias_contables]
-ING_ALQUILERES = INGRESO | 00 | Alquileres
+ING_INGRESOS = INGRESO | 00 | Ingresos
 
 [subcategorias_contables]
+ING_INGRESOS.ALQUILERES = 01 | Alquileres
 """.strip(),
         encoding="utf-8",
     )
@@ -2362,7 +2368,8 @@ def test_contabilizar_factura_persiste_factura_editada(
         assert apunte.referencia_documento == (
             factura.numero_factura
         )
-        assert apunte.categoria == "ING_ALQUILERES"
+        assert apunte.categoria == "ING_INGRESOS"
+        assert apunte.subcategoria == "ALQUILERES"
         assert apunte.base == factura.base
         assert apunte.iva_importe == factura.iva_importe
         assert (
@@ -2572,7 +2579,8 @@ def test_contabilizar_factura_persiste_atrasos_revision_aplicada(
 
         assert apunte is not None
         assert apunte.referencia_documento == factura.numero_factura
-        assert apunte.categoria == "ING_ALQUILERES"
+        assert apunte.categoria == "ING_INGRESOS"
+        assert apunte.subcategoria == "ALQUILERES"
         assert apunte.base == factura.base
         assert apunte.iva_importe == factura.iva_importe
         assert (
@@ -4878,10 +4886,11 @@ def test_previsualizar_factura_rechaza_cambio_importe_gasto_facturable(
     ruta.write_text(
         """
 [categorias_contables]
-ING_ALQUILERES = INGRESO | 00 | Alquileres
+ING_INGRESOS = INGRESO | 00 | Ingresos
 GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
+ING_INGRESOS.ALQUILERES = 01 | Alquileres
 """.strip(),
         encoding="utf-8",
     )
@@ -5022,10 +5031,11 @@ def test_contabilizar_factura_rechaza_cambio_importe_gasto_facturable(
     ruta.write_text(
         """
 [categorias_contables]
-ING_ALQUILERES = INGRESO | 00 | Alquileres
+ING_INGRESOS = INGRESO | 00 | Ingresos
 GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
+ING_INGRESOS.ALQUILERES = 01 | Alquileres
 """.strip(),
         encoding="utf-8",
     )
@@ -5873,10 +5883,11 @@ def test_factura_negativa_permite_previsualizar_pero_no_contabilizar(
     ruta.write_text(
         """
 [categorias_contables]
-ING_ALQUILERES = INGRESO | 00 | Alquileres
+ING_INGRESOS = INGRESO | 00 | Ingresos
 GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
+ING_INGRESOS.ALQUILERES = 01 | Alquileres
 """.strip(),
         encoding="utf-8",
     )

@@ -159,7 +159,8 @@ def _apunte_alquiler_prueba(inmueble):
         inmueble=inmueble,
         fecha=date(2026, 6, 1),
         naturaleza="INGRESO",
-        categoria="ING_ALQUILERES",
+        categoria="ING_INGRESOS",
+        subcategoria="ALQUILERES",
         concepto="Alquiler junio",
         base=85000,
         iva_importe=0,
@@ -8616,6 +8617,24 @@ def test_previsto_alquiler_identifica_contrato_automaticamente(
 
     assert movimiento.contrato is contrato
     assert movimiento.apunte is apunte
+
+
+def test_previsto_renta_comunidad_no_identifica_contrato(
+    session, contrato,
+):
+    """Una renta de la comunidad no se considera un alquiler."""
+
+    apunte = _apunte_alquiler_prueba(contrato.inmueble)
+    apunte.subcategoria = "RENTAS_COMUNIDAD"
+    apunte.concepto = "Renta de la comunidad"
+
+    movimiento = crear_movimiento_desde_apunte(
+        apunte=apunte,
+    )
+
+    assert movimiento.contrato is None
+    assert movimiento.apunte is apunte
+    assert movimiento.importe_esperado == 85000
 
 
 def test_previsto_alquiler_sin_contrato_vigente_falla(
