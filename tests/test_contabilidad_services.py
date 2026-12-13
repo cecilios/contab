@@ -3339,6 +3339,68 @@ def test_eliminar_apunte_con_imputacion_persistida_se_rechaza(
     ) is apunte
 
 
+def test_eliminar_apunte_subdividido_con_imputacion_persistida_se_rechaza(
+    session,
+) -> None:
+    inmueble, local_a, _ = (
+        _inmueble_subdividido_para_distribuir()
+    )
+
+    contrato = _contrato_para_imputacion(
+        local_a,
+        fecha_inicio=date(2026, 1, 1),
+        fecha_fin=None,
+    )
+
+    apunte = crear_apunte_contable(
+        inmueble=inmueble,
+        categorias=_categorias_gastos_comunes(),
+        fecha=date(2026, 10, 1),
+        naturaleza="GASTO",
+        categoria="GAS_COMUNIDAD",
+        concepto="Comunidad",
+        base=10000,
+        tratamiento="REPERCUTIR",
+    )
+
+    distribucion = next(
+        distribucion
+        for distribucion in apunte.distribuciones
+        if distribucion.inmueble is local_a
+    )
+
+    imputacion = ImputacionContrato(
+        distribucion_apunte=distribucion,
+        contrato=contrato,
+        base=distribucion.base,
+        iva_importe=distribucion.iva_importe,
+        retencion_importe=distribucion.retencion_importe,
+        importe=distribucion.total,
+    )
+
+    session.add_all([
+        inmueble,
+        contrato,
+        apunte,
+        imputacion,
+    ])
+    session.commit()
+
+    with pytest.raises(
+        ContabilidadError,
+        match="imputaciones",
+    ):
+        eliminar_apunte_contable(
+            session,
+            apunte,
+        )
+
+    assert session.get(
+        ApunteContable,
+        apunte.id,
+    ) is apunte
+
+
 def test_preparar_apuntes_automaticos_crea_apunte_y_previsto(
     session,
     inmueble,
@@ -5546,4 +5608,5 @@ def test_modificar_apunte_sustituye_inmueble_inactivo(
     assert apunte.inmueble is otro_inmueble
     assert apunte.inmueble.activo is True
     assert apunte.total == 10000
+
 
