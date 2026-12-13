@@ -306,7 +306,8 @@ def preparar_otras_rentas_irnr(
             ApunteContable.fecha >= desde,
             ApunteContable.fecha <= hasta,
             ApunteContable.naturaleza == "INGRESO",
-            ApunteContable.categoria == "ING_OTRAS_RENTAS",
+            ApunteContable.categoria == "ING_INGRESOS",
+            ApunteContable.subcategoria == "RENTAS_COMUNIDAD",
         )
         .order_by(
             Inmueble.referencia,

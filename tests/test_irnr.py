@@ -513,7 +513,7 @@ def test_otras_rentas_certificado_comunidad(session):
     # El usuario contabiliza el ingreso certificado y el gasto de comunidad.
     apunte = _crear_apunte(
         session, piso, 20000, date(2025, 12, 31),
-        categoria="ING_OTRAS_RENTAS", subcategoria="ANTENA_TELEFONIA",
+        categoria="ING_INGRESOS", subcategoria="RENTAS_COMUNIDAD",
         concepto="Alquiler de azotea", tercero_nif="H12345678",
         tercero_nombre="Comunidad de propietarios",
         referencia_documento="Certificado 2025",
@@ -547,7 +547,7 @@ def test_otras_rentas_titularidad(session, titular, derecho, gravamen, ingreso, 
         tipo_derecho="PLENA_PROPIEDAD" if derecho == 10000 else "USUFRUCTO",
     )
     _crear_apunte(session, piso, 20000, date(2025, 12, 31),
-                  categoria="ING_OTRAS_RENTAS")
+                  categoria="ING_INGRESOS", subcategoria="RENTAS_COMUNIDAD")
     resultado, = _consultar_otras_rentas(session, gravamen=gravamen)
     assert resultado.porcentaje_titular == titular
     assert resultado.rendimientos_integros == ingreso
@@ -558,9 +558,9 @@ def test_otras_rentas_filtra_ejercicio_y_categoria(session):
     piso = _crear_inmueble(session)
     _crear_apunte(session, piso, 100000, date(2025, 1, 1))
     _crear_apunte(session, piso, 30000, date(2024, 12, 31),
-                  categoria="ING_OTRAS_RENTAS")
+                  categoria="ING_INGRESOS", subcategoria="RENTAS_COMUNIDAD")
     _crear_apunte(session, piso, 40000, date(2026, 1, 1),
-                  categoria="ING_OTRAS_RENTAS")
+                  categoria="ING_INGRESOS", subcategoria="RENTAS_COMUNIDAD")
     assert _consultar_otras_rentas(session) == []
 
 
@@ -569,11 +569,11 @@ def test_otras_rentas_conserva_correcciones_y_orden(session):
     a = _crear_inmueble(session, "PISO-A", activo=False)
     # Registra un certificado de cada comunidad y una corrección posterior.
     _crear_apunte(session, b, 30000, date(2025, 12, 31),
-                  categoria="ING_OTRAS_RENTAS")
+                  categoria="ING_INGRESOS", subcategoria="RENTAS_COMUNIDAD")
     original = _crear_apunte(session, a, 20000, date(2025, 2, 1),
-                              categoria="ING_OTRAS_RENTAS")
+                             categoria="ING_INGRESOS", subcategoria="RENTAS_COMUNIDAD")
     correccion = _crear_apunte(session, a, -5000, date(2025, 3, 1),
-                                categoria="ING_OTRAS_RENTAS")
+                               categoria="ING_INGRESOS", subcategoria="RENTAS_COMUNIDAD")
     resultados = _consultar_otras_rentas(session)
     assert [r.inmueble.referencia for r in resultados] == ["PISO-A", "PISO-A", "PISO-B"]
     assert [r.rendimientos_integros for r in resultados] == [20000, -5000, 30000]

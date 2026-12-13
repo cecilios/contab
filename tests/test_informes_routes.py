@@ -966,7 +966,7 @@ def test_irnr_presenta_bloques_autonomos_y_otras_rentas():
         )
         otra = ApunteContable(
             inmueble=piso, fecha=date(2025, 12, 15), naturaleza='INGRESO',
-            categoria='ING_OTRAS_RENTAS', subcategoria='ANTENA_TELEFONIA',
+            categoria='ING_INGRESOS', subcategoria='RENTAS_COMUNIDAD',
             concepto='Antena comunitaria', tercero_nombre='Comunidad Mayor',
             tercero_nif='H12345678', referencia_documento='CERT-2025',
             base=20000, iva_importe=0, retencion_importe=0, total=20000,
