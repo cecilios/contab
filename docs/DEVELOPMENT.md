@@ -800,6 +800,11 @@ Some tests also depend on these identifiers because they exercise the correspond
 - Verify that the same functionality works with different accounting plans.
 
 Generic accounting tests should continue to use independent, ad hoc accounting plans. Changes to a user's accounting plan should not require modifications to application code or generic tests.
+
+Functional accounting classifications, classification-dependent behaviours and tax reporting rules should be treated as separate concerns. In particular, tax reporting rules should not constrain the structure of the user's accounting plan.
+
+The solution should allow users to reorganise their accounting plans, including category and subcategory identifiers, without requiring changes to application code or tests. Functional tests should provide their own configuration for these dependencies, while generic tests should remain independent of any specific accounting plan.
+
 ## Accounting form validation
 
 The accounting form follows:
