@@ -780,7 +780,7 @@ Some operations, however, need to identify specific economic concepts. These ope
 | Module | Functional dependency |
 |---|---|
 | `contabilidad/services.py` | Identification, protection and reclassification of rental income. |
-| `contabilidad/routes.py` | Restrictions on rental classification in editing forms and assistance with utility billing periods. |
+| `contabilidad/routes.py` | Restrictions on rental classification in editing forms and billing period continuity checks for specific utility classifications. |
 | `conciliacion/services.py` | Automatic identification of rental contracts and lookup of rental transactions by period. |
 | `facturacion/services.py` | Automatic classification of rental income and validation of rental revision reopening. |
 | `contratos/services.py` | Identification of recorded rental income to protect contractual data. |

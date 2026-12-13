@@ -872,7 +872,7 @@ def _comprobar_continuidad_suministro(
 
     if (
         naturaleza != "GASTO"
-        or categoria != "GAS_SERVICIOS_SUMINISTROS"
+        or categoria != "GAS_SUMINISTROS"
         or subcategoria not in {
             "AGUA",
             "GAS",

@@ -4138,7 +4138,7 @@ def test_validar_continuidad_periodo_suministro(
         inmueble=inmueble,
         fecha=date(2026, 9, 5),
         naturaleza="GASTO",
-        categoria="GAS_SERVICIOS_SUMINISTROS",
+        categoria="GAS_SUMINISTROS",
         subcategoria="AGUA",
         concepto="Agua anterior",
         periodo_desde=date(2026, 7, 1),
@@ -4158,7 +4158,7 @@ def test_validar_continuidad_periodo_suministro(
     aviso = _comprobar_continuidad_suministro(
         session,
         inmueble_id=inmueble.id,
-        categoria="GAS_SERVICIOS_SUMINISTROS",
+        categoria="GAS_SUMINISTROS",
         subcategoria="AGUA",
         naturaleza="GASTO",
         periodo_desde=inicio_nuevo,
@@ -4181,7 +4181,7 @@ def test_continuidad_suministro_ignora_otros_suministros(
         inmueble=inmueble,
         fecha=date(2026, 9, 5),
         naturaleza="GASTO",
-        categoria="GAS_SERVICIOS_SUMINISTROS",
+        categoria="GAS_SUMINISTROS",
         subcategoria="GAS",
         concepto="Gas anterior",
         periodo_desde=date(2026, 7, 1),
@@ -4201,7 +4201,7 @@ def test_continuidad_suministro_ignora_otros_suministros(
     aviso = _comprobar_continuidad_suministro(
         session,
         inmueble_id=inmueble.id,
-        categoria="GAS_SERVICIOS_SUMINISTROS",
+        categoria="GAS_SUMINISTROS",
         subcategoria="AGUA",
         naturaleza="GASTO",
         periodo_desde=date(2026, 10, 1),
@@ -4220,7 +4220,7 @@ def test_continuidad_suministro_excluye_apunte_editado(
         inmueble=inmueble,
         fecha=date(2026, 9, 5),
         naturaleza="GASTO",
-        categoria="GAS_SERVICIOS_SUMINISTROS",
+        categoria="GAS_SUMINISTROS",
         subcategoria="AGUA",
         concepto="Recibo editado",
         periodo_desde=date(2026, 7, 1),
@@ -4240,7 +4240,7 @@ def test_continuidad_suministro_excluye_apunte_editado(
     aviso = _comprobar_continuidad_suministro(
         session,
         inmueble_id=inmueble.id,
-        categoria="GAS_SERVICIOS_SUMINISTROS",
+        categoria="GAS_SUMINISTROS",
         subcategoria="AGUA",
         naturaleza="GASTO",
         periodo_desde=date(2026, 7, 1),
@@ -4264,10 +4264,10 @@ def test_validar_apunte_agua_avisa_de_discontinuidad(
     ruta.write_text(
         """
 [categorias_contables]
-GAS_SERVICIOS_SUMINISTROS = GASTO | 05 | Servicios y suministros
+GAS_SUMINISTROS = GASTO | 04 | Servicios y suministros
 
 [subcategorias_contables]
-GAS_SERVICIOS_SUMINISTROS.AGUA = 01 | Agua
+GAS_SUMINISTROS.AGUA = 01 | Agua
 """.strip(),
         encoding="utf-8",
     )
@@ -4293,7 +4293,7 @@ GAS_SERVICIOS_SUMINISTROS.AGUA = 01 | Agua
             inmueble=inmueble,
             fecha=date(2026, 9, 5),
             naturaleza="GASTO",
-            categoria="GAS_SERVICIOS_SUMINISTROS",
+            categoria="GAS_SUMINISTROS",
             subcategoria="AGUA",
             concepto="Agua anterior",
             periodo_desde=date(2026, 7, 1),
@@ -4314,7 +4314,7 @@ GAS_SERVICIOS_SUMINISTROS.AGUA = 01 | Agua
                 inmueble=inmueble,
                 fecha=date(2026, 10, 1),
                 naturaleza="GASTO",
-                categoria="GAS_SERVICIOS_SUMINISTROS",
+                categoria="GAS_SUMINISTROS",
                 subcategoria="AGUA",
                 concepto="Agua actual",
                 periodo_desde=date(2026, 9, 15),
@@ -4348,7 +4348,7 @@ GAS_SERVICIOS_SUMINISTROS.AGUA = 01 | Agua
             "inmueble_id": str(inmueble_id),
             "fecha": "01/10/2026",
             "clasificacion": (
-                "GAS_SERVICIOS_SUMINISTROS.AGUA"
+                "GAS_SUMINISTROS.AGUA"
             ),
             "concepto": "Agua actual",
             "periodo_desde": "15/09/2026",
