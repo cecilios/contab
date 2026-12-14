@@ -3,6 +3,7 @@
 import pytest
 
 from datetime import date
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from contab.models import (
@@ -22,6 +23,8 @@ from contab.reembolsos.services import (
     ReembolsoError,
     confirmar_solicitud_reembolso,
     preparar_eliminacion_solicitud_reembolso,
+    preparar_gastos_asumidos,
+    preparar_restauracion_gasto_asumido,
     preparar_solicitud_reembolso,
 )
 
@@ -1763,4 +1766,627 @@ def test_confirmar_reembolso_un_gasto_incluye_periodo(
     # La solicitud sigue conservando el detalle original.
     assert len(confirmacion.solicitud.lineas) == 1
     assert confirmacion.solicitud.lineas[0].concepto == f"Agua {desde:%d/%m/%Y} a {hasta:%d/%m/%Y}"
+
+
+@pytest.mark.parametrize("importe_negativo", [False, True])
+def test_asumir_gasto_de_un_contrato(
+    session,
+    inmueble,
+    importe_negativo,
+) -> None:
+    """Asume únicamente la parte correspondiente al contrato seleccionado."""
+
+    contrato_antiguo = _contrato(
+        inmueble,
+        fecha_inicio=date(2026, 1, 1),
+        fecha_fin=date(2026, 6, 30),
+    )
+
+    contrato_actual = _contrato(
+        inmueble,
+        fecha_inicio=date(2026, 7, 1),
+    )
+
+    # El usuario registra un gasto correspondiente a dos contratos.
+    apunte = crear_apunte_contable(
+        inmueble=inmueble,
+        categorias=_categorias_gastos(),
+        fecha=date(2026, 8, 15),
+        naturaleza="GASTO",
+        categoria="GAS_COMUNIDAD",
+        concepto="Gasto compartido",
+        base=6100,
+        iva_importe=1281,
+        importe_negativo=importe_negativo,
+        periodo_desde=date(2026, 6, 1),
+        periodo_hasta=date(2026, 8, 1),
+        dia_hasta_incluido=False,
+        tratamiento="REPERCUTIR",
+    )
+
+    session.add_all([
+        contrato_antiguo,
+        contrato_actual,
+        apunte,
+    ])
+    session.commit()
+
+    # Consulta los gastos pendientes del antiguo inquilino.
+    pendientes = buscar_gastos_repercutibles_pendientes(
+        session,
+        contrato=contrato_antiguo,
+    )
+
+    assert len(pendientes) == 1
+    assert pendientes[0].imputacion.base == 3000
+    assert pendientes[0].imputacion.iva_importe == 630
+    assert pendientes[0].imputacion.importe == 3630
+
+    # Decide asumir únicamente la parte del antiguo inquilino.
+    imputaciones = preparar_gastos_asumidos(
+        contrato=contrato_antiguo,
+        gastos=pendientes,
+    )
+
+    session.add_all(imputaciones)
+    session.commit()
+
+    # Comprueba la imputación persistida.
+    imputacion = session.scalars(
+        select(ImputacionContrato)
+    ).one()
+
+    assert imputacion.asumido_por_propietario is True
+    assert imputacion.contrato is contrato_antiguo
+    assert imputacion.apunte is apunte
+    assert imputacion.base == 3000
+    assert imputacion.iva_importe == 630
+    assert imputacion.retencion_importe == 0
+    assert imputacion.importe == 3630
+
+    # El antiguo inquilino ya no tiene este gasto pendiente.
+    assert buscar_gastos_repercutibles_pendientes(
+        session,
+        contrato=contrato_antiguo,
+    ) == []
+
+    # La parte del inquilino actual sigue pendiente.
+    pendientes_actual = buscar_gastos_repercutibles_pendientes(
+        session,
+        contrato=contrato_actual,
+    )
+
+    assert len(pendientes_actual) == 1
+    assert pendientes_actual[0].imputacion.base == 3100
+    assert pendientes_actual[0].imputacion.iva_importe == 651
+    assert pendientes_actual[0].imputacion.importe == 3751
+
+    # No se han generado solicitudes ni movimientos previstos.
+    assert session.scalars(
+        select(SolicitudReembolso)
+    ).all() == []
+
+    assert session.scalars(
+        select(MovimientoPrevisto)
+    ).all() == []
+
+    # El apunte original permanece intacto.
+    assert apunte.tratamiento == "REPERCUTIR"
+    assert apunte.base == 6100
+    assert apunte.total == 7381
+    assert apunte.importe_negativo is importe_negativo
+
+
+def test_asumir_gastos_rechaza_seleccion_vacia(
+    contrato,
+) -> None:
+    """No permite asumir gastos sin seleccionar ninguno."""
+
+    with pytest.raises(
+        ReembolsoError,
+        match="al menos un gasto",
+    ):
+        preparar_gastos_asumidos(
+            contrato=contrato,
+            gastos=[],
+        )
+
+
+def test_asumir_varios_gastos(
+    session,
+    contrato,
+) -> None:
+    """Permite asumir varios gastos de un mismo contrato."""
+
+    # El usuario registra dos gastos repercutibles.
+    apuntes = [
+        crear_apunte_contable(
+            inmueble=contrato.inmueble,
+            categorias=_categorias_gastos(),
+            fecha=date(2026, 10, dia),
+            naturaleza="GASTO",
+            categoria="GAS_COMUNIDAD",
+            concepto=f"Gasto {dia}",
+            base=importe,
+            tratamiento="REPERCUTIR",
+        )
+        for dia, importe in [(1, 10000), (15, 5000)]
+    ]
+
+    session.add_all(apuntes)
+    session.commit()
+
+    # Selecciona ambos gastos y decide asumirlos.
+    pendientes = buscar_gastos_repercutibles_pendientes(
+        session,
+        contrato=contrato,
+    )
+
+    assert len(pendientes) == 2
+
+    imputaciones = preparar_gastos_asumidos(
+        contrato=contrato,
+        gastos=pendientes,
+    )
+
+    session.add_all(imputaciones)
+    session.commit()
+
+    # Comprueba que ambos gastos han sido asumidos.
+    persistidas = session.scalars(
+        select(ImputacionContrato)
+    ).all()
+
+    assert len(persistidas) == 2
+    assert all(
+        imputacion.asumido_por_propietario
+        for imputacion in persistidas
+    )
+    assert sum(
+        imputacion.importe
+        for imputacion in persistidas
+    ) == 15000
+
+    assert buscar_gastos_repercutibles_pendientes(
+        session,
+        contrato=contrato,
+    ) == []
+
+
+def test_asumir_gastos_rechaza_otro_contrato(
+    session,
+    inmueble,
+) -> None:
+    """No permite asumir gastos de un contrato diferente."""
+
+    contrato_antiguo = _contrato(
+        inmueble,
+        fecha_inicio=date(2026, 1, 1),
+        fecha_fin=date(2026, 6, 30),
+    )
+
+    contrato_actual = _contrato(
+        inmueble,
+        fecha_inicio=date(2026, 7, 1),
+    )
+
+    apunte = crear_apunte_contable(
+        inmueble=inmueble,
+        categorias=_categorias_gastos(),
+        fecha=date(2026, 10, 1),
+        naturaleza="GASTO",
+        categoria="GAS_COMUNIDAD",
+        concepto="Comunidad",
+        base=10000,
+        tratamiento="REPERCUTIR",
+    )
+
+    session.add_all([
+        contrato_antiguo,
+        contrato_actual,
+        apunte,
+    ])
+    session.commit()
+
+    pendientes = buscar_gastos_repercutibles_pendientes(
+        session,
+        contrato=contrato_actual,
+    )
+
+    assert len(pendientes) == 1
+
+    with pytest.raises(
+        ReembolsoError,
+        match="mismo contrato",
+    ):
+        preparar_gastos_asumidos(
+            contrato=contrato_antiguo,
+            gastos=pendientes,
+        )
+
+    assert pendientes[0].imputacion.asumido_por_propietario is not True
+
+
+def test_asumir_gastos_rechaza_gasto_duplicado(
+    session,
+    contrato,
+) -> None:
+    """No permite asumir dos veces un mismo gasto."""
+
+    apunte = crear_apunte_contable(
+        inmueble=contrato.inmueble,
+        categorias=_categorias_gastos(),
+        fecha=date(2026, 10, 1),
+        naturaleza="GASTO",
+        categoria="GAS_COMUNIDAD",
+        concepto="Comunidad",
+        base=10000,
+        tratamiento="REPERCUTIR",
+    )
+
+    session.add(apunte)
+    session.commit()
+
+    pendientes = buscar_gastos_repercutibles_pendientes(
+        session,
+        contrato=contrato,
+    )
+
+    assert len(pendientes) == 1
+
+    with pytest.raises(
+        ReembolsoError,
+        match="dos veces",
+    ):
+        preparar_gastos_asumidos(
+            contrato=contrato,
+            gastos=[pendientes[0], pendientes[0]],
+        )
+
+    assert pendientes[0].imputacion.asumido_por_propietario is not True
+
+
+def test_asumir_gasto_subdividido(
+    session,
+) -> None:
+    """Asume únicamente la distribución del contrato seleccionado."""
+
+    inmueble = _crear_inmueble_prueba(
+        referencia="EDIFICIO",
+        tipo="T",
+        codigo_facturacion="E",
+        descripcion="Edificio",
+        direccion="Dirección",
+        poblacion="Pontevedra",
+        provincia="Pontevedra",
+    )
+
+    local_a = _crear_inmueble_prueba(
+        referencia="LOCAL-A",
+        tipo="L",
+        codigo_facturacion="A",
+        descripcion="Local A",
+        direccion="Dirección",
+        poblacion="Pontevedra",
+        provincia="Pontevedra",
+        participacion=6000,
+        inmueble_padre=inmueble,
+    )
+
+    local_b = _crear_inmueble_prueba(
+        referencia="LOCAL-B",
+        tipo="L",
+        codigo_facturacion="B",
+        descripcion="Local B",
+        direccion="Dirección",
+        poblacion="Pontevedra",
+        provincia="Pontevedra",
+        participacion=4000,
+        inmueble_padre=inmueble,
+    )
+
+    contrato_a = _contrato(local_a)
+    contrato_b = _contrato(local_b)
+
+    # El usuario registra un gasto común del edificio.
+    apunte = crear_apunte_contable(
+        inmueble=inmueble,
+        categorias=_categorias_gastos(),
+        fecha=date(2026, 10, 15),
+        naturaleza="GASTO",
+        categoria="GAS_COMUNIDAD",
+        concepto="Comunidad edificio",
+        base=10000,
+        tratamiento="REPERCUTIR",
+    )
+
+    session.add_all([
+        inmueble,
+        contrato_a,
+        contrato_b,
+        apunte,
+    ])
+    session.commit()
+
+    # Decide asumir únicamente el gasto del local A.
+    pendientes = buscar_gastos_repercutibles_pendientes(
+        session,
+        contrato=contrato_a,
+    )
+
+    assert len(pendientes) == 1
+
+    imputaciones = preparar_gastos_asumidos(
+        contrato=contrato_a,
+        gastos=pendientes,
+    )
+
+    session.add_all(imputaciones)
+    session.commit()
+
+    # Comprueba que se ha persistido la distribución correcta.
+    imputacion = session.scalars(
+        select(ImputacionContrato)
+    ).one()
+
+    assert imputacion.asumido_por_propietario is True
+    assert imputacion.contrato is contrato_a
+    assert imputacion.apunte is None
+    assert imputacion.distribucion_apunte.inmueble is local_a
+    assert imputacion.base == 6000
+    assert imputacion.importe == 6000
+
+    # El local A ya no tiene este gasto pendiente.
+    assert buscar_gastos_repercutibles_pendientes(
+        session,
+        contrato=contrato_a,
+    ) == []
+
+    # El gasto correspondiente al local B sigue pendiente.
+    pendientes_b = buscar_gastos_repercutibles_pendientes(
+        session,
+        contrato=contrato_b,
+    )
+
+    assert len(pendientes_b) == 1
+    assert pendientes_b[0].imputacion.base == 4000
+
+    # El apunte original no se modifica.
+    assert apunte.base == 10000
+    assert apunte.tratamiento == "REPERCUTIR"
+
+
+def test_restaurar_gasto_asumido(
+    session,
+    contrato,
+) -> None:
+    """Un gasto asumido puede volver a estar pendiente."""
+
+    # El usuario registra un gasto repercutible.
+    apunte = crear_apunte_contable(
+        inmueble=contrato.inmueble,
+        categorias=_categorias_gastos(),
+        fecha=date(2026, 10, 1),
+        naturaleza="GASTO",
+        categoria="GAS_COMUNIDAD",
+        concepto="Comunidad",
+        base=10000,
+        tratamiento="REPERCUTIR",
+    )
+
+    session.add(apunte)
+    session.commit()
+
+    # Decide asumir el gasto.
+    pendientes = buscar_gastos_repercutibles_pendientes(
+        session,
+        contrato=contrato,
+    )
+
+    imputaciones = preparar_gastos_asumidos(
+        contrato=contrato,
+        gastos=pendientes,
+    )
+
+    session.add_all(imputaciones)
+    session.commit()
+
+    assert buscar_gastos_repercutibles_pendientes(
+        session,
+        contrato=contrato,
+    ) == []
+
+    imputacion = session.scalars(
+        select(ImputacionContrato)
+    ).one()
+
+    # Posteriormente decide restaurar el gasto como pendiente.
+    restaurada = preparar_restauracion_gasto_asumido(
+        imputacion
+    )
+
+    session.delete(restaurada)
+    session.commit()
+
+    # Comprueba que la imputación ha desaparecido.
+    assert session.scalars(
+        select(ImputacionContrato)
+    ).all() == []
+
+    # El gasto vuelve a estar pendiente por el importe original.
+    pendientes = buscar_gastos_repercutibles_pendientes(
+        session,
+        contrato=contrato,
+    )
+
+    assert len(pendientes) == 1
+    assert pendientes[0].apunte is apunte
+    assert pendientes[0].imputacion.base == 10000
+    assert pendientes[0].imputacion.importe == 10000
+
+    assert apunte.tratamiento == "REPERCUTIR"
+
+
+def test_restaurar_gasto_rechaza_imputacion_no_asumida(
+    session,
+    contrato,
+) -> None:
+    """Protege las imputaciones ordinarias."""
+
+    apunte = crear_apunte_contable(
+        inmueble=contrato.inmueble,
+        categorias=_categorias_gastos(),
+        fecha=date(2026, 10, 1),
+        naturaleza="GASTO",
+        categoria="GAS_COMUNIDAD",
+        concepto="Comunidad",
+        base=10000,
+        tratamiento="REPERCUTIR",
+    )
+
+    imputacion = ImputacionContrato(
+        apunte=apunte,
+        contrato=contrato,
+        base=10000,
+        iva_importe=0,
+        retencion_importe=0,
+        importe=10000,
+        asumido_por_propietario=False,
+    )
+
+    session.add_all([apunte, imputacion])
+    session.commit()
+
+    with pytest.raises(
+        ReembolsoError,
+        match="no ha sido asumido",
+    ):
+        preparar_restauracion_gasto_asumido(
+            imputacion
+        )
+
+    assert session.scalars(
+        select(ImputacionContrato)
+    ).one() is imputacion
+
+    assert imputacion.asumido_por_propietario is False
+
+
+def test_restaurar_gasto_conserva_imputaciones_de_otros_contratos(
+    session,
+    inmueble,
+) -> None:
+    """Restaura únicamente la imputación asumida seleccionada."""
+
+    contrato_antiguo = _contrato(
+        inmueble,
+        fecha_inicio=date(2026, 1, 1),
+        fecha_fin=date(2026, 6, 30),
+    )
+
+    contrato_actual = _contrato(
+        inmueble,
+        fecha_inicio=date(2026, 7, 1),
+    )
+
+    # El usuario registra un gasto correspondiente a dos contratos.
+    apunte = crear_apunte_contable(
+        inmueble=inmueble,
+        categorias=_categorias_gastos(),
+        fecha=date(2026, 8, 15),
+        naturaleza="GASTO",
+        categoria="GAS_COMUNIDAD",
+        concepto="Gasto compartido",
+        base=6100,
+        periodo_desde=date(2026, 6, 1),
+        periodo_hasta=date(2026, 8, 1),
+        dia_hasta_incluido=False,
+        tratamiento="REPERCUTIR",
+    )
+
+    session.add_all([
+        contrato_antiguo,
+        contrato_actual,
+        apunte,
+    ])
+    session.commit()
+
+    # Asume la parte correspondiente al antiguo inquilino.
+    pendientes = buscar_gastos_repercutibles_pendientes(
+        session,
+        contrato=contrato_antiguo,
+    )
+
+    asumidas = preparar_gastos_asumidos(
+        contrato=contrato_antiguo,
+        gastos=pendientes,
+    )
+
+    session.add_all(asumidas)
+    session.commit()
+
+    # Repercute la parte correspondiente al inquilino actual.
+    pendientes = buscar_gastos_repercutibles_pendientes(
+        session,
+        contrato=contrato_actual,
+    )
+
+    preparada = preparar_solicitud_reembolso(
+        contrato=contrato_actual,
+        gastos=pendientes,
+    )
+
+    confirmacion = confirmar_solicitud_reembolso(
+        preparada=preparada,
+        fecha_envio=date(2026, 8, 16),
+    )
+
+    session.add(confirmacion.solicitud)
+    session.add_all(confirmacion.imputaciones)
+    session.add(confirmacion.movimiento)
+    session.commit()
+
+    assert len(
+        session.scalars(select(ImputacionContrato)).all()
+    ) == 2
+
+    # Decide restaurar la parte anteriormente asumida.
+    restaurada = preparar_restauracion_gasto_asumido(
+        asumidas[0]
+    )
+
+    session.delete(restaurada)
+    session.commit()
+
+    # La imputación del inquilino actual permanece intacta.
+    imputacion = session.scalars(
+        select(ImputacionContrato)
+    ).one()
+
+    assert imputacion.contrato is contrato_actual
+    assert imputacion.asumido_por_propietario is False
+    assert imputacion.base == 3100
+
+    assert session.scalars(
+        select(SolicitudReembolso)
+    ).one() is confirmacion.solicitud
+
+    assert session.scalars(
+        select(MovimientoPrevisto)
+    ).one() is confirmacion.movimiento
+
+    # Solamente vuelve a estar pendiente la parte restaurada.
+    pendientes = buscar_gastos_repercutibles_pendientes(
+        session,
+        contrato=contrato_antiguo,
+    )
+
+    assert len(pendientes) == 1
+    assert pendientes[0].imputacion.base == 3000
+
+    assert buscar_gastos_repercutibles_pendientes(
+        session,
+        contrato=contrato_actual,
+    ) == []
+
 

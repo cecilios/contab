@@ -683,15 +683,16 @@ No database schema changes are required for the implemented contract integrity p
 
 ### Schema preparation for upcoming functionality
 
-Migration `f5ca83656ae0` prepares the database schema for three independent functional improvements:
+Migration `f5ca83656ae0` introduced three schema changes.
 
-- `ImputacionContrato.asumido_por_propietario`: allows recording expenses voluntarily assumed by the owner instead of being charged to the tenant.
-- `Contrato.fecha_vencimiento`: allows contracts without an indicative expiration date.
-- `DatosFiscalesInmueble.anio_revision_catastral`: allows storing the cadastral valuation revision year for each fiscal year.
+Owner-assumed expenses (`ImputacionContrato.asumido_por_propietario`) are now fully supported.
 
-These schema changes preserve existing application behaviour. Functional support will be implemented independently.
+Application support for the following schema changes remains pending:
 
-Until the corresponding application functionality is implemented, the new fields must not be modified manually in existing databases.
+- Optional `Contrato.fecha_vencimiento`.
+- Optional `DatosFiscalesInmueble.anio_revision_catastral`.
+
+These pending capabilities must not be used by manually modifying existing databases until the corresponding application support is implemented.
 
 
 ## Accounting scope
@@ -1296,6 +1297,20 @@ The expected movement represents the resulting payment or collection
 between the tenant and the owner. No movement exists for a zero balance.
 
 The original supplier payment remains a separate accounting/banking fact.
+
+### Owner-assumed expenses
+
+Pending reimbursable expenses may be assumed by the owner instead of being charged to the tenant.
+
+This operation persists only the corresponding `ImputacionContrato` records with `asumido_por_propietario=True`. It does not create reimbursement requests or expected movements, modify the original accounting entry, or change the allocation criteria.
+
+Both reimbursed and owner-assumed allocations prevent expenses from reappearing as pending and preserve the existing accounting-entry protection rules.
+
+Economic reports exclude only allocations charged to tenants. Owner-assumed allocations remain part of the owner's expenses.
+
+Owner-assumed allocations may be restored to pending status by deleting the corresponding allocation record. Other allocations and reimbursement requests remain unaffected.
+
+The reimbursement listing displays owner-assumed expenses by accounting year, defaulting to the current year. Historical allocations remain persisted and accessible.
 
 ### Reimbursement request states
 

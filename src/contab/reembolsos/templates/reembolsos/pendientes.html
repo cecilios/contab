@@ -85,7 +85,19 @@
                     <button type="submit">
                         Preparar solicitud
                     </button>
+
+                    <button
+                        type="submit"
+                        formaction="{{ url_for(
+                            'reembolsos.asumir_gastos',
+                            contrato_id=grupo.contrato.id
+                        ) }}"
+                        onclick="return confirm('¿Desea asumir los gastos seleccionados como gastos del propietario?');"
+                    >
+                        Asumir gasto
+                    </button>
                 </div>
+
             </form>
         </section>
     {% endfor %}
@@ -172,4 +184,99 @@
 {% else %}
     <p>No hay solicitudes de reembolso enviadas.</p>
 {% endif %}
+
+<h1>Gastos asumidos por el propietario</h1>
+
+<form
+    method="get"
+    action="{{ url_for('reembolsos.listar_pendientes') }}"
+>
+    <label for="ejercicio">Ejercicio:</label>
+
+    <select
+        id="ejercicio"
+        name="ejercicio"
+        onchange="this.form.submit()"
+    >
+        {% for anio in ejercicios %}
+            <option
+                value="{{ anio }}"
+                {% if anio == ejercicio %}selected{% endif %}
+            >
+                {{ anio }}
+            </option>
+        {% endfor %}
+    </select>
+</form>
+
+{% if gastos_asumidos %}
+    <table class="reembolsos-enviados">
+        <thead>
+            <tr>
+                <th>Fecha</th>
+                <th>Inmueble</th>
+                <th>Contrato</th>
+                <th>Concepto</th>
+                <th>Importe asumido</th>
+                <th></th>
+            </tr>
+        </thead>
+
+        <tbody>
+            {% for gasto in gastos_asumidos %}
+                {% set imputacion = gasto.imputacion %}
+
+                <tr>
+                    <td>
+                        {{ fecha_a_texto(gasto.apunte.fecha) }}
+                    </td>
+
+                    <td>
+                        {{ imputacion.contrato.inmueble.referencia }}
+                    </td>
+
+                    <td>
+                        {{ gasto.destinatario }}
+                    </td>
+
+                    <td>
+                        {{ gasto.apunte.concepto }}
+                    </td>
+
+                    <td class="numero">
+                        {{ importe_a_texto(
+                            -imputacion.importe
+                            if gasto.apunte.importe_negativo
+                            else imputacion.importe
+                        ) }}
+                    </td>
+
+                    <td>
+                        <form
+                            method="post"
+                            action="{{ url_for(
+                                'reembolsos.restaurar_gasto_asumido',
+                                imputacion_id=imputacion.id
+                            ) }}"
+                            onsubmit="return confirm('¿Desea restaurar este gasto como pendiente de repercutir?');"
+                        >
+                            <input
+                                type="hidden"
+                                name="ejercicio"
+                                value="{{ ejercicio }}"
+                            >
+
+                            <button type="submit">
+                                Restaurar pendiente
+                            </button>
+                        </form>
+                    </td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+{% else %}
+    <p>No hay gastos asumidos en este ejercicio.</p>
+{% endif %}
+
 {% endblock %}

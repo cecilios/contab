@@ -563,6 +563,95 @@ def test_detalle_omite_repercutidos_completos(
     assert filas == []
 
 
+def test_detalle_combina_imputaciones_asumidas_y_repercutidas(
+    session,
+    inmueble,
+    contrato,
+) -> None:
+    """Incluye únicamente la parte del gasto correspondiente al propietario."""
+
+    contrato.fecha_fin = date(2026, 6, 30)
+
+    contrato_actual = Contrato(
+        inmueble=inmueble,
+        fecha_inicio=date(2026, 7, 1),
+        fecha_vencimiento=date(2030, 12, 31),
+        genera_factura=False,
+        fecha_inicio_facturacion=date(2026, 7, 1),
+        fianza=0,
+        direccion_facturacion="",
+        poblacion_facturacion="",
+        provincia_facturacion="",
+        concepto_factura="",
+    )
+
+    # El usuario registra un gasto correspondiente a dos contratos.
+    gasto = ApunteContable(
+        inmueble=inmueble,
+        fecha=date(2026, 8, 15),
+        naturaleza="GASTO",
+        categoria="GAS_COMUNIDAD",
+        concepto="Comunidad",
+        base=12000,
+        iva_importe=2520,
+        retencion_importe=0,
+        total=14520,
+        tratamiento="REPERCUTIR",
+    )
+
+    # Asume la parte correspondiente al antiguo inquilino.
+    asumida = ImputacionContrato(
+        apunte=gasto,
+        contrato=contrato,
+        base=3000,
+        iva_importe=630,
+        retencion_importe=0,
+        importe=3630,
+        asumido_por_propietario=True,
+    )
+
+    # Repercute la parte correspondiente al inquilino actual.
+    repercutida = ImputacionContrato(
+        apunte=gasto,
+        contrato=contrato_actual,
+        base=7000,
+        iva_importe=1470,
+        retencion_importe=0,
+        importe=8470,
+        asumido_por_propietario=False,
+    )
+
+    session.add_all([
+        contrato_actual,
+        gasto,
+        asumida,
+        repercutida,
+    ])
+    session.commit()
+
+    # El usuario consulta el informe de detalle.
+    informe = preparar_detalle_ingresos_gastos(
+        inmueble=inmueble,
+        apuntes=[gasto],
+        categorias=_crear_plan_contable_detalle(),
+        anio=2026,
+    )
+
+    # El informe incluye el gasto asumido y el no imputado.
+    assert informe.gastos.total == 5000
+    assert informe.ingresos.total == 0
+    assert informe.resultado == -5000
+
+    assert len(informe.gastos.grupos) == 1
+
+    grupo = informe.gastos.grupos[0]
+
+    assert grupo.total == 5000
+    assert len(grupo.lineas) == 1
+    assert grupo.lineas[0].importe == 5000
+    assert grupo.lineas[0].apunte_id == gasto.id
+
+
 def test_detalle_usa_distribuciones_persistidas(
     session,
 ) -> None:

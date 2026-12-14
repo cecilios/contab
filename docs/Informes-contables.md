@@ -27,14 +27,10 @@ El tratamiento del apunte determina qué parte constituye realmente ingreso o ga
 El criterio funcional es:
 
 - **CONTABILIZAR:** el ingreso o gasto forma parte de la contabilidad del propietario.
-- **REPERCUTIR:** la parte atribuida a un inquilino y posteriormente reembolsada no
-  constituye gasto del propietario. La parte que no pueda atribuirse a ningún contrato
-  permanece como gasto del propietario.
+- **REPERCUTIR:** únicamente se excluye la parte del gasto cuya repercusión al inquilino se ha registrado. Las partes pendientes de repercutir, asumidas por el propietario o no atribuibles a ningún contrato se incluyen como gastos del propietario.
 - **FACTURAR:** el gasto forma parte íntegramente de la contabilidad del propietario. Cuando posteriormente se facture al inquilino, la factura producirá además su correspondiente ingreso contable.
 
 Por tanto, `FACTURAR` no elimina ni aplaza contablemente el gasto original.
-
-En `REPERCUTIR`, la exclusión de los informes debe aplicarse únicamente a la parte efectivamente atribuida a contratos. Una parte sin contrato aplicable sigue correspondiendo al propietario.
 
 Los informes utilizan las distribuciones e imputaciones persistidas para conservar las decisiones históricas de reparto y atribución. No recalculan esos repartos a partir de la configuración o los contratos actuales.
 
@@ -97,7 +93,7 @@ Se incluyen todos los inmuebles, tanto activos como inactivos, incluidos los de 
 
 - **CONTABILIZAR:** se incluye el ingreso o gasto registrado.
 - **FACTURAR:** se incluye el gasto original. La factura posterior, cuando genera su correspondiente apunte de ingreso, se refleja por separado.
-- **REPERCUTIR:** solo se incluye la parte del gasto que corresponde al propietario y que no está atribuida a contratos. Si todo el gasto corresponde a los inquilinos, el apunte no aparece en el informe.
+- **REPERCUTIR:** se incluye únicamente la parte del gasto correspondiente al propietario, incluidos los importes asumidos voluntariamente. Si todo el gasto ha sido repercutido a los inquilinos, el apunte no aparece en el informe.
 
 Los importes negativos se muestran con signo negativo y se restan de la categoría correspondiente.
 

@@ -1311,3 +1311,558 @@ def test_reembolsos_no_ofrece_eliminar_solicitud_conciliada(
     assert "Eliminar solicitud" not in response.text
 
 
+def test_reembolsos_asume_gastos_seleccionados(
+    app,
+) -> None:
+    """Persiste los gastos asumidos sin generar reembolsos."""
+
+    session_factory = app.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        contrato_id, apunte_ids = (
+            _crear_apuntes_compensados(session)
+        )
+
+    client = app.test_client()
+    _seleccionar_base(client)
+
+    # El usuario selecciona el gasto y su devolución.
+    response = client.post(
+        f"/reembolsos/{contrato_id}/asumir",
+        data={
+            "origen": [
+                f"A:{apunte_id}"
+                for apunte_id in apunte_ids
+            ],
+        },
+    )
+
+    assert response.status_code == 302
+
+    # Comprueba los efectos persistidos de la operación.
+    with session_factory() as session:
+        imputaciones = session.scalars(
+            select(ImputacionContrato)
+        ).all()
+
+        assert len(imputaciones) == 2
+
+        assert all(
+            imputacion.asumido_por_propietario is True
+            for imputacion in imputaciones
+        )
+
+        assert all(
+            imputacion.contrato_id == contrato_id
+            for imputacion in imputaciones
+        )
+
+        assert {
+            imputacion.apunte_id
+            for imputacion in imputaciones
+        } == set(apunte_ids)
+
+        assert session.scalars(
+            select(SolicitudReembolso)
+        ).all() == []
+
+        assert session.scalars(
+            select(MovimientoPrevisto)
+        ).all() == []
+
+
+def test_reembolsos_asumir_rechaza_seleccion_obsoleta(
+    app,
+) -> None:
+    """No permite asumir nuevamente un gasto ya gestionado."""
+
+    session_factory = app.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        contrato_id, apunte_ids = (
+            _crear_apuntes_compensados(session)
+        )
+
+    client = app.test_client()
+    _seleccionar_base(client)
+
+    url = f"/reembolsos/{contrato_id}/asumir"
+
+    # El usuario asume el primero de los gastos.
+    response = client.post(
+        url,
+        data={
+            "origen": [f"A:{apunte_ids[0]}"],
+        },
+    )
+
+    assert response.status_code == 302
+
+    # Desde una página obsoleta intenta asumir ambos gastos.
+    response = client.post(
+        url,
+        data={
+            "origen": [
+                f"A:{apunte_id}"
+                for apunte_id in apunte_ids
+            ],
+        },
+    )
+
+    assert response.status_code == 400
+
+    # La selección incorrecta no produce efectos parciales.
+    with session_factory() as session:
+        imputacion = session.scalars(
+            select(ImputacionContrato)
+        ).one()
+
+        assert imputacion.apunte_id == apunte_ids[0]
+        assert imputacion.asumido_por_propietario is True
+
+
+def test_reembolsos_asumir_rechaza_seleccion_vacia(
+    app,
+) -> None:
+    """Exige seleccionar al menos un gasto."""
+
+    session_factory = app.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        contrato = _crear_contrato(session)
+        contrato_id = contrato.id
+
+    client = app.test_client()
+    _seleccionar_base(client)
+
+    response = client.post(
+        f"/reembolsos/{contrato_id}/asumir",
+        data={},
+    )
+
+    assert response.status_code == 400
+
+    with session_factory() as session:
+        assert session.scalars(
+            select(ImputacionContrato)
+        ).all() == []
+
+
+def test_reembolsos_restaura_gasto_asumido(
+    app,
+) -> None:
+    """Restaura únicamente el gasto asumido seleccionado."""
+
+    session_factory = app.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        contrato_id, apunte_ids = (
+            _crear_apuntes_compensados(session)
+        )
+
+    client = app.test_client()
+    _seleccionar_base(client)
+
+    # El usuario asume ambos gastos.
+    response = client.post(
+        f"/reembolsos/{contrato_id}/asumir",
+        data={
+            "origen": [
+                f"A:{apunte_id}"
+                for apunte_id in apunte_ids
+            ],
+        },
+    )
+
+    assert response.status_code == 302
+
+    with session_factory() as session:
+        imputacion = session.scalars(
+            select(ImputacionContrato).where(
+                ImputacionContrato.apunte_id == apunte_ids[0]
+            )
+        ).one()
+
+        imputacion_id = imputacion.id
+
+    # Decide restaurar únicamente el primero.
+    response = client.post(
+        f"/reembolsos/{imputacion_id}/restaurar"
+    )
+
+    assert response.status_code == 302
+
+    # Comprueba que el otro gasto sigue asumido.
+    with session_factory() as session:
+        imputacion = session.scalars(
+            select(ImputacionContrato)
+        ).one()
+
+        assert imputacion.apunte_id == apunte_ids[1]
+        assert imputacion.asumido_por_propietario is True
+
+    # El gasto restaurado vuelve a aparecer entre los pendientes.
+    response = client.get("/reembolsos/")
+
+    assert response.status_code == 200
+    assert f'value="A:{apunte_ids[0]}"' in response.text
+    assert f'value="A:{apunte_ids[1]}"' not in response.text
+
+
+def test_reembolsos_restaurar_rechaza_imputacion_no_asumida(
+    app,
+) -> None:
+    """No permite eliminar imputaciones ordinarias."""
+
+    session_factory = app.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        contrato_id, apunte_ids = (
+            _crear_apuntes_compensados(session)
+        )
+
+        imputacion = ImputacionContrato(
+            apunte_id=apunte_ids[0],
+            contrato_id=contrato_id,
+            base=10000,
+            iva_importe=0,
+            retencion_importe=0,
+            importe=10000,
+            asumido_por_propietario=False,
+        )
+
+        session.add(imputacion)
+        session.commit()
+
+        imputacion_id = imputacion.id
+
+    client = app.test_client()
+    _seleccionar_base(client)
+
+    response = client.post(
+        f"/reembolsos/{imputacion_id}/restaurar"
+    )
+
+    assert response.status_code == 400
+    assert "no ha sido asumido" in response.text
+
+    with session_factory() as session:
+        imputacion = session.get(
+            ImputacionContrato,
+            imputacion_id,
+        )
+
+        assert imputacion is not None
+        assert imputacion.asumido_por_propietario is False
+
+
+def test_reembolsos_restaurar_rechaza_imputacion_inexistente(
+    app,
+) -> None:
+    """Devuelve un error si la imputación no existe."""
+
+    client = app.test_client()
+    _seleccionar_base(client)
+
+    response = client.post(
+        "/reembolsos/9999/restaurar"
+    )
+
+    assert response.status_code == 404
+    assert "Imputación no encontrada" in response.text
+
+
+def test_reembolsos_muestra_gastos_asumidos(
+    app,
+) -> None:
+    """Muestra los gastos asumidos y permite restaurarlos."""
+
+    session_factory = app.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        contrato_id, apunte_ids = (
+            _crear_apuntes_compensados(session)
+        )
+
+    client = app.test_client()
+    _seleccionar_base(client)
+
+    # El usuario asume ambos gastos.
+    response = client.post(
+        f"/reembolsos/{contrato_id}/asumir",
+        data={
+            "origen": [
+                f"A:{apunte_id}"
+                for apunte_id in apunte_ids
+            ],
+        },
+    )
+
+    assert response.status_code == 302
+
+    with session_factory() as session:
+        imputacion_ids = session.scalars(
+            select(ImputacionContrato.id)
+        ).all()
+
+    # Consulta los reembolsos del ejercicio.
+    response = client.get(
+        "/reembolsos/?ejercicio=2026"
+    )
+
+    assert response.status_code == 200
+
+    assert (
+        "Gastos asumidos por el propietario"
+        in response.text
+    )
+
+    assert "LOCAL-A" in response.text
+    assert "Empresa Inquilina, S.L." in response.text
+    assert "Comunidad octubre" in response.text
+    assert "Devolución comunidad" in response.text
+    assert "Restaurar pendiente" in response.text
+    assert 'name="ejercicio"' in response.text
+
+    for imputacion_id in imputacion_ids:
+        assert (
+            f"/reembolsos/{imputacion_id}/restaurar"
+            in response.text
+        )
+
+    # Ninguno de los gastos sigue pendiente de repercutir.
+    assert (
+        "No hay gastos pendientes de repercutir."
+        in response.text
+    )
+
+
+@pytest.mark.parametrize(
+    "ejercicio",
+    [None, date.today().year, date.today().year - 1],
+)
+def test_reembolsos_filtra_gastos_asumidos_por_ejercicio(
+    app,
+    ejercicio,
+) -> None:
+    """El ejercicio seleccionado sólo filtra los gastos asumidos."""
+
+    session_factory = app.extensions[
+        "contab_databases"
+    ]["test"]
+
+    anio_actual = date.today().year
+    anio_anterior = anio_actual - 1
+
+    with session_factory() as session:
+        contrato = _crear_contrato(
+            session,
+            fecha_inicio=date(anio_anterior, 1, 1),
+        )
+
+        categorias = _categorias_gastos()
+
+        # El usuario registra gastos de dos ejercicios.
+        for anio in (anio_anterior, anio_actual):
+            apunte = crear_apunte_contable(
+                inmueble=contrato.inmueble,
+                categorias=categorias,
+                fecha=date(anio, 3, 1),
+                naturaleza="GASTO",
+                categoria="GAS_COMUNIDAD",
+                concepto=f"Gasto asumido {anio}",
+                base=10000,
+                tratamiento="REPERCUTIR",
+            )
+
+            imputacion = ImputacionContrato(
+                apunte=apunte,
+                contrato=contrato,
+                base=10000,
+                iva_importe=0,
+                retencion_importe=0,
+                importe=10000,
+                asumido_por_propietario=True,
+            )
+
+            session.add_all([apunte, imputacion])
+
+        # Conserva además un gasto pendiente del año anterior.
+        pendiente = crear_apunte_contable(
+            inmueble=contrato.inmueble,
+            categorias=categorias,
+            fecha=date(anio_anterior, 5, 1),
+            naturaleza="GASTO",
+            categoria="GAS_COMUNIDAD",
+            concepto="Gasto antiguo pendiente",
+            base=5000,
+            tratamiento="REPERCUTIR",
+        )
+
+        session.add(pendiente)
+        session.commit()
+
+    client = app.test_client()
+    _seleccionar_base(client)
+
+    # Consulta la pantalla seleccionando o no un ejercicio.
+    url = "/reembolsos/"
+
+    if ejercicio is not None:
+        url += f"?ejercicio={ejercicio}"
+
+    response = client.get(url)
+
+    assert response.status_code == 200
+
+    seleccionado = (
+        anio_actual
+        if ejercicio is None
+        else ejercicio
+    )
+
+    no_seleccionado = (
+        anio_anterior
+        if seleccionado == anio_actual
+        else anio_actual
+    )
+
+    assert (
+        f"Gasto asumido {seleccionado}"
+        in response.text
+    )
+
+    assert (
+        f"Gasto asumido {no_seleccionado}"
+        not in response.text
+    )
+
+    # Los pendientes no se filtran por ejercicio.
+    assert "Gasto antiguo pendiente" in response.text
+
+
+def test_reembolsos_ofrece_asumir_gastos(
+    app,
+) -> None:
+    """Ofrece la opción de asumir los gastos seleccionados."""
+
+    session_factory = app.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        contrato_id, _ = (
+            _crear_apuntes_compensados(session)
+        )
+
+    client = app.test_client()
+    _seleccionar_base(client)
+
+    response = client.get("/reembolsos/")
+
+    assert response.status_code == 200
+    assert "Preparar solicitud" in response.text
+    assert "Asumir gasto" in response.text
+
+    assert (
+        f'formaction="/reembolsos/{contrato_id}/asumir"'
+        in response.text
+    )
+
+
+def test_reembolsos_restaurar_conserva_ejercicio(
+    app,
+) -> None:
+    """Mantiene el ejercicio seleccionado tras restaurar un gasto."""
+
+    session_factory = app.extensions[
+        "contab_databases"
+    ]["test"]
+
+    ejercicio = date.today().year - 1
+
+    with session_factory() as session:
+        contrato = _crear_contrato(
+            session,
+            fecha_inicio=date(ejercicio, 1, 1),
+        )
+
+        # El usuario tiene dos gastos asumidos de un ejercicio anterior.
+        imputaciones = []
+
+        for dia in (1, 15):
+            apunte = crear_apunte_contable(
+                inmueble=contrato.inmueble,
+                categorias=_categorias_gastos(),
+                fecha=date(ejercicio, 10, dia),
+                naturaleza="GASTO",
+                categoria="GAS_COMUNIDAD",
+                concepto=f"Gasto {dia}",
+                base=10000,
+                tratamiento="REPERCUTIR",
+            )
+
+            imputacion = ImputacionContrato(
+                apunte=apunte,
+                contrato=contrato,
+                base=10000,
+                iva_importe=0,
+                retencion_importe=0,
+                importe=10000,
+                asumido_por_propietario=True,
+            )
+
+            session.add_all([apunte, imputacion])
+            imputaciones.append(imputacion)
+
+        session.commit()
+
+        imputacion_id = imputaciones[0].id
+
+    client = app.test_client()
+    _seleccionar_base(client)
+
+    # Consulta los gastos asumidos del ejercicio anterior.
+    response = client.get(
+        f"/reembolsos/?ejercicio={ejercicio}"
+    )
+
+    assert response.status_code == 200
+    assert f'name="ejercicio"' in response.text
+    assert 'type="hidden"' in response.text
+
+    # Restaura uno de los gastos sin cambiar de ejercicio.
+    response = client.post(
+        f"/reembolsos/{imputacion_id}/restaurar",
+        data={
+            "ejercicio": str(ejercicio),
+        },
+    )
+
+    assert response.status_code == 302
+
+    assert response.headers["Location"] == (
+        f"/reembolsos/?ejercicio={ejercicio}"
+    )
+
+    # El otro gasto asumido continúa visible.
+    response = client.get(
+        response.headers["Location"]
+    )
+
+    assert response.status_code == 200
+    assert "Gasto 15" in response.text
+
+

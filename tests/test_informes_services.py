@@ -1,5 +1,7 @@
 """Pruebas de los servicios para informes y exportaciones."""
 
+import pytest
+
 from datetime import date
 
 from contab.config import CategoriaContable
@@ -561,10 +563,19 @@ def test_preparar_resumen_anual_iva_usa_distribucion_de_inmueble_subdividido(
     )
 
 
-def test_preparar_resumen_anual_iva_repercutir_distribucion_incluye_resto_propietario(
+@pytest.mark.parametrize(
+    ("asumido", "gasto_esperado"),
+    [
+        (False, 2000),
+        (True, 6000),
+    ],
+)
+def test_preparar_resumen_anual_iva_distribucion_repercutida_o_asumida(
     session,
+    asumido,
+    gasto_esperado,
 ) -> None:
-    """El resumen excluye de una distribución sólo la parte repercutida."""
+    """Excluye únicamente la parte repercutida al inquilino."""
 
     inmueble_total = _crear_inmueble_prueba(
         referencia="TOTAL-1",
@@ -606,13 +617,13 @@ def test_preparar_resumen_anual_iva_repercutir_distribucion_incluye_resto_propie
         fecha=date(2026, 2, 10),
         naturaleza="GASTO",
         categoria="GAS_COMUNIDAD",
-        concepto="Comunidad repercutida",
+        concepto="Comunidad",
         base=10000,
         iva_importe=2100,
         retencion_importe=0,
         total=12100,
         tratamiento="REPERCUTIR",
-        nombre_documento="Comunidad repercutida.pdf",
+        nombre_documento="Comunidad.pdf",
     )
 
     distribucion = DistribucionApunte(
@@ -632,6 +643,7 @@ def test_preparar_resumen_anual_iva_repercutir_distribucion_incluye_resto_propie
         iva_importe=840,
         retencion_importe=0,
         importe=4840,
+        asumido_por_propietario=asumido,
     )
 
     session.add_all(
@@ -646,7 +658,6 @@ def test_preparar_resumen_anual_iva_repercutir_distribucion_incluye_resto_propie
     )
     session.commit()
 
-
     filas = preparar_resumen_anual_iva(
         inmuebles=[inmueble_total, local],
         contratos=[contrato],
@@ -655,16 +666,13 @@ def test_preparar_resumen_anual_iva_repercutir_distribucion_incluye_resto_propie
         porcentaje_irpf_estimado=2500,
     )
 
-    # El local recibe 60 € del gasto del inmueble T.
-    # De ellos, 40 € se imputaron al contrato.
-    # Los 20 € restantes son gasto del propietario.
     assert [
         "LOCAL-A",
         0,
-        2000,
+        gasto_esperado,
         0,
         0,
-        -2000,
+        -gasto_esperado,
     ] in filas
 
     assert all(
@@ -1458,10 +1466,23 @@ def test_ingresos_gastos_anuales_gastos_distribuidos(
     ]
 
 
-def test_ingresos_gastos_anuales_omite_repercutidos_sin_parte_propietario(
+@pytest.mark.parametrize(
+    ("asumido", "importe_negativo", "gasto_esperado"),
+    [
+        (False, False, 0),
+        (True, False, 9000),
+        (True, True, -9000),
+    ],
+)
+def test_ingresos_gastos_anuales_repercutidos_y_asumidos(
     session,
     inmueble,
+    asumido,
+    importe_negativo,
+    gasto_esperado,
 ) -> None:
+    """Distingue los gastos repercutidos de los asumidos."""
+
     categorias = {
         "GAS_SERVICIOS_SUMINISTROS": CategoriaContable(
             codigo="GAS_SERVICIOS_SUMINISTROS",
@@ -1490,11 +1511,12 @@ def test_ingresos_gastos_anuales_omite_repercutidos_sin_parte_propietario(
         fecha=date(2026, 3, 10),
         naturaleza="GASTO",
         categoria="GAS_SERVICIOS_SUMINISTROS",
-        concepto="Agua totalmente repercutida",
+        concepto="Agua",
         base=9000,
         iva_importe=0,
         retencion_importe=0,
         total=9000,
+        importe_negativo=importe_negativo,
         tratamiento="REPERCUTIR",
         nombre_documento="Agua.pdf",
     )
@@ -1506,6 +1528,7 @@ def test_ingresos_gastos_anuales_omite_repercutidos_sin_parte_propietario(
         iva_importe=0,
         retencion_importe=0,
         importe=9000,
+        asumido_por_propietario=asumido,
     )
 
     session.add_all([contrato, gasto, imputacion])
@@ -1518,9 +1541,22 @@ def test_ingresos_gastos_anuales_omite_repercutidos_sin_parte_propietario(
         anio=2026,
     )
 
-    assert informe["trimestres"][0]["filas"] == []
-    assert informe["trimestres"][0]["totales"]["total_gastos"] == 0
-    assert informe["totales_anuales"]["total_gastos"] == 0
+    trimestre = informe["trimestres"][0]
+
+    if asumido:
+        assert len(trimestre["filas"]) == 1
+    else:
+        assert trimestre["filas"] == []
+
+    assert (
+        trimestre["totales"]["total_gastos"]
+        == gasto_esperado
+    )
+
+    assert (
+        informe["totales_anuales"]["total_gastos"]
+        == gasto_esperado
+    )
 
 
 def test_ingresos_gastos_anuales_no_mezcla_inmuebles(

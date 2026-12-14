@@ -25,7 +25,9 @@ from contab.formato import (
     importe_a_texto,
 )
 from contab.models import (
+    ApunteContable,
     Contrato,
+    ImputacionContrato,
     MovimientoPrevisto,
     SolicitudReembolso,
 )
@@ -34,6 +36,8 @@ from contab.reembolsos.services import (
     SolicitudReembolsoPreparada,
     confirmar_solicitud_reembolso,
     preparar_eliminacion_solicitud_reembolso,
+    preparar_gastos_asumidos,
+    preparar_restauracion_gasto_asumido,
     preparar_solicitud_reembolso,
 )
 
@@ -63,6 +67,15 @@ class SolicitudReembolsoVisible:
     """Datos visibles de una solicitud enviada."""
 
     solicitud: SolicitudReembolso
+    destinatario: str
+
+
+@dataclass(frozen=True)
+class GastoAsumidoVisible:
+    """Datos visibles de un gasto asumido por el propietario."""
+
+    imputacion: ImputacionContrato
+    apunte: ApunteContable
     destinatario: str
 
 
@@ -242,6 +255,46 @@ def _render_revision(
     )
 
 
+def _gastos_asumidos_visibles(
+    session,
+) -> list[GastoAsumidoVisible]:
+    """Obtiene los gastos asumidos por el propietario."""
+
+    imputaciones = session.scalars(
+        select(ImputacionContrato).where(
+            ImputacionContrato.asumido_por_propietario.is_(True)
+        )
+    ).all()
+
+    gastos = []
+
+    for imputacion in imputaciones:
+        apunte = (
+            imputacion.apunte
+            if imputacion.apunte is not None
+            else imputacion.distribucion_apunte.apunte
+        )
+
+        gastos.append(
+            GastoAsumidoVisible(
+                imputacion=imputacion,
+                apunte=apunte,
+                destinatario=_destinatario_contrato(
+                    imputacion.contrato
+                ),
+            )
+        )
+
+    return sorted(
+        gastos,
+        key=lambda gasto: (
+            gasto.apunte.fecha,
+            gasto.imputacion.id,
+        ),
+        reverse=True,
+    )
+
+
 
 
 @bp.get("/")
@@ -325,6 +378,36 @@ def listar_pendientes():
             for solicitud in solicitudes_activas
         ]
 
+        gastos_asumidos = _gastos_asumidos_visibles(
+            session
+        )
+
+        anio_actual = date.today().year
+
+        ejercicios = sorted(
+            {anio_actual}
+            | {
+                gasto.apunte.fecha.year
+                for gasto in gastos_asumidos
+            },
+            reverse=True,
+        )
+
+        ejercicio = request.args.get(
+            "ejercicio",
+            default=anio_actual,
+            type=int,
+        )
+
+        if ejercicio not in ejercicios:
+            ejercicio = anio_actual
+
+        gastos_asumidos = [
+            gasto
+            for gasto in gastos_asumidos
+            if gasto.apunte.fecha.year == ejercicio
+        ]
+
         return render_template(
             "reembolsos/pendientes.html",
             grupos=grupos,
@@ -333,6 +416,9 @@ def listar_pendientes():
             fecha_a_texto=fecha_a_texto,
             importe_a_texto=importe_a_texto,
             clave_origen=_clave_origen,
+            gastos_asumidos=gastos_asumidos,
+            ejercicios=ejercicios,
+            ejercicio=ejercicio,
         )
 
 
@@ -450,6 +536,107 @@ def marcar_como_enviado(
     return redirect(
         url_for(
             "reembolsos.listar_pendientes"
+        )
+    )
+
+
+@bp.post("/<int:contrato_id>/asumir")
+def asumir_gastos(
+    contrato_id: int,
+):
+    """Registra los gastos asumidos por el propietario."""
+
+    origenes = request.form.getlist(
+        "origen"
+    )
+
+    session_factory = get_session_factory()
+
+    try:
+        with session_factory() as session:
+            with session.begin():
+                contrato = session.get(
+                    Contrato,
+                    contrato_id,
+                )
+
+                if contrato is None:
+                    return (
+                        "Contrato no encontrado.",
+                        404,
+                    )
+
+                pendientes = (
+                    buscar_gastos_repercutibles_pendientes(
+                        session,
+                        contrato=contrato,
+                    )
+                )
+
+                seleccionados = _seleccionar_gastos(
+                    pendientes,
+                    origenes,
+                )
+
+                imputaciones = preparar_gastos_asumidos(
+                    contrato=contrato,
+                    gastos=seleccionados,
+                )
+
+                session.add_all(imputaciones)
+
+    except ReembolsoError as exc:
+        return str(exc), 400
+
+    return redirect(
+        url_for(
+            "reembolsos.listar_pendientes"
+        )
+    )
+
+
+@bp.post("/<int:imputacion_id>/restaurar")
+def restaurar_gasto_asumido(
+    imputacion_id: int,
+):
+    """Restaura como pendiente un gasto asumido por el propietario."""
+
+    ejercicio = request.form.get(
+        "ejercicio",
+        type=int,
+    )
+
+    session_factory = get_session_factory()
+
+    try:
+        with session_factory() as session:
+            with session.begin():
+                imputacion = session.get(
+                    ImputacionContrato,
+                    imputacion_id,
+                )
+
+                if imputacion is None:
+                    return (
+                        "Imputación no encontrada.",
+                        404,
+                    )
+
+                restaurada = (
+                    preparar_restauracion_gasto_asumido(
+                        imputacion
+                    )
+                )
+
+                session.delete(restaurada)
+
+    except ReembolsoError as exc:
+        return str(exc), 400
+
+    return redirect(
+        url_for(
+            "reembolsos.listar_pendientes",
+            ejercicio=ejercicio,
         )
     )
 

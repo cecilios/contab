@@ -281,7 +281,7 @@ El formulario sigue el proceso `Validar` y después `Guardar`:
 Cada apunte tiene uno de estos tratamientos:
 
 - **Contabilizar (`CONTABILIZAR`)**: el ingreso o gasto pertenece al propietario y forma parte de su contabilidad.
-- **Trasladar el gasto (`REPERCUTIR`)**: el propietario paga inicialmente el gasto, pero la parte atribuible a un inquilino deberá ser reembolsada por éste. Esa parte no constituye gasto fiscal del propietario ni el reembolso constituye ingreso fiscal.
+- **Trasladar el gasto (`REPERCUTIR`)**: el propietario paga inicialmente el gasto y puede solicitar al inquilino el reembolso de la parte que le corresponde o asumirla como gasto propio. La parte repercutida no constituye gasto del propietario y el correspondiente reembolso no constituye ingreso.
 - **Facturar (`FACTURAR`)**: el gasto pertenece al propietario y forma parte de su contabilidad. Además, la parte atribuible a un inquilino se incorporará posteriormente a una factura, cuyo ingreso se contabilizará normalmente.
 
 El tratamiento contable no modifica la conciliación del pago original al proveedor.
@@ -296,6 +296,16 @@ La existencia de un contrato vigente en la fecha del apunte no es requisito para
 Cuando una parte del gasto no pueda atribuirse a ningún contrato, queda a cargo del propietario.
 
 No existe un indicador genérico de «gestionado». El estado se deduce del proceso correspondiente: imputación a contratos, solicitud de reembolso o inclusión en factura.
+
+### Gastos asumidos por el propietario
+
+Desde Reembolsos pendientes, el usuario puede seleccionar uno o varios gastos de un contrato y pulsar **Asumir gasto**, en lugar de preparar una solicitud de reembolso.
+
+Los importes asumidos se incluyen en los gastos del propietario, sin modificar el apunte original ni generar solicitudes de reembolso o movimientos previstos adicionales.
+
+El apartado **Gastos asumidos por el propietario** permite consultar estos gastos por ejercicio y volver a dejarlos pendientes mediante **Restaurar pendiente**.
+
+La decisión afecta únicamente a la parte del gasto correspondiente al contrato seleccionado, independientemente de que esté vigente o finalizado.
 
 
 ## Control de duplicados

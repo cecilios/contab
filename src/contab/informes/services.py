@@ -37,6 +37,7 @@ def _base_propietario(
         return apunte.base - sum(
             imputacion.base
             for imputacion in apunte.imputaciones_contrato
+            if not imputacion.asumido_por_propietario
         )
 
     return 0
@@ -74,6 +75,7 @@ def _base_propietario_distribucion(
         return distribucion.base - sum(
             imputacion.base
             for imputacion in distribucion.imputaciones_contrato
+            if not imputacion.asumido_por_propietario
         )
 
     return 0

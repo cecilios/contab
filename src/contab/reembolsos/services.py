@@ -174,6 +174,69 @@ def _calculo_linea_reembolso(
     )
 
 
+def preparar_gastos_asumidos(
+    *,
+    contrato: Contrato,
+    gastos: list[GastoRepercutiblePendiente],
+) -> tuple[ImputacionContrato, ...]:
+    """Prepara las imputaciones asumidas por el propietario."""
+
+    if not gastos:
+        raise ReembolsoError(
+            "Debe seleccionarse al menos un gasto."
+        )
+
+    imputaciones: list[ImputacionContrato] = []
+    origenes: set[int] = set()
+
+    for gasto in gastos:
+        imputacion = gasto.imputacion
+
+        if imputacion.contrato is not contrato:
+            raise ReembolsoError(
+                "Todos los gastos deben corresponder "
+                "al mismo contrato."
+            )
+
+        origen = (
+            imputacion.apunte
+            if imputacion.apunte is not None
+            else imputacion.distribucion_apunte
+        )
+
+        if origen is None:
+            raise ReembolsoError(
+                "El gasto no tiene un origen válido."
+            )
+
+        identificador_origen = id(origen)
+
+        if identificador_origen in origenes:
+            raise ReembolsoError(
+                "No puede incluirse dos veces el mismo gasto."
+            )
+
+        origenes.add(identificador_origen)
+        imputaciones.append(imputacion)
+
+    for imputacion in imputaciones:
+        imputacion.asumido_por_propietario = True
+
+    return tuple(imputaciones)
+
+
+def preparar_restauracion_gasto_asumido(
+    imputacion: ImputacionContrato,
+) -> ImputacionContrato:
+    """Valida la restauración de un gasto asumido."""
+
+    if not imputacion.asumido_por_propietario:
+        raise ReembolsoError(
+            "El gasto no ha sido asumido por el propietario."
+        )
+
+    return imputacion
+
 
 def preparar_solicitud_reembolso(
     *,
