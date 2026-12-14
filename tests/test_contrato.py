@@ -58,6 +58,20 @@ def test_contrato_requiere_inmueble_existente(session) -> None:
         session.commit()
 
 
+def test_contrato_admite_fecha_vencimiento_nula(
+    session,
+    contrato,
+) -> None:
+    """Permite guardar un contrato sin fecha de vencimiento."""
+
+    contrato.fecha_vencimiento = None
+
+    session.commit()
+    session.refresh(contrato)
+
+    assert contrato.fecha_vencimiento is None
+
+
 def test_vencimiento_no_puede_ser_anterior_al_inicio(session, inmueble) -> None:
     """Comprueba que el vencimiento no puede preceder al inicio del contrato."""
 
@@ -82,7 +96,7 @@ def test_vencimiento_no_puede_ser_anterior_al_inicio(session, inmueble) -> None:
 
 def test_inicio_facturacion_no_puede_ser_anterior_al_contrato(session, inmueble) -> None:
     """Comprueba que la facturación no puede comenzar antes que el contrato."""
- 
+
     contrato = Contrato(
         inmueble=inmueble,
         fecha_inicio=date(2026, 6, 15),

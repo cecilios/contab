@@ -2126,6 +2126,73 @@ def test_reparto_contratos_rechaza_periodo_sin_dias_efectivos() -> None:
         )
 
 
+def test_imputacion_contrato_no_asumida_por_defecto(
+    session,
+    contrato,
+) -> None:
+    """Conserva el comportamiento de las imputaciones actuales."""
+
+    apunte = crear_apunte_contable(
+        inmueble=contrato.inmueble,
+        categorias=_categorias_gastos_comunes(),
+        fecha=date(2026, 10, 1),
+        naturaleza="GASTO",
+        categoria="GAS_COMUNIDAD",
+        concepto="Comunidad",
+        base=10000,
+        tratamiento="REPERCUTIR",
+    )
+
+    imputacion = ImputacionContrato(
+        apunte=apunte,
+        contrato=contrato,
+        base=10000,
+        iva_importe=0,
+        retencion_importe=0,
+        importe=10000,
+    )
+
+    session.add_all([apunte, imputacion])
+    session.commit()
+    session.refresh(imputacion)
+
+    assert imputacion.asumido_por_propietario is False
+
+
+def test_imputacion_contrato_admite_gasto_asumido(
+    session,
+    contrato,
+) -> None:
+    """Permite persistir una imputación asumida por el propietario."""
+
+    apunte = crear_apunte_contable(
+        inmueble=contrato.inmueble,
+        categorias=_categorias_gastos_comunes(),
+        fecha=date(2026, 10, 1),
+        naturaleza="GASTO",
+        categoria="GAS_COMUNIDAD",
+        concepto="Comunidad",
+        base=10000,
+        tratamiento="REPERCUTIR",
+    )
+
+    imputacion = ImputacionContrato(
+        apunte=apunte,
+        contrato=contrato,
+        base=10000,
+        iva_importe=0,
+        retencion_importe=0,
+        importe=10000,
+        asumido_por_propietario=True,
+    )
+
+    session.add_all([apunte, imputacion])
+    session.commit()
+    session.refresh(imputacion)
+
+    assert imputacion.asumido_por_propietario is True
+
+
 def test_imputacion_contrato_persiste_origen_apunte(
     session,
     contrato,

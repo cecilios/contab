@@ -4,7 +4,7 @@ import pytest
 from datetime import date
 from sqlalchemy.exc import IntegrityError
 
-from contab.models import Inmueble
+from contab.models import DatosFiscalesInmueble, Inmueble
 
 
 
@@ -131,4 +131,28 @@ def test_crear_inmueble(session) -> None:
     assert inmueble.tipo == "L"
     assert inmueble.ruta_documentos == ""
 
+
+def test_datos_fiscales_admiten_anio_revision_catastral(
+    session,
+    inmueble,
+) -> None:
+    """El año de revisión catastral es opcional."""
+
+    datos = DatosFiscalesInmueble(
+        inmueble=inmueble,
+        ejercicio=2026,
+    )
+
+    session.add(datos)
+    session.commit()
+    session.refresh(datos)
+
+    assert datos.anio_revision_catastral is None
+
+    datos.anio_revision_catastral = 2021
+
+    session.commit()
+    session.refresh(datos)
+
+    assert datos.anio_revision_catastral == 2021
 

@@ -250,6 +250,10 @@ class DatosFiscalesInmueble(Base):
         default=0,
     )
 
+    anio_revision_catastral: Mapped[int | None] = mapped_column(
+        Integer,
+    )
+
     valor_suelo: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
@@ -342,7 +346,7 @@ class Contrato(Base):
         nullable=False,
     )
     fecha_inicio: Mapped[date] = mapped_column(Date, nullable=False)
-    fecha_vencimiento: Mapped[date] = mapped_column(Date, nullable=False)
+    fecha_vencimiento: Mapped[date | None] = mapped_column(Date)
     fecha_fin: Mapped[date | None] = mapped_column(Date)
     genera_factura: Mapped[bool] = mapped_column(
         Boolean,
@@ -1333,6 +1337,13 @@ class ImputacionContrato(Base):
     retencion_importe: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
+    )
+
+    asumido_por_propietario: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="0",
     )
 
     apunte: Mapped[

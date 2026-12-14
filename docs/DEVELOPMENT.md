@@ -677,9 +677,22 @@ Relevant tests:
 
 Tests cover domain restrictions, persisted historical records, rejected modifications, transaction rollback, permitted corrections and form rendering.
 
-Contract expiration date remains mandatory. Making it optional is postponed because it requires a schema migration.
+Contract expiration date remains mandatory at application level, although the database schema now allows null values. Application support for optional expiration dates remains pending.
 
 No database schema changes are required for the implemented contract integrity protections.
+
+### Schema preparation for upcoming functionality
+
+Migration `f5ca83656ae0` prepares the database schema for three independent functional improvements:
+
+- `ImputacionContrato.asumido_por_propietario`: allows recording expenses voluntarily assumed by the owner instead of being charged to the tenant.
+- `Contrato.fecha_vencimiento`: allows contracts without an indicative expiration date.
+- `DatosFiscalesInmueble.anio_revision_catastral`: allows storing the cadastral valuation revision year for each fiscal year.
+
+These schema changes preserve existing application behaviour. Functional support will be implemented independently.
+
+Until the corresponding application functionality is implemented, the new fields must not be modified manually in existing databases.
+
 
 ## Accounting scope
 
