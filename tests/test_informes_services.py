@@ -566,6 +566,7 @@ def test_preparar_resumen_anual_iva_usa_distribucion_de_inmueble_subdividido(
 @pytest.mark.parametrize(
     ("asumido", "gasto_esperado"),
     [
+        (None, 2000),
         (False, 2000),
         (True, 6000),
     ],
@@ -575,7 +576,7 @@ def test_preparar_resumen_anual_iva_distribucion_repercutida_o_asumida(
     asumido,
     gasto_esperado,
 ) -> None:
-    """Excluye únicamente la parte repercutida al inquilino."""
+    """Distingue las distribuciones pendientes, repercutidas y asumidas."""
 
     inmueble_total = _crear_inmueble_prueba(
         referencia="TOTAL-1",
@@ -601,10 +602,10 @@ def test_preparar_resumen_anual_iva_distribucion_repercutida_o_asumida(
 
     contrato = Contrato(
         inmueble=local,
-        fecha_inicio=date(2026, 1, 1),
+        fecha_inicio=date(2026, 1, 11),
         fecha_vencimiento=date(2030, 12, 31),
         genera_factura=False,
-        fecha_inicio_facturacion=date(2026, 1, 1),
+        fecha_inicio_facturacion=date(2026, 1, 11),
         fianza=0,
         direccion_facturacion="",
         poblacion_facturacion="",
@@ -612,6 +613,7 @@ def test_preparar_resumen_anual_iva_distribucion_repercutida_o_asumida(
         concepto_factura="",
     )
 
+    # El usuario registra un gasto común de treinta días.
     apunte = ApunteContable(
         inmueble=inmueble_total,
         fecha=date(2026, 2, 10),
@@ -622,6 +624,9 @@ def test_preparar_resumen_anual_iva_distribucion_repercutida_o_asumida(
         iva_importe=2100,
         retencion_importe=0,
         total=12100,
+        periodo_desde=date(2026, 1, 1),
+        periodo_hasta=date(2026, 1, 31),
+        dia_hasta_incluido=False,
         tratamiento="REPERCUTIR",
         nombre_documento="Comunidad.pdf",
     )
@@ -636,28 +641,31 @@ def test_preparar_resumen_anual_iva_distribucion_repercutida_o_asumida(
         total=7260,
     )
 
-    imputacion = ImputacionContrato(
-        distribucion_apunte=distribucion,
-        contrato=contrato,
-        base=4000,
-        iva_importe=840,
-        retencion_importe=0,
-        importe=4840,
-        asumido_por_propietario=asumido,
-    )
+    session.add_all([
+        inmueble_total,
+        local,
+        contrato,
+        apunte,
+        distribucion,
+    ])
 
-    session.add_all(
-        [
-            inmueble_total,
-            local,
-            contrato,
-            apunte,
-            distribucion,
-            imputacion,
-        ]
-    )
+    # Registra la decisión del usuario si el gasto está gestionado.
+    if asumido is not None:
+        imputacion = ImputacionContrato(
+            distribucion_apunte=distribucion,
+            contrato=contrato,
+            base=4000,
+            iva_importe=840,
+            retencion_importe=0,
+            importe=4840,
+            asumido_por_propietario=asumido,
+        )
+
+        session.add(imputacion)
+
     session.commit()
 
+    # El usuario consulta el resumen anual.
     filas = preparar_resumen_anual_iva(
         inmuebles=[inmueble_total, local],
         contratos=[contrato],
@@ -1469,6 +1477,8 @@ def test_ingresos_gastos_anuales_gastos_distribuidos(
 @pytest.mark.parametrize(
     ("asumido", "importe_negativo", "gasto_esperado"),
     [
+        (None, False, 0),
+        (None, True, 0),
         (False, False, 0),
         (True, False, 9000),
         (True, True, -9000),
@@ -1481,7 +1491,7 @@ def test_ingresos_gastos_anuales_repercutidos_y_asumidos(
     importe_negativo,
     gasto_esperado,
 ) -> None:
-    """Distingue los gastos repercutidos de los asumidos."""
+    """Distingue gastos pendientes, repercutidos y asumidos."""
 
     categorias = {
         "GAS_SERVICIOS_SUMINISTROS": CategoriaContable(
@@ -1521,17 +1531,21 @@ def test_ingresos_gastos_anuales_repercutidos_y_asumidos(
         nombre_documento="Agua.pdf",
     )
 
-    imputacion = ImputacionContrato(
-        apunte=gasto,
-        contrato=contrato,
-        base=9000,
-        iva_importe=0,
-        retencion_importe=0,
-        importe=9000,
-        asumido_por_propietario=asumido,
-    )
+    session.add_all([contrato, gasto])
 
-    session.add_all([contrato, gasto, imputacion])
+    if asumido is not None:
+        imputacion = ImputacionContrato(
+            apunte=gasto,
+            contrato=contrato,
+            base=9000,
+            iva_importe=0,
+            retencion_importe=0,
+            importe=9000,
+            asumido_por_propietario=asumido,
+        )
+
+        session.add(imputacion)
+
     session.commit()
 
     informe = preparar_ingresos_gastos_anuales(
@@ -1543,7 +1557,7 @@ def test_ingresos_gastos_anuales_repercutidos_y_asumidos(
 
     trimestre = informe["trimestres"][0]
 
-    if asumido:
+    if gasto_esperado != 0:
         assert len(trimestre["filas"]) == 1
     else:
         assert trimestre["filas"] == []
@@ -1555,6 +1569,126 @@ def test_ingresos_gastos_anuales_repercutidos_y_asumidos(
 
     assert (
         informe["totales_anuales"]["total_gastos"]
+        == gasto_esperado
+    )
+
+
+@pytest.mark.parametrize(
+    ("estado_antiguo", "estado_actual", "gasto_esperado"),
+    [
+        (None, None, 2000),
+        (False, None, 2000),
+        (None, False, 2000),
+        (False, False, 2000),
+        (True, None, 5000),
+        (True, False, 5000),
+    ],
+)
+def test_ingresos_gastos_anuales_combina_imputaciones(
+    session,
+    inmueble,
+    estado_antiguo,
+    estado_actual,
+    gasto_esperado,
+) -> None:
+    """El estado del reembolso no altera la atribución económica."""
+
+    categorias = {
+        "GAS_COMUNIDAD": CategoriaContable(
+            codigo="GAS_COMUNIDAD",
+            naturaleza="GASTO",
+            nombre="Comunidad",
+            activa=True,
+            subcategorias=(),
+        ),
+    }
+
+    contrato_antiguo = Contrato(
+        inmueble=inmueble,
+        fecha_inicio=date(2026, 1, 1),
+        fecha_vencimiento=date(2026, 6, 30),
+        fecha_fin=date(2026, 6, 30),
+        genera_factura=False,
+        fecha_inicio_facturacion=date(2026, 1, 1),
+        fianza=0,
+        direccion_facturacion="",
+        poblacion_facturacion="",
+        provincia_facturacion="",
+        concepto_factura="",
+    )
+
+    contrato_actual = Contrato(
+        inmueble=inmueble,
+        fecha_inicio=date(2026, 7, 3),
+        fecha_vencimiento=date(2030, 12, 31),
+        genera_factura=False,
+        fecha_inicio_facturacion=date(2026, 7, 3),
+        fianza=0,
+        direccion_facturacion="",
+        poblacion_facturacion="",
+        provincia_facturacion="",
+        concepto_factura="",
+    )
+
+    # El usuario registra un gasto de doce días,
+    # con dos días sin contrato entre ambos alquileres.
+    gasto = ApunteContable(
+        inmueble=inmueble,
+        fecha=date(2026, 7, 15),
+        naturaleza="GASTO",
+        categoria="GAS_COMUNIDAD",
+        concepto="Gasto compartido",
+        base=12000,
+        iva_importe=2520,
+        retencion_importe=0,
+        total=14520,
+        periodo_desde=date(2026, 6, 28),
+        periodo_hasta=date(2026, 7, 10),
+        dia_hasta_incluido=False,
+        tratamiento="REPERCUTIR",
+    )
+
+    session.add_all([
+        contrato_antiguo,
+        contrato_actual,
+        gasto,
+    ])
+
+    # Registra las decisiones adoptadas para cada contrato.
+    for contrato, estado, base, iva in [
+        (contrato_antiguo, estado_antiguo, 3000, 630),
+        (contrato_actual, estado_actual, 7000, 1470),
+    ]:
+        if estado is not None:
+            imputacion = ImputacionContrato(
+                apunte=gasto,
+                contrato=contrato,
+                base=base,
+                iva_importe=iva,
+                retencion_importe=0,
+                importe=base + iva,
+                asumido_por_propietario=estado,
+            )
+
+            session.add(imputacion)
+
+    session.commit()
+
+    # El usuario consulta el informe anual.
+    informe = preparar_ingresos_gastos_anuales(
+        inmueble=inmueble,
+        apuntes=[gasto],
+        categorias=categorias,
+        anio=2026,
+    )
+
+    assert (
+        informe["totales_anuales"]["total_gastos"]
+        == gasto_esperado
+    )
+
+    assert (
+        informe["trimestres"][2]["totales"]["total_gastos"]
         == gasto_esperado
     )
 

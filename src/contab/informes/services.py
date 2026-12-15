@@ -10,6 +10,9 @@ from contab.models import (
     ImputacionContrato,
     Inmueble,
 )
+from contab.contabilidad.services import (
+    preparar_imputaciones_contrato,
+)
 
 
 
@@ -20,6 +23,34 @@ def _importe_firmado(
     """Aplica el signo del apunte a un importe positivo."""
 
     return -importe if apunte.importe_negativo else importe
+
+
+def _base_no_repercutida(
+    *,
+    base: int,
+    imputaciones_persistidas: Sequence[ImputacionContrato],
+    imputaciones_calculadas: Sequence[ImputacionContrato],
+) -> int:
+    """Devuelve la base que no corresponde repercutir a los inquilinos."""
+
+    contratos_gestionados = {
+        imputacion.contrato_id
+        for imputacion in imputaciones_persistidas
+    }
+
+    base_repercutida = sum(
+        imputacion.base
+        for imputacion in imputaciones_persistidas
+        if not imputacion.asumido_por_propietario
+    )
+
+    base_pendiente = sum(
+        imputacion.base
+        for imputacion in imputaciones_calculadas
+        if imputacion.contrato_id not in contratos_gestionados
+    )
+
+    return base - base_repercutida - base_pendiente
 
 
 def _base_propietario(
@@ -34,10 +65,20 @@ def _base_propietario(
         return apunte.base
 
     if apunte.tratamiento == "REPERCUTIR":
-        return apunte.base - sum(
-            imputacion.base
-            for imputacion in apunte.imputaciones_contrato
-            if not imputacion.asumido_por_propietario
+        imputaciones_calculadas, _ = (
+            preparar_imputaciones_contrato(
+                apunte=apunte,
+            )
+        )
+
+        return _base_no_repercutida(
+            base=apunte.base,
+            imputaciones_persistidas=apunte.imputaciones_contrato,
+            imputaciones_calculadas=[
+                imputacion
+                for imputacion in imputaciones_calculadas
+                if imputacion.apunte is apunte
+            ],
         )
 
     return 0
@@ -72,10 +113,20 @@ def _base_propietario_distribucion(
         return distribucion.base
 
     if distribucion.apunte.tratamiento == "REPERCUTIR":
-        return distribucion.base - sum(
-            imputacion.base
-            for imputacion in distribucion.imputaciones_contrato
-            if not imputacion.asumido_por_propietario
+        imputaciones_calculadas, _ = (
+            preparar_imputaciones_contrato(
+                apunte=distribucion.apunte,
+            )
+        )
+
+        return _base_no_repercutida(
+            base=distribucion.base,
+            imputaciones_persistidas=distribucion.imputaciones_contrato,
+            imputaciones_calculadas=[
+                imputacion
+                for imputacion in imputaciones_calculadas
+                if imputacion.distribucion_apunte is distribucion
+            ],
         )
 
     return 0

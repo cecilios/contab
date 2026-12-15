@@ -27,12 +27,13 @@ El tratamiento del apunte determina qué parte constituye realmente ingreso o ga
 El criterio funcional es:
 
 - **CONTABILIZAR:** el ingreso o gasto forma parte de la contabilidad del propietario.
-- **REPERCUTIR:** únicamente se excluye la parte del gasto cuya repercusión al inquilino se ha registrado. Las partes pendientes de repercutir, asumidas por el propietario o no atribuibles a ningún contrato se incluyen como gastos del propietario.
+- **REPERCUTIR:** se excluye la parte del gasto atribuible a los inquilinos, independientemente de que su reembolso esté pendiente, solicitado o cobrado. Únicamente se incluyen las partes asumidas por el propietario o no atribuibles a ningún contrato.
 - **FACTURAR:** el gasto forma parte íntegramente de la contabilidad del propietario. Cuando posteriormente se facture al inquilino, la factura producirá además su correspondiente ingreso contable.
 
 Por tanto, `FACTURAR` no elimina ni aplaza contablemente el gasto original.
 
-Los informes utilizan las distribuciones e imputaciones persistidas para conservar las decisiones históricas de reparto y atribución. No recalculan esos repartos a partir de la configuración o los contratos actuales.
+Los informes respetan las distribuciones e imputaciones persistidas. Las partes pendientes de repercutir se determinan mediante el reparto entre los contratos correspondientes al período del gasto.
+
 
 ### Tratamiento de importes negativos
 
@@ -93,7 +94,7 @@ Se incluyen todos los inmuebles, tanto activos como inactivos, incluidos los de 
 
 - **CONTABILIZAR:** se incluye el ingreso o gasto registrado.
 - **FACTURAR:** se incluye el gasto original. La factura posterior, cuando genera su correspondiente apunte de ingreso, se refleja por separado.
-- **REPERCUTIR:** se incluye únicamente la parte del gasto correspondiente al propietario, incluidos los importes asumidos voluntariamente. Si todo el gasto ha sido repercutido a los inquilinos, el apunte no aparece en el informe.
+- **REPERCUTIR:** se incluye únicamente la parte del gasto que corresponde al propietario. Si todo el gasto es atribuible a los inquilinos y no ha sido asumido por el propietario, el apunte no aparece en el informe.
 
 Los importes negativos se muestran con signo negativo y se restan de la categoría correspondiente.
 
@@ -103,9 +104,9 @@ En el informe de un inmueble `T` aparecen completos sus apuntes propios, tanto i
 
 En el informe de cada local hijo aparecen sus apuntes propios y las partes de los ingresos y gastos del inmueble `T` que tenga asignadas mediante distribuciones persistidas.
 
-Para los gastos repercutibles también se consideran las imputaciones guardadas a los contratos, de modo que únicamente aparezca la parte correspondiente al propietario.
+Para los gastos repercutibles se consideran tanto las imputaciones persistidas como las pendientes de repercutir, de modo que únicamente aparezca la parte correspondiente al propietario.
 
-El informe no vuelve a calcular repartos espaciales ni temporales.
+Se conservan los repartos espaciales y las imputaciones ya guardadas. Solo se calculan las imputaciones todavía pendientes.
 
 
 ## Informe: Detalle de ingresos y gastos

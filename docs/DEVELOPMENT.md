@@ -872,7 +872,7 @@ SolicitudReembolso
 
 Reimbursement movements must be created through `crear_movimiento_desde_solicitud()`, not through the accounting-entry creation workflow.
 
-Contract imputations must only be persisted when consumed by an invoice or reimbursement request. Calculating them does not constitute a historical allocation decision.
+Contract imputations are persisted only when consumed by an invoice or reimbursement request, or when explicitly assumed by the owner. Calculating them does not constitute a historical allocation decision.
 
 Services prepare and validate domain objects; routes or calling workflows own the transaction and commit.
 
@@ -1306,7 +1306,7 @@ This operation persists only the corresponding `ImputacionContrato` records with
 
 Both reimbursed and owner-assumed allocations prevent expenses from reappearing as pending and preserve the existing accounting-entry protection rules.
 
-Economic reports exclude only allocations charged to tenants. Owner-assumed allocations remain part of the owner's expenses.
+Economic reports exclude both pending and confirmed tenant reimbursements. Owner-assumed allocations remain part of the owner's expenses. Confirming a reimbursement request does not change the owner's economic results.
 
 Owner-assumed allocations may be restored to pending status by deleting the corresponding allocation record. Other allocations and reimbursement requests remain unaffected.
 
@@ -1403,40 +1403,24 @@ Do not introduce a generic reporting framework.
 
 The common accounting semantics are:
 
-CONTABILIZAR
-    → full recorded owner amount
+- `CONTABILIZAR`: full recorded owner amount.
+- `FACTURAR`: full original expense remains an owner expense. The later invoice generates a separate income entry.
+- `REPERCUTIR`: only the residual owner expense belongs to the owner's economic results.
 
-FACTURAR
-    → full original expense remains an owner expense
-    → the later invoice generates a separate income entry
+For `REPERCUTIR`, the owner base excludes both confirmed and pending tenant allocations. Owner-assumed allocations and amounts not attributable to any contract remain owner expenses.
 
-For `REPERCUTIR`, only the residual owner expense belongs
-to the owner's economic results.
+Persisted allocations take precedence over calculated allocations for the same accounting origin and contract. Pending allocations reuse the existing contract allocation service.
 
-Both income/expense reports omit entries whose residual
-owner base is zero.
+For a distributed entry, the source base is the persisted `DistribucionApunte.base`, not the parent's full base.
 
-Fiscal eligibility and deductibility are determined by
-the specific rules of each fiscal report.
+Both income/expense reports omit entries whose residual owner base is zero.
 
-For a distributed entry, the source base is the persisted
-`DistribucionApunte.base`, not the parent's full base.
+Negative accounting entries retain their nature and category, and their signed amounts reduce the corresponding totals.
 
-For `REPERCUTIR`, only the residual owner expense belongs
-to the owner's economic results.
+Historical distributions and persisted allocations are preserved.
 
-Both income/expense reports omit entries whose residual
-owner base is zero.
+Fiscal eligibility and deductibility are determined by the specific rules of each fiscal report.
 
-Fiscal eligibility and deductibility are determined by
-the specific rules of each fiscal report.
-
-Negative accounting entries retain their nature and category,
-and their signed amounts reduce the corresponding totals.
-
-The reports reuse persisted `DistribucionApunte` and
-`ImputacionContrato` records. They do not recalculate historical
-distributions from current ownership shares or contracts.
 
 ### Annual income and expense report
 
