@@ -17,6 +17,7 @@ from contab.config import (
 from contab.database import Base
 from contab.models import (
     ApunteContable,
+    DatosFiscalesInmueble,
     Contrato,
     Inmueble,
 )
@@ -3547,5 +3548,192 @@ def test_irpf_muestra_totales_de_control(
         + " €"
         in texto_resumen
     )
+
+
+@pytest.mark.parametrize(
+    (
+        "referencia",
+        "tipo_adquisicion",
+        "etiqueta_adquisicion",
+        "fecha_transmision",
+    ),
+    [
+        (
+            "IRPF-PISO",
+            "ONEROSA",
+            "Onerosa",
+            date(2025, 11, 30),
+        ),
+        (
+            "IRPF-PADRE",
+            "LUCRATIVA",
+            "Lucrativa",
+            None,
+        ),
+    ],
+)
+def test_irpf_cabecera_datos_fiscales(
+    consulta_irpf,
+    referencia: str,
+    tipo_adquisicion: str,
+    etiqueta_adquisicion: str,
+    fecha_transmision: date | None,
+) -> None:
+    """Muestra los datos reales de propiedad y del ejercicio."""
+
+    client, identificadores = consulta_irpf
+
+    inmueble_id = identificadores[referencia]
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        inmueble = session.get(Inmueble, inmueble_id)
+
+        inmueble.tipo_adquisicion = tipo_adquisicion
+        inmueble.fecha_transmision = fecha_transmision
+        inmueble.porcentaje_titular = 5000
+        inmueble.importe_adquisicion = 10000000
+        inmueble.gastos_adquisicion = 1000000
+
+        inmueble.datos_fiscales = [
+            DatosFiscalesInmueble(
+                ejercicio=2024,
+                valor_catastral=12000000,
+                valor_suelo=4000000,
+                valor_construccion=8000000,
+                anio_revision_catastral=2018,
+                amortizacion_aplicada=210000,
+            ),
+            DatosFiscalesInmueble(
+                ejercicio=2025,
+                valor_catastral=13000000,
+                valor_suelo=4000000,
+                valor_construccion=9000000,
+                anio_revision_catastral=2019,
+                amortizacion_aplicada=220000,
+            ),
+            DatosFiscalesInmueble(
+                ejercicio=2026,
+                valor_catastral=14000000,
+                valor_suelo=4000000,
+                valor_construccion=10000000,
+                anio_revision_catastral=2020,
+                amortizacion_aplicada=230000,
+            ),
+        ]
+
+        session.commit()
+
+    # El usuario consulta el informe de 2025.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+        },
+    )
+
+    assert response.status_code == 200
+
+    cabecera_html = response.text.split(
+        "<h3>Datos del inmueble</h3>",
+        1,
+    )[1].split("</table>", 1)[0]
+
+    filas = _extraer_filas_detalle(cabecera_html)
+
+    # La tabla contiene uno o dos pares concepto-valor
+    # en cada fila.
+    datos = {
+        fila[i]: fila[i + 1]
+        for fila in filas
+        for i in range(0, len(fila) - 1, 2)
+    }
+
+    # Los datos de adquisición son los registrados
+    # para el inmueble completo.
+    assert (
+        datos["Tipo de adquisición"]
+        == etiqueta_adquisicion
+    )
+
+    assert datos["Titularidad"] == "50 %"
+
+    assert (
+        datos["Importe de adquisición"]
+        == "100.000,00"
+    )
+
+    assert (
+        datos["Gastos de adquisición"]
+        == "10.000,00"
+    )
+
+    # Los valores catastrales corresponden al año
+    # solicitado y no al último ejercicio disponible.
+    assert datos["Valor catastral"] == "130.000,00"
+    assert datos["Valor del suelo"] == "40.000,00"
+    assert datos["Valor de construcción"] == "90.000,00"
+    assert datos["Última revisión catastral"] == "2019"
+
+    # Solo se incluye la amortización registrada
+    # antes de 2025, sin aplicar la titularidad.
+    assert (
+        datos["Amortización registrada en ejercicios anteriores"]
+        == "2.100,00"
+    )
+
+    # La fecha de transmisión solo se muestra
+    # cuando está registrada.
+    if fecha_transmision is not None:
+        assert datos["Fecha de transmisión"] == "30/11/2025"
+    else:
+        assert "Fecha de transmisión" not in datos
+
+
+def test_irpf_cabecera_sin_amortizaciones_anteriores(
+    consulta_irpf,
+) -> None:
+    """No presenta como cero una amortización desconocida."""
+
+    client, identificadores = consulta_irpf
+
+    # El usuario consulta un inmueble que todavía
+    # no tiene datos fiscales registrados.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": identificadores["IRPF-GARAJE"],
+        },
+    )
+
+    assert response.status_code == 200
+
+    cabecera_html = response.text.split(
+        "<h3>Datos del inmueble</h3>",
+        1,
+    )[1].split("</table>", 1)[0]
+
+    filas = _extraer_filas_detalle(cabecera_html)
+
+    datos = {
+        fila[i]: fila[i + 1]
+        for fila in filas
+        for i in range(0, len(fila) - 1, 2)
+    }
+
+    assert datos["Valor catastral"] == "—"
+    assert datos["Última revisión catastral"] == "—"
+
+    assert (
+        datos["Amortización registrada en ejercicios anteriores"]
+        == "—"
+    )
+
+    assert "Fecha de transmisión" not in datos
 
 

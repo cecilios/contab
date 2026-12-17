@@ -138,8 +138,17 @@
                     <th>Fecha de adquisición</th>
                     <td>{{ fecha(inmueble.fecha_adquisicion) }}</td>
                     <th>Tipo de adquisición</th>
-                    <td>{{ inmueble.tipo_adquisicion }}</td>
+                    <td>{{ inmueble.tipo_adquisicion|capitalize }}</td>
                 </tr>
+
+                {% if inmueble.fecha_transmision %}
+                    <tr>
+                        <th>Fecha de transmisión</th>
+                        <td colspan="3">
+                            {{ fecha(inmueble.fecha_transmision) }}
+                        </td>
+                    </tr>
+                {% endif %}
 
                 <tr>
                     <th>Importe de adquisición</th>
@@ -169,6 +178,16 @@
                         {{ importe(fiscal.valor_construccion if fiscal else none) }}
                     </td>
                 </tr>
+
+                <tr>
+                    <th>
+                        Amortización registrada en ejercicios anteriores
+                    </th>
+                    <td colspan="3">
+                        {{ importe(informe.amortizacion_anterior_registrada) }}
+                    </td>
+                </tr>
+
             </tbody>
         </table>
 

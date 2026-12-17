@@ -10,7 +10,11 @@ from contab.informes.irpf import (
     PeriodoIRPF,
     preparar_informe_irpf,
 )
-from contab.models import Inmueble
+from contab.models import (
+    DatosFiscalesInmueble,
+    Inmueble,
+)
+
 
 
 def _crear_inmueble(tipo: str) -> Inmueble:
@@ -259,3 +263,78 @@ def test_irpf_coherencia_resumen_y_detalle(
             detalle.periodo.unidad.referencia
             for detalle in detalles
         } == {"LOCAL-1", "LOCAL-2"}
+
+
+@pytest.mark.parametrize(
+    ("anio", "amortizacion_anterior", "valor_catastral"),
+    [
+        (2023, None, None),
+        (2024, None, 12000000),
+        (2025, 0, 13000000),
+        (2026, 220000, 14000000),
+        (2027, 450000, None),
+    ],
+)
+def test_irpf_amortizacion_anterior_registrada(
+    anio: int,
+    amortizacion_anterior: int | None,
+    valor_catastral: int | None,
+) -> None:
+    """Acumula únicamente la amortización de ejercicios anteriores."""
+
+    inmueble = _crear_inmueble("P")
+
+    inmueble.datos_fiscales = [
+        DatosFiscalesInmueble(
+            ejercicio=2024,
+            valor_catastral=12000000,
+            valor_suelo=4000000,
+            valor_construccion=8000000,
+            anio_revision_catastral=2018,
+            amortizacion_aplicada=0,
+        ),
+        DatosFiscalesInmueble(
+            ejercicio=2025,
+            valor_catastral=13000000,
+            valor_suelo=4000000,
+            valor_construccion=9000000,
+            anio_revision_catastral=2018,
+            amortizacion_aplicada=220000,
+        ),
+        DatosFiscalesInmueble(
+            ejercicio=2026,
+            valor_catastral=14000000,
+            valor_suelo=4000000,
+            valor_construccion=10000000,
+            anio_revision_catastral=2018,
+            amortizacion_aplicada=230000,
+        ),
+    ]
+
+    # Se prepara el informe del ejercicio solicitado.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=anio,
+    )
+
+    # La amortización anterior excluye el ejercicio
+    # consultado y los ejercicios posteriores.
+    assert (
+        informe.amortizacion_anterior_registrada
+        == amortizacion_anterior
+    )
+
+    # Los datos catastrales pertenecen exclusivamente
+    # al ejercicio consultado.
+    if valor_catastral is None:
+        assert informe.datos_fiscales is None
+    else:
+        assert informe.datos_fiscales is not None
+        assert informe.datos_fiscales.ejercicio == anio
+
+        assert (
+            informe.datos_fiscales.valor_catastral
+            == valor_catastral
+        )
+
+

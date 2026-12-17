@@ -149,6 +149,7 @@ class InformeIRPF:
     inmueble: Inmueble
     anio: int
     datos_fiscales: DatosFiscalesInmueble | None
+    amortizacion_anterior_registrada: int | None
     resumen: ResumenIRPF
     repartos: list[RepartoIRPF]
     detalle: list[DetallePeriodoIRPF]
@@ -545,6 +546,18 @@ def preparar_informe_irpf(
         None,
     )
 
+    amortizaciones_anteriores = [
+        dato.amortizacion_aplicada
+        for dato in inmueble.datos_fiscales
+        if dato.ejercicio < anio
+    ]
+
+    amortizacion_anterior_registrada = (
+        sum(amortizaciones_anteriores)
+        if amortizaciones_anteriores
+        else None
+    )
+
     periodos = _determinar_periodos(inmueble, anio)
     repartos = _preparar_repartos(periodos, anio)
     detalle = _preparar_detalle(periodos, repartos)
@@ -554,6 +567,9 @@ def preparar_informe_irpf(
         inmueble=inmueble,
         anio=anio,
         datos_fiscales=datos_fiscales,
+        amortizacion_anterior_registrada=(
+            amortizacion_anterior_registrada
+        ),
         resumen=resumen,
         repartos=repartos,
         detalle=detalle,
