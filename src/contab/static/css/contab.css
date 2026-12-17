@@ -701,6 +701,13 @@ fieldset {
     min-width: 0;
 }
 
+/* Datos fiscales */
+
+.datos-fiscales-tabla {
+    border-collapse: separate;
+    border-spacing: 0.75rem 0.25rem;
+}
+
 /* ==========================================================
    07. Inquilinos: formulario
    ========================================================== */

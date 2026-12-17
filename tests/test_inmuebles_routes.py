@@ -1,5 +1,8 @@
 """Pruebas de las rutas web del módulo de informes."""
 
+import re
+import pytest
+
 from datetime import date
 from io import BytesIO
 
@@ -9,6 +12,7 @@ from contab.database import Base
 from contab.models import (
     ApunteContable,
     Contrato,
+    DatosFiscalesInmueble,
     Inmueble,
 )
 
@@ -49,6 +53,95 @@ def _crear_inmueble_prueba(**datos) -> Inmueble:
     }
 
     return Inmueble(**{**propiedad, **datos})
+
+
+@pytest.fixture
+def consulta_revision_catastral():
+    """Prepara un inmueble para las pruebas de datos fiscales."""
+
+    app = _crear_app_test()
+
+    session_factory = app.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        inmueble = _crear_inmueble_prueba(
+            referencia="PISO-CATASTRO",
+            tipo="P",
+            codigo_facturacion="PC",
+            descripcion="Piso de prueba",
+            direccion="Calle Mayor, 10",
+            poblacion="Madrid",
+            provincia="Madrid",
+        )
+
+        session.add(inmueble)
+        session.commit()
+
+        inmueble_id = inmueble.id
+
+    client = app.test_client()
+    client.post("/", data={"database": "test"})
+
+    return client, session_factory, inmueble_id
+
+
+@pytest.fixture
+def revision_catastral_registrada(
+    consulta_revision_catastral,
+):
+    """Prepara un ejercicio con año de revisión conocido."""
+
+    client, session_factory, inmueble_id = (
+        consulta_revision_catastral
+    )
+
+    with session_factory() as session:
+        session.add(
+            DatosFiscalesInmueble(
+                inmueble_id=inmueble_id,
+                ejercicio=2025,
+                valor_catastral=12000000,
+                valor_suelo=4000000,
+                valor_construccion=8000000,
+                amortizacion_aplicada=240000,
+                anio_revision_catastral=2018,
+            )
+        )
+        session.commit()
+
+    return client, session_factory, inmueble_id
+
+
+def _formulario_revision_catastral(**cambios) -> dict:
+    """Prepara los datos válidos del formulario fiscal."""
+
+    return {
+        "accion": "nuevo",
+        "ejercicio": "2025",
+        "valor_catastral": "120000,00",
+        "valor_suelo": "40000,00",
+        "valor_construccion": "80000,00",
+        "amortizacion_aplicada": "2400,00",
+        "anio_revision_catastral": "2018",
+        **cambios,
+    }
+
+
+def _extraer_campo_revision_catastral(html: str) -> str:
+    """Localiza el campo de edición del año de revisión."""
+
+    campo = re.search(
+        r'<input\b[^>]*\bname="anio_revision_catastral"[^>]*>',
+        html,
+    )
+
+    assert campo is not None
+
+    return campo.group()
+
+
 
 
 def test_indice_de_informes() -> None:
@@ -664,3 +757,283 @@ def test_irnr_muestra_aviso_si_falta_valor_catastral():
     assert 'LOCAL-SIN-CATASTRO' in response.text
     assert 'Falta un valor catastral positivo' in response.text
     assert 'No calculada' in response.text
+
+
+def test_revision_catastral_alta(
+    consulta_revision_catastral,
+) -> None:
+    """Guarda el año de revisión y lo muestra en el informe."""
+
+    client, session_factory, inmueble_id = (
+        consulta_revision_catastral
+    )
+
+    url = f"/inmuebles/{inmueble_id}/datos-fiscales"
+
+    # El usuario abre el formulario de un nuevo ejercicio.
+    response = client.get(
+        url,
+        query_string={"nuevo": "1"},
+    )
+
+    assert response.status_code == 200
+
+    campo = _extraer_campo_revision_catastral(
+        response.text
+    )
+
+    assert 'value=""' in campo
+
+    # El usuario introduce los datos fiscales y guarda.
+    response = client.post(
+        url,
+        data=_formulario_revision_catastral(),
+    )
+
+    assert response.status_code == 302
+
+    with session_factory() as session:
+        inmueble = session.get(Inmueble, inmueble_id)
+
+        assert len(inmueble.datos_fiscales) == 1
+
+        registro = inmueble.datos_fiscales[0]
+
+        assert registro.ejercicio == 2025
+        assert registro.anio_revision_catastral == 2018
+
+    # El usuario vuelve al listado de datos fiscales.
+    response = client.get(url)
+
+    assert response.status_code == 200
+    assert "Última revisión" in response.text
+
+    assert re.search(
+        r"<td>\s*2018\s*</td>",
+        response.text,
+    )
+
+    # El usuario consulta posteriormente el informe de IRPF.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+        },
+    )
+
+    assert response.status_code == 200
+
+    assert re.search(
+        r"Última revisión catastral</th>"
+        r"\s*<td>\s*2018\s*</td>",
+        response.text,
+    )
+
+
+def test_revision_catastral_edicion(
+    revision_catastral_registrada,
+) -> None:
+    """Permite corregir y eliminar el año de revisión."""
+
+    client, session_factory, inmueble_id = (
+        revision_catastral_registrada
+    )
+
+    url = f"/inmuebles/{inmueble_id}/datos-fiscales"
+
+    # El usuario edita los datos fiscales de 2025.
+    response = client.get(
+        url,
+        query_string={"editar": "2025"},
+    )
+
+    assert response.status_code == 200
+
+    campo = _extraer_campo_revision_catastral(
+        response.text
+    )
+
+    assert 'value="2018"' in campo
+
+    # El usuario corrige el año de revisión y guarda.
+    response = client.post(
+        url,
+        data=_formulario_revision_catastral(
+            accion="editar",
+            anio_revision_catastral="2019",
+        ),
+    )
+
+    assert response.status_code == 302
+
+    with session_factory() as session:
+        inmueble = session.get(Inmueble, inmueble_id)
+        registro = inmueble.datos_fiscales[0]
+
+        assert registro.anio_revision_catastral == 2019
+        assert registro.ejercicio == 2025
+        assert registro.valor_catastral == 12000000
+
+    # El usuario vuelve a editar y deja el valor en blanco.
+    response = client.get(
+        url,
+        query_string={"editar": "2025"},
+    )
+
+    assert response.status_code == 200
+
+    campo = _extraer_campo_revision_catastral(
+        response.text
+    )
+
+    assert 'value="2019"' in campo
+
+    response = client.post(
+        url,
+        data=_formulario_revision_catastral(
+            accion="editar",
+            anio_revision_catastral="",
+        ),
+    )
+
+    assert response.status_code == 302
+
+    with session_factory() as session:
+        inmueble = session.get(Inmueble, inmueble_id)
+
+        assert len(inmueble.datos_fiscales) == 1
+
+        registro = inmueble.datos_fiscales[0]
+
+        assert registro.anio_revision_catastral is None
+        assert registro.ejercicio == 2025
+
+
+def test_revision_catastral_copia_ejercicio(
+    revision_catastral_registrada,
+) -> None:
+    """Propone el último año de revisión al crear un ejercicio."""
+
+    client, session_factory, inmueble_id = (
+        revision_catastral_registrada
+    )
+
+    url = f"/inmuebles/{inmueble_id}/datos-fiscales"
+
+    # El usuario pulsa Nuevo ejercicio.
+    response = client.get(
+        url,
+        query_string={"nuevo": "1"},
+    )
+
+    assert response.status_code == 200
+
+    campo = _extraer_campo_revision_catastral(
+        response.text
+    )
+
+    assert 'value="2018"' in campo
+
+    assert 'value="2026"' in response.text
+
+    # Consultar el formulario todavía no crea ningún registro.
+    with session_factory() as session:
+        inmueble = session.get(Inmueble, inmueble_id)
+
+        assert len(inmueble.datos_fiscales) == 1
+        assert inmueble.datos_fiscales[0].ejercicio == 2025
+
+
+def test_revision_catastral_opcional(
+    consulta_revision_catastral,
+) -> None:
+    """Permite registrar datos fiscales sin año de revisión."""
+
+    client, session_factory, inmueble_id = (
+        consulta_revision_catastral
+    )
+
+    url = f"/inmuebles/{inmueble_id}/datos-fiscales"
+
+    # El usuario registra el ejercicio dejando el año en blanco.
+    response = client.post(
+        url,
+        data=_formulario_revision_catastral(
+            anio_revision_catastral="",
+        ),
+    )
+
+    assert response.status_code == 302
+
+    with session_factory() as session:
+        inmueble = session.get(Inmueble, inmueble_id)
+        registro = inmueble.datos_fiscales[0]
+
+        assert registro.anio_revision_catastral is None
+
+    # El listado representa el dato desconocido con un guion.
+    response = client.get(url)
+
+    assert response.status_code == 200
+    assert "Última revisión" in response.text
+
+    assert re.search(
+        r"<td>\s*—\s*</td>",
+        response.text,
+    )
+
+
+@pytest.mark.parametrize(
+    "revision",
+    [
+        "abc",
+        "0",
+        "-1",
+        "2018,5",
+        "2026",
+        "10000",
+    ],
+)
+def test_revision_catastral_rechaza_valor_invalido(
+    revision_catastral_registrada,
+    revision: str,
+) -> None:
+    """Rechaza un año incorrecto sin alterar los datos guardados."""
+
+    client, session_factory, inmueble_id = (
+        revision_catastral_registrada
+    )
+
+    url = f"/inmuebles/{inmueble_id}/datos-fiscales"
+
+    # El usuario intenta guardar un año de revisión inválido.
+    response = client.post(
+        url,
+        data=_formulario_revision_catastral(
+            accion="editar",
+            anio_revision_catastral=revision,
+            amortizacion_aplicada="3000,00",
+        ),
+    )
+
+    assert response.status_code == 400
+    assert "año de revisión catastral" in response.text.lower()
+
+    # El formulario conserva el texto introducido
+    # para que el usuario pueda corregirlo.
+    campo = _extraer_campo_revision_catastral(
+        response.text
+    )
+
+    assert f'value="{revision}"' in campo
+
+    # No se modifica ninguno de los datos del ejercicio.
+    with session_factory() as session:
+        inmueble = session.get(Inmueble, inmueble_id)
+        registro = inmueble.datos_fiscales[0]
+
+        assert registro.anio_revision_catastral == 2018
+        assert registro.amortizacion_aplicada == 240000
+
+

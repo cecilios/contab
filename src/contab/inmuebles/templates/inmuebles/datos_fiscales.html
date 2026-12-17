@@ -21,17 +21,18 @@
             {% endif %}
         </td>
 
-        {% for campo, etiqueta in [
-            ('valor_catastral', 'Valor catastral'),
-            ('valor_suelo', 'Valor del suelo'),
-            ('valor_construccion', 'Valor construcción'),
-            ('amortizacion_aplicada', 'Amortización aplicada')
+        {% for campo, etiqueta, clase in [
+            ('valor_catastral', 'Valor catastral', 'campo-importe'),
+            ('valor_suelo', 'Valor del suelo', 'campo-importe'),
+            ('valor_construccion', 'Valor construcción', 'campo-importe'),
+            ('anio_revision_catastral', 'Última revisión catastral', 'campo-ejercicio'),
+            ('amortizacion_aplicada', 'Amortización aplicada', 'campo-importe')
         ] %}
             <td>
                 <input
                     form="form-datos-fiscales"
                     name="{{ campo }}"
-                    class="campo-importe"
+                    class="{{ clase }}"
                     aria-label="{{ etiqueta }}"
                     value="{{ valores.get(campo, '') }}"
                 >
@@ -99,13 +100,14 @@
     {% endif %}
 
     {% if datos_fiscales or fila_edicion == 'nuevo' %}
-        <table>
+        <table class="datos-fiscales-tabla">
             <thead>
                 <tr>
                     <th>Ejercicio</th>
                     <th>Valor catastral</th>
                     <th>Valor suelo</th>
                     <th>Valor construcción</th>
+                    <th>Última revisión</th>
                     <th>Amortización</th>
                     <th>Acciones</th>
                 </tr>
@@ -136,6 +138,11 @@
                                 {{ formato_importe(
                                     datos.valor_construccion
                                 ) }}
+                            </td>
+                            <td>
+                                {{ datos.anio_revision_catastral
+                                   if datos.anio_revision_catastral is not none
+                                   else '—' }}
                             </td>
                             <td>
                                 {{ formato_importe(

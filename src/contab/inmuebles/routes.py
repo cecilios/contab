@@ -2,6 +2,12 @@
 
 import re
 
+from datetime import date
+from decimal import (
+    Decimal,
+    InvalidOperation,
+    ROUND_HALF_UP,
+)
 from flask import (
     Blueprint,
     abort,
@@ -11,8 +17,6 @@ from flask import (
     url_for,
 )
 from sqlalchemy import select
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from datetime import date
 
 from contab.context import (
     get_database_name,
@@ -638,6 +642,26 @@ def _datos_fiscales_formulario(datos) -> dict:
 
     valores = {"ejercicio": int(ejercicio_texto)}
 
+    revision_texto = datos.get(
+        "anio_revision_catastral", ""
+    ).strip()
+
+    if revision_texto:
+        if (
+            not re.fullmatch(r"[0-9]{1,4}", revision_texto)
+            or not 1 <= int(revision_texto) <= valores["ejercicio"]
+        ):
+            raise ValueError(
+                "El año de revisión catastral debe ser "
+                "un año válido y no posterior al ejercicio."
+            )
+
+        valores["anio_revision_catastral"] = int(
+            revision_texto
+        )
+    else:
+        valores["anio_revision_catastral"] = None
+
     campos = {
         "valor_catastral": "valor catastral",
         "valor_suelo": "valor del suelo",
@@ -682,6 +706,11 @@ def _datos_fiscales_a_formulario(datos) -> dict:
 
     return {
         "ejercicio": str(datos.ejercicio),
+        "anio_revision_catastral": (
+            str(datos.anio_revision_catastral)
+            if datos.anio_revision_catastral is not None
+            else ""
+        ),
         **{
             campo: importe_a_texto_entrada(
                 getattr(datos, campo)
@@ -691,8 +720,6 @@ def _datos_fiscales_a_formulario(datos) -> dict:
     }
 
 
-
-""" Funciones para atender a las rutas del servidor web -------------------------------"""
 
 @bp.get("/")
 def listar_inmuebles():
@@ -1206,6 +1233,7 @@ def listar_datos_fiscales(inmueble_id: int):
                     "valor_catastral",
                     "valor_suelo",
                     "valor_construccion",
+                    "anio_revision_catastral",
                     "amortizacion_aplicada",
                 )
             }
@@ -1238,6 +1266,7 @@ def listar_datos_fiscales(inmueble_id: int):
                         "valor_catastral",
                         "valor_suelo",
                         "valor_construccion",
+                        "anio_revision_catastral",
                         "amortizacion_aplicada",
                     ):
                         setattr(
@@ -1275,6 +1304,7 @@ def listar_datos_fiscales(inmueble_id: int):
                     "valor_catastral": "0,00",
                     "valor_suelo": "0,00",
                     "valor_construccion": "0,00",
+                    "anio_revision_catastral": "",
                     "amortizacion_aplicada": "0,00",
                 }
 

@@ -158,7 +158,17 @@ El formulario refleja las restricciones aplicables a cada inmueble.
 
 Desde el enlace Datos fiscales del listado de inmuebles se pueden consultar y mantener los valores fiscales de cada ejercicio.
 
-La pantalla permite crear y editar los datos directamente en una tabla, indicando los valores catastrales del suelo y de la construcción, así como la amortización aplicada.
+La pantalla permite crear y editar los datos directamente en una
+tabla, indicando los valores catastrales del suelo y de la
+construcción, el año de la última revisión catastral y la
+amortización aplicada.
+
+El año de revisión catastral es opcional y puede dejarse en blanco
+si se desconoce.
+
+Al crear un nuevo ejercicio, se proponen los valores catastrales
+y el año de revisión del último ejercicio registrado. La
+amortización aplicada se inicializa a cero.
 
 Esta información se mantiene para inmuebles independientes y para inmuebles subdivididos completos, no para sus locales hijos.
 

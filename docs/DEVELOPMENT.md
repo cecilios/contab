@@ -446,9 +446,30 @@ The fiscal data screen uses a single table with inline row editing,
 implemented with Flask/Jinja and no JavaScript. Only one row is edited
 at a time.
 
-New years initially copy cadastral values from the most recent
-registered year; applied depreciation starts at zero. The year is
-editable on creation but not during editing.
+New years initially copy cadastral values and the cadastral
+revision year from the most recent registered year; applied
+depreciation starts at zero. The fiscal year is editable on
+creation but not during editing.
+
+`DatosFiscalesInmueble.anio_revision_catastral` is now supported
+by the annual fiscal data maintenance screen.
+
+The revision year is optional and stored as NULL when unknown.
+When provided, it must be a valid year no later than the
+corresponding fiscal year.
+
+Validation, form preparation and persistence are implemented in
+`src/contab/inmuebles/routes.py`, reusing the existing annual
+fiscal data workflow.
+
+The template is
+`src/contab/inmuebles/templates/inmuebles/datos_fiscales.html`.
+
+Tests in `tests/test_inmuebles_routes.py` cover creation,
+editing, clearing, copying to a new fiscal year, validation,
+and integration with the annual IRPF report.
+
+No additional database migration is required.
 
 Validation requires:
 
@@ -685,14 +706,16 @@ No database schema changes are required for the implemented contract integrity p
 
 Migration `f5ca83656ae0` introduced three schema changes.
 
-Owner-assumed expenses (`ImputacionContrato.asumido_por_propietario`) are now fully supported.
+Owner-assumed expenses (`ImputacionContrato.asumido_por_propietario`)
+and the optional cadastral revision year
+(`DatosFiscalesInmueble.anio_revision_catastral`) are now fully
+supported.
 
-Application support for the following schema changes remains pending:
+Application support for optional `Contrato.fecha_vencimiento`
+remains pending.
 
-- Optional `Contrato.fecha_vencimiento`.
-- Optional `DatosFiscalesInmueble.anio_revision_catastral`.
-
-These pending capabilities must not be used by manually modifying existing databases until the corresponding application support is implemented.
+Do not use this pending capability by manually modifying
+existing databases until application support is implemented.
 
 
 ## Accounting scope
@@ -1799,6 +1822,107 @@ Relevant design decisions:
 The HTML report uses compact read-only fields to facilitate
 copying data into the tax return. Reuse shared form styles.
 Keep each declaration together when printing.
+
+### Annual IRPF report
+
+The HTML report skeleton is implemented and its presentation
+has been validated by the user against Renta WEB.
+
+The report is still under development. It contains real property
+identification and fiscal data, but simulated contracts,
+accounting entries, allocations and tax calculations.
+
+It must not yet be used to prepare tax returns.
+
+Route:
+
+GET /informes/irpf
+
+Implementation:
+
+- `src/contab/informes/routes.py`
+- `src/contab/informes/irpf.py`
+- `src/contab/informes/templates/informes/irpf.html`
+
+Tests:
+
+- `tests/test_informes_irpf.py`
+- `tests/test_informes_routes.py`
+
+`preparar_informe_irpf()` coordinates four independent stages:
+
+- `_determinar_periodos()`
+- `_preparar_repartos()`
+- `_preparar_detalle()`
+- `_preparar_resumen()`
+
+The report uses structured data rather than generated HTML
+inside calculation services. Replace simulated functionality
+incrementally while preserving the report's overall structure.
+
+HTML and future XLSX export must share the same report data
+and calculation logic.
+
+#### Report structure
+
+The report contains:
+
+- Property identification, ownership and annual fiscal data.
+- Fiscal summary by contract.
+- Expense allocations.
+- Chronological detail by contract and vacant period.
+- Final fiscal control totals.
+
+The final control totals are:
+
+- Imputed real-estate income.
+- Reduced net rental income.
+- Withholdings.
+
+Output VAT is complementary accounting information and is
+shown separately from rental income, as are withholdings.
+
+VAT and withholding columns are omitted when there is no
+corresponding information in the report.
+
+#### Established design decisions
+
+- One report per independent property or type-T parent.
+- Type-T reports include all their child units.
+- Child units cannot be selected as independent fiscal reports.
+- Include inactive properties for historical consultation.
+- Use actual calendar dates and contract periods.
+- Use simultaneous property uses in Renta WEB for subdivided
+  properties, rather than fictitious equivalent contract dates.
+- Preserve the precision of participation-weighted days.
+- Aggregate vacant periods into a single fiscal summary block.
+- Chronological vacant-period details contain only dates and
+  number of days, without economic entries.
+- Preserve persisted spatial and temporal accounting allocations.
+  Do not repeat allocations already made by accounting services.
+- Allocate annual expenses between the applicable periods.
+- Show allocations to vacant periods in the allocation section,
+  excluding their amounts from deductible rental expenses.
+- Accounting classification remains independent from the
+  fiscal classification used in the report.
+- Accounting and acquisition amounts represent the full
+  property. Ownership share is applied once.
+- For lifetime usufructs, the registered acquisition amount
+  represents the acquired right itself.
+- Historical depreciation is not necessarily complete.
+  Only amounts actually registered in Contab may be accumulated.
+- Do not persist calculated depreciation automatically.
+- Do not include documentary references in the report.
+
+The user controls when the report becomes available for
+actual tax preparation. Do not introduce temporary warning
+mechanisms solely for the simulated development stages.
+
+No database changes are required by the report skeleton.
+
+XLSX export and definitive fiscal calculations are not yet
+implemented.
+
 
 ## Bank import and reconciliation
 
