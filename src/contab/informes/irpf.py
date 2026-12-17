@@ -1,11 +1,24 @@
 """Prepara los datos del informe anual de IRPF."""
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from contab.calculos import redondear_division
-from contab.models import DatosFiscalesInmueble, Inmueble
+from contab.models import (
+    Contrato,
+    DatosFiscalesInmueble,
+    Inmueble,
+)
+from contab.periodos import (
+    intervalos_contratos,
+    periodo_titularidad,
+)
+
+
+
+class PeriodosIRPFError(ValueError):
+    """Indica una incoherencia en los períodos del informe IRPF."""
 
 
 @dataclass(frozen=True)
@@ -15,10 +28,8 @@ class PeriodoIRPF:
     unidad: Inmueble
     desde: date
     hasta: date
-    contrato: str | None
-    inicio_contrato: date | None = None
-    fin_contrato: date | None = None
-    nifs: tuple[str, ...] = ()
+    contrato: Contrato | None
+    numero_contrato: int | None = None
 
     @property
     def dias(self) -> int:
@@ -29,11 +40,42 @@ class PeriodoIRPF:
         return self.contrato is None
 
     @property
-    def etiqueta(self) -> str:
-        return (
-            f"{self.unidad.referencia} — "
-            f"{self.contrato or 'Desalquilado'}"
+    def inicio_contrato(self) -> date | None:
+        if self.contrato is None:
+            return None
+
+        return self.contrato.fecha_inicio
+
+    @property
+    def fin_contrato(self) -> date | None:
+        if self.contrato is None:
+            return None
+
+        return self.contrato.fecha_fin
+
+    @property
+    def nifs(self) -> tuple[str, ...]:
+        if self.contrato is None:
+            return ()
+
+        return tuple(
+            titular.inquilino.nif
+            for titular in sorted(
+                self.contrato.titulares,
+                key=lambda titular: titular.orden,
+            )
         )
+
+    @property
+    def etiqueta(self) -> str:
+        if self.desalquilado:
+            descripcion = "Desalquilado"
+        elif self.numero_contrato is None:
+            descripcion = "Contrato"
+        else:
+            descripcion = f"Contrato {self.numero_contrato}"
+
+        return f"{self.unidad.referencia} — {descripcion}"
 
 
 @dataclass(frozen=True)
@@ -155,69 +197,121 @@ class InformeIRPF:
     detalle: list[DetallePeriodoIRPF]
 
 
+
+def _periodos_unidad(
+    unidad: Inmueble,
+    desde: date,
+    hasta: date,
+) -> list[PeriodoIRPF]:
+    """Construye los períodos arrendados y desalquilados de una unidad."""
+
+    intervalos = sorted(
+        intervalos_contratos(
+            unidad,
+            desde,
+            hasta,
+        ),
+        key=lambda intervalo: (
+            intervalo[1],
+            intervalo[2],
+        ),
+    )
+
+    periodos = []
+
+    siguiente_dia = desde
+
+    for numero, (contrato, inicio, fin) in enumerate(
+        intervalos,
+        start=1,
+    ):
+        if siguiente_dia is None or inicio < siguiente_dia:
+            raise PeriodosIRPFError(
+                f"Hay contratos solapados en "
+                f"{unidad.referencia} durante el ejercicio."
+            )
+
+        # Incorporar el intervalo desalquilado
+        # anterior al contrato, si existe.
+        if siguiente_dia < inicio:
+            periodos.append(
+                PeriodoIRPF(
+                    unidad=unidad,
+                    desde=siguiente_dia,
+                    hasta=inicio - timedelta(days=1),
+                    contrato=None,
+                )
+            )
+
+        # Incorporar el período arrendado.
+        periodos.append(
+            PeriodoIRPF(
+                unidad=unidad,
+                desde=inicio,
+                hasta=fin,
+                contrato=contrato,
+                numero_contrato=numero,
+            )
+        )
+
+        siguiente_dia = (
+            fin + timedelta(days=1)
+            if fin < hasta
+            else None
+        )
+
+    # Incorporar los días desalquilados posteriores
+    # al último contrato, o todo el intervalo si
+    # no ha existido ningún contrato.
+    if siguiente_dia is not None:
+        periodos.append(
+            PeriodoIRPF(
+                unidad=unidad,
+                desde=siguiente_dia,
+                hasta=hasta,
+                contrato=None,
+            )
+        )
+
+    return periodos
+
+
 def _determinar_periodos(
     inmueble: Inmueble,
     anio: int,
 ) -> list[PeriodoIRPF]:
     """Determina los períodos arrendados y desalquilados."""
 
-    # Implementación simulada para diseñar el informe.
+    titularidad = periodo_titularidad(
+        inmueble,
+        date(anio, 1, 1),
+        min(
+            date(anio, 12, 31),
+            date.today(),
+        ),
+    )
+
+    if titularidad is None:
+        return []
+
+    desde, hasta = titularidad
+
     unidades = (
-        sorted(
-            inmueble.locales,
-            key=lambda local: local.referencia,
-        )
+        inmueble.locales
         if inmueble.tipo == "T"
         else [inmueble]
     )
 
     periodos = []
 
-    for numero, unidad in enumerate(unidades, start=1):
-        primero = date(anio, 1, 1)
-        ultimo = date(anio, 12, 31)
-
-        if inmueble.tipo == "T" and numero == 1:
-            periodos.append(
-                PeriodoIRPF(
-                    unidad=unidad,
-                    desde=primero,
-                    hasta=ultimo,
-                    contrato="Contrato 1",
-                    inicio_contrato=primero,
-                    nifs=(f"NIF-{numero}-1",),
-                )
+    for unidad in unidades:
+        periodos.extend(
+            _periodos_unidad(
+                unidad,
+                desde,
+                hasta,
             )
-            continue
-
-        periodos.extend([
-            PeriodoIRPF(
-                unidad=unidad,
-                desde=primero,
-                hasta=date(anio, 4, 30),
-                contrato="Contrato 1",
-                inicio_contrato=primero,
-                fin_contrato=date(anio, 4, 30),
-                nifs=(f"NIF-{numero}-1",),
-            ),
-            PeriodoIRPF(
-                unidad=unidad,
-                desde=date(anio, 5, 1),
-                hasta=date(anio, 5, 31),
-                contrato=None,
-            ),
-            PeriodoIRPF(
-                unidad=unidad,
-                desde=date(anio, 6, 1),
-                hasta=ultimo,
-                contrato="Contrato 2",
-                inicio_contrato=date(anio, 6, 1),
-                nifs=(
-                    f"NIF-{numero}-2",
-                    f"NIF-{numero}-3",
-                ),
-            ),
-        ])
+        )
 
     return sorted(
         periodos,

@@ -1,8 +1,9 @@
 """Pruebas del servicio de preparación del informe de IRPF."""
 
-from datetime import date
-
 import pytest
+
+from datetime import date
+from decimal import Decimal
 
 from contab.informes.irpf import (
     DetallePeriodoIRPF,
@@ -11,8 +12,11 @@ from contab.informes.irpf import (
     preparar_informe_irpf,
 )
 from contab.models import (
+    Contrato,
+    ContratoInquilino,
     DatosFiscalesInmueble,
     Inmueble,
+    Inquilino,
 )
 
 
@@ -25,6 +29,7 @@ def _crear_inmueble(tipo: str) -> Inmueble:
         tipo=tipo,
         participacion=10000,
         porcentaje_titular=10000,
+        fecha_adquisicion=date(2020, 1, 1),
     )
 
     if tipo == "T":
@@ -44,14 +49,61 @@ def _crear_inmueble(tipo: str) -> Inmueble:
     return inmueble
 
 
+def _crear_contrato(
+    unidad: Inmueble,
+    inicio: date,
+    fin: date | None = None,
+    *,
+    vencimiento: date | None = None,
+    inicio_facturacion: date | None = None,
+    nifs: tuple[str, ...] = ("NIF-PRUEBA",),
+) -> Contrato:
+    """Construye un contrato para las pruebas del informe."""
+
+    contrato = Contrato(
+        fecha_inicio=inicio,
+        fecha_fin=fin,
+        fecha_vencimiento=vencimiento,
+        fecha_inicio_facturacion=(
+            inicio_facturacion or inicio
+        ),
+        titulares=[
+            ContratoInquilino(
+                orden=orden,
+                inquilino=Inquilino(
+                    nombre=f"Inquilino {orden}",
+                    nif=nif,
+                ),
+            )
+            for orden, nif in enumerate(
+                nifs,
+                start=1,
+            )
+        ],
+    )
+
+    unidad.contratos.append(contrato)
+
+    return contrato
+
+
+
+
 def test_irpf_detalle_acumula_iva_y_retenciones() -> None:
     """Los impuestos de los ingresos se acumulan por separado."""
 
+    unidad = _crear_inmueble("L")
+
+    contrato = _crear_contrato(
+        unidad,
+        date(2025, 1, 1),
+    )
+
     periodo = PeriodoIRPF(
-        unidad=_crear_inmueble("L"),
+        unidad=unidad,
         desde=date(2025, 1, 1),
         hasta=date(2025, 12, 31),
-        contrato="Contrato 1",
+        contrato=contrato,
     )
 
     detalle = DetallePeriodoIRPF(
@@ -121,9 +173,26 @@ def test_irpf_coherencia_resumen_y_detalle(
 ) -> None:
     """El resumen fiscal se obtiene del detalle de los contratos."""
 
+    inmueble = _crear_inmueble(tipo)
+
+    # El usuario dispone de contratos reales
+    # durante el ejercicio consultado.
+    unidades = (
+        inmueble.locales
+        if tipo == "T"
+        else [inmueble]
+    )
+
+    for unidad in unidades:
+        _crear_contrato(
+            unidad,
+            date(2025, 2, 1),
+            date(2025, 12, 31),
+        )
+
     # Se prepara el informe del inmueble solicitado.
     informe = preparar_informe_irpf(
-        inmueble=_crear_inmueble(tipo),
+        inmueble=inmueble,
         anio=2025,
     )
 
@@ -335,6 +404,443 @@ def test_irpf_amortizacion_anterior_registrada(
         assert (
             informe.datos_fiscales.valor_catastral
             == valor_catastral
+        )
+
+
+def test_irpf_periodos_contratos_y_huecos():
+    """Ordena los contratos y determina los intervalos vacantes."""
+
+    inmueble = _crear_inmueble("P")
+
+    # Existe un contrato anterior al ejercicio
+    # que no debe aparecer en el informe.
+    _crear_contrato(
+        inmueble,
+        date(2023, 1, 1),
+        date(2024, 6, 30),
+    )
+
+    # Se incorporan los contratos en un orden
+    # distinto de su orden cronológico.
+    tercero = _crear_contrato(
+        inmueble,
+        date(2025, 8, 1),
+        vencimiento=date(2025, 9, 30),
+        inicio_facturacion=date(2025, 9, 1),
+    )
+
+    primero = _crear_contrato(
+        inmueble,
+        date(2024, 9, 1),
+        date(2025, 2, 28),
+        nifs=("NIF-A", "NIF-B"),
+    )
+
+    segundo = _crear_contrato(
+        inmueble,
+        date(2025, 4, 1),
+        date(2025, 6, 30),
+    )
+
+    primero.titulares.reverse()
+
+    # El usuario solicita el informe de 2025.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    periodos = [
+        detalle.periodo
+        for detalle in informe.detalle
+    ]
+
+    assert [
+        (p.desde, p.hasta, p.contrato, p.dias)
+        for p in periodos
+    ] == [
+        (
+            date(2025, 1, 1),
+            date(2025, 2, 28),
+            primero,
+            59,
+        ),
+        (
+            date(2025, 3, 1),
+            date(2025, 3, 31),
+            None,
+            31,
+        ),
+        (
+            date(2025, 4, 1),
+            date(2025, 6, 30),
+            segundo,
+            91,
+        ),
+        (
+            date(2025, 7, 1),
+            date(2025, 7, 31),
+            None,
+            31,
+        ),
+        (
+            date(2025, 8, 1),
+            date(2025, 12, 31),
+            tercero,
+            153,
+        ),
+    ]
+
+    assert sum(p.dias for p in periodos) == 365
+
+    # Se conservan las fechas originales del contrato
+    # y el orden establecido para sus titulares.
+    assert periodos[0].inicio_contrato == date(2024, 9, 1)
+    assert periodos[0].fin_contrato == date(2025, 2, 28)
+    assert periodos[0].nifs == ("NIF-A", "NIF-B")
+
+    # Ni el vencimiento ni el comienzo de la
+    # facturación limitan la vigencia del contrato.
+    assert periodos[4].inicio_contrato == date(2025, 8, 1)
+    assert periodos[4].fin_contrato is None
+
+    assert [p.etiqueta for p in periodos] == [
+        "INMUEBLE-IRPF — Contrato 1",
+        "INMUEBLE-IRPF — Desalquilado",
+        "INMUEBLE-IRPF — Contrato 2",
+        "INMUEBLE-IRPF — Desalquilado",
+        "INMUEBLE-IRPF — Contrato 3",
+    ]
+
+    # El resumen reúne todos los intervalos
+    # desalquilados y sus días.
+    assert informe.resumen.desalquilados == [
+        periodos[1],
+        periodos[3],
+    ]
+
+    assert (
+        informe.resumen.dias_equivalentes_desalquilado
+        == 62
+    )
+
+    # No se incluyen apuntes económicos
+    # en el detalle de los períodos desalquilados.
+    assert all(
+        not detalle.lineas
+        for detalle in informe.detalle
+        if detalle.periodo.desalquilado
+    )
+
+
+@pytest.mark.parametrize(
+    ("anio", "arrendado", "dias"),
+    [
+        (2025, False, 365),
+        (2024, False, 366),
+        (2024, True, 366),
+    ],
+)
+def test_irpf_ejercicio_completo(
+    anio,
+    arrendado,
+    dias,
+):
+    """Contabiliza todos los días del ejercicio."""
+
+    inmueble = _crear_inmueble("P")
+
+    contrato = None
+
+    if arrendado:
+        contrato = _crear_contrato(
+            inmueble,
+            date(2023, 1, 1),
+        )
+
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=anio,
+    )
+
+    assert len(informe.detalle) == 1
+
+    periodo = informe.detalle[0].periodo
+
+    assert periodo.desde == date(anio, 1, 1)
+    assert periodo.hasta == date(anio, 12, 31)
+    assert periodo.dias == dias
+    assert periodo.contrato is contrato
+    assert periodo.desalquilado == (not arrendado)
+
+    assert (
+        informe.resumen.dias_equivalentes_desalquilado
+        == (0 if arrendado else dias)
+    )
+
+
+def test_irpf_contratos_consecutivos():
+    """No genera huecos entre contratos consecutivos."""
+
+    inmueble = _crear_inmueble("P")
+
+    primero = _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+        date(2025, 6, 30),
+    )
+
+    segundo = _crear_contrato(
+        inmueble,
+        date(2025, 7, 1),
+    )
+
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    periodos = [
+        detalle.periodo
+        for detalle in informe.detalle
+    ]
+
+    assert [
+        (p.contrato, p.dias)
+        for p in periodos
+    ] == [
+        (primero, 181),
+        (segundo, 184),
+    ]
+
+    assert informe.resumen.desalquilados == []
+
+
+def test_irpf_periodos_limitados_por_titularidad():
+    """Excluye los días anteriores y posteriores a la titularidad."""
+
+    inmueble = _crear_inmueble("P")
+
+    inmueble.fecha_adquisicion = date(2025, 3, 1)
+    inmueble.fecha_transmision = date(2025, 10, 1)
+
+    contrato = _crear_contrato(
+        inmueble,
+        date(2025, 5, 1),
+    )
+
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    assert [
+        (p.desde, p.hasta, p.contrato, p.dias)
+        for p in (
+            detalle.periodo
+            for detalle in informe.detalle
+        )
+    ] == [
+        (
+            date(2025, 3, 1),
+            date(2025, 4, 30),
+            None,
+            61,
+        ),
+        (
+            date(2025, 5, 1),
+            date(2025, 9, 30),
+            contrato,
+            153,
+        ),
+    ]
+
+    assert (
+        informe.resumen.dias_equivalentes_desalquilado
+        == 61
+    )
+
+
+@pytest.mark.parametrize(
+    "anio",
+    [2024, 2026],
+)
+def test_irpf_ejercicio_sin_titularidad(anio):
+    """No genera períodos cuando no existe titularidad."""
+
+    inmueble = _crear_inmueble("P")
+
+    inmueble.fecha_adquisicion = date(2025, 1, 1)
+    inmueble.fecha_transmision = date(2025, 12, 31)
+
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=anio,
+    )
+
+    assert informe.detalle == []
+    assert informe.repartos == []
+    assert informe.resumen.contratos == []
+    assert informe.resumen.desalquilados == []
+    assert informe.resumen.dias_equivalentes_desalquilado == 0
+
+
+def test_irpf_ejercicio_en_curso():
+    """Limita los períodos a la fecha actual."""
+
+    hoy = date.today()
+    inicio = date(hoy.year, 1, 1)
+
+    inmueble = _crear_inmueble("P")
+
+    contrato = _crear_contrato(
+        inmueble,
+        inicio,
+    )
+
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=hoy.year,
+    )
+
+    assert len(informe.detalle) == 1
+
+    periodo = informe.detalle[0].periodo
+
+    assert periodo.contrato is contrato
+    assert periodo.desde == inicio
+    assert periodo.hasta == hoy
+    assert periodo.dias == (hoy - inicio).days + 1
+
+
+def test_irpf_ejercicio_futuro():
+    """No incluye períodos que todavía no han transcurrido."""
+
+    inmueble = _crear_inmueble("P")
+
+    _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+    )
+
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=date.today().year + 1,
+    )
+
+    assert informe.detalle == []
+    assert informe.repartos == []
+    assert informe.resumen.contratos == []
+    assert informe.resumen.desalquilados == []
+    assert informe.resumen.dias_equivalentes_desalquilado == 0
+
+
+def test_irpf_periodos_inmueble_subdividido():
+    """Conserva los períodos simultáneos y sus participaciones."""
+
+    inmueble = _crear_inmueble("T")
+
+    local1, local2 = inmueble.locales
+
+    # El primer local está alquilado todo el año.
+    contrato1 = _crear_contrato(
+        local1,
+        date(2024, 1, 1),
+    )
+
+    # El segundo local comienza a estar alquilado
+    # el 1 de febrero.
+    contrato2 = _crear_contrato(
+        local2,
+        date(2025, 2, 1),
+    )
+
+    # El usuario consulta el inmueble completo.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    periodos = [
+        detalle.periodo
+        for detalle in informe.detalle
+    ]
+
+    assert [
+        (
+            p.unidad.referencia,
+            p.desde,
+            p.hasta,
+            p.contrato,
+            p.dias,
+        )
+        for p in periodos
+    ] == [
+        (
+            "LOCAL-1",
+            date(2025, 1, 1),
+            date(2025, 12, 31),
+            contrato1,
+            365,
+        ),
+        (
+            "LOCAL-2",
+            date(2025, 1, 1),
+            date(2025, 1, 31),
+            None,
+            31,
+        ),
+        (
+            "LOCAL-2",
+            date(2025, 2, 1),
+            date(2025, 12, 31),
+            contrato2,
+            334,
+        ),
+    ]
+
+    assert periodos[0].unidad.participacion == 4000
+    assert periodos[2].unidad.participacion == 6000
+
+    # Cada unidad conserva su propia numeración.
+    assert periodos[0].etiqueta == "LOCAL-1 — Contrato 1"
+    assert periodos[2].etiqueta == "LOCAL-2 — Contrato 1"
+
+    # Los 31 días vacantes del segundo local
+    # representan el 60 % de esos días.
+    assert (
+        informe.resumen.dias_equivalentes_desalquilado
+        == Decimal("18.6")
+    )
+
+    assert informe.resumen.desalquilados == [
+        periodos[1],
+    ]
+
+
+def test_irpf_rechaza_contratos_solapados():
+    """No contabiliza dos veces los mismos días de una unidad."""
+
+    inmueble = _crear_inmueble("P")
+
+    _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+        date(2025, 6, 30),
+    )
+
+    _crear_contrato(
+        inmueble,
+        date(2025, 6, 30),
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="solapados",
+    ):
+        preparar_informe_irpf(
+            inmueble=inmueble,
+            anio=2025,
         )
 
 

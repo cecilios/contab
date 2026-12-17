@@ -19,7 +19,9 @@ from contab.models import (
     ApunteContable,
     DatosFiscalesInmueble,
     Contrato,
+    ContratoInquilino,
     Inmueble,
+    Inquilino,
 )
 
 
@@ -425,6 +427,38 @@ def consulta_detalle_todos(monkeypatch):
     return client, identificadores
 
 
+def _crear_contrato_prueba_irpf(
+    inmueble: Inmueble,
+    inicio: date,
+    fin: date | None,
+    nif: str,
+) -> Contrato:
+    """Construye un contrato válido para el informe IRPF."""
+
+    return Contrato(
+        inmueble=inmueble,
+        fecha_inicio=inicio,
+        fecha_fin=fin,
+        fecha_vencimiento=date(2030, 12, 31),
+        genera_factura=(inmueble.tipo == "L"),
+        fecha_inicio_facturacion=inicio,
+        fianza=0,
+        direccion_facturacion="",
+        poblacion_facturacion="",
+        provincia_facturacion="",
+        concepto_factura="",
+        titulares=[
+            ContratoInquilino(
+                orden=1,
+                inquilino=Inquilino(
+                    nombre="Inquilino de prueba",
+                    nif=nif,
+                ),
+            ),
+        ],
+    )
+
+
 @pytest.fixture
 def consulta_irpf():
     """Prepara inmuebles independientes y subdivididos."""
@@ -504,6 +538,28 @@ def consulta_irpf():
             hijos.append(hijo)
 
         session.add_all(hijos)
+
+        # Los inmuebles disponen de contratos
+        # durante el ejercicio consultado.
+        for numero, unidad in enumerate(
+            [piso, garaje, *hijos],
+            start=1,
+        ):
+            inicio = (
+                date(2025, 1, 1)
+                if unidad is hijos[0]
+                else date(2025, 2, 1)
+            )
+
+            contrato = _crear_contrato_prueba_irpf(
+                unidad,
+                inicio,
+                date(2025, 12, 31),
+                f"NIF-IRPF-{numero}",
+            )
+
+            session.add(contrato)
+
         session.commit()
 
         identificadores = {
@@ -3735,5 +3791,116 @@ def test_irpf_cabecera_sin_amortizaciones_anteriores(
     )
 
     assert "Fecha de transmisión" not in datos
+
+
+def test_irpf_muestra_periodos_reales(
+    consulta_irpf,
+):
+    """Presenta los datos contractuales del usuario."""
+
+    client, identificadores = consulta_irpf
+
+    # El usuario consulta el informe de su piso.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": identificadores["IRPF-PISO"],
+        },
+    )
+
+    assert response.status_code == 200
+
+    html = response.text
+
+    resumen_html = html[
+        html.index('id="resumen-irpf"'):
+        html.index('id="repartos-irpf"')
+    ]
+
+    filas = _extraer_filas_detalle(resumen_html)
+
+    # El resumen muestra los datos reales del contrato.
+    assert [
+        "NIF de los inquilinos",
+        "NIF-IRPF-1",
+        "",
+    ] in filas
+
+    assert [
+        "Inicio del contrato",
+        "01/02/2025",
+        "",
+    ] in filas
+
+    assert [
+        "Fin del contrato",
+        "31/12/2025",
+        "",
+    ] in filas
+
+    assert [
+        "Días arrendado",
+        "334",
+        "334",
+    ] in filas
+
+    assert [
+        "01/01/2025 – 31/01/2025",
+        "31",
+    ] in filas
+
+    # El detalle utiliza también los datos reales
+    # y ya no aparecen los NIF simulados.
+    detalle_html = html[
+        html.index('id="detalle-irpf"'):
+    ]
+
+    assert "NIF-IRPF-1" in detalle_html
+    assert "NIF-1-1" not in html
+
+
+def test_irpf_informa_de_contratos_solapados(
+    consulta_irpf,
+):
+    """Informa de la incoherencia sin generar un informe erróneo."""
+
+    client, identificadores = consulta_irpf
+
+    inmueble_id = identificadores["IRPF-PISO"]
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    # Se incorpora una incoherencia en los datos:
+    # otro contrato solapado con el existente.
+    with session_factory() as session:
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        contrato = _crear_contrato_prueba_irpf(
+            inmueble,
+            date(2025, 6, 1),
+            date(2025, 7, 31),
+            "NIF-SOLAPADO",
+        )
+
+        session.add(contrato)
+        session.commit()
+
+    # El usuario solicita el informe del inmueble.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+        },
+    )
+
+    assert response.status_code == 400
+    assert "contratos solapados" in response.text.lower()
 
 

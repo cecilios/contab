@@ -1,14 +1,23 @@
 """Servicios para preparar el informe anual del IRNR."""
 
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from contab.calculos import redondear_division
-from contab.models import ApunteContable, Contrato, Inmueble
+from contab.models import (
+    ApunteContable,
+    Contrato,
+    Inmueble,
+)
+from contab.periodos import (
+    intervalos_contratos,
+    periodo_titularidad,
+)
+
 
 
 @dataclass(frozen=True)
@@ -62,26 +71,6 @@ class OtraRentaIRNR:
 
 
 
-def _periodo_titularidad(
-    inmueble: Inmueble,
-    desde: date,
-    hasta: date,
-) -> tuple[date, date] | None:
-    """Limita el período a los días en que se posee el inmueble."""
-
-    desde = max(desde, inmueble.fecha_adquisicion)
-    if inmueble.fecha_transmision is not None:
-        hasta = min(
-            hasta,
-            inmueble.fecha_transmision - timedelta(days=1),
-        )
-
-    if desde > hasta:
-        return None
-
-    return desde, hasta
-
-
 def _contratos_y_dias_arrendados(
     inmueble: Inmueble,
     desde: date,
@@ -92,13 +81,19 @@ def _contratos_y_dias_arrendados(
     contratos = []
     dias = set()
 
-    for contrato in inmueble.contratos:
-        inicio = max(desde, contrato.fecha_inicio)
-        fin = min(hasta, contrato.fecha_fin or hasta)
+    for contrato, inicio, fin in intervalos_contratos(
+        inmueble,
+        desde,
+        hasta,
+    ):
+        contratos.append(contrato)
 
-        if inicio <= fin:
-            contratos.append(contrato)
-            dias.update(range(inicio.toordinal(), fin.toordinal() + 1))
+        dias.update(
+            range(
+                inicio.toordinal(),
+                fin.toordinal() + 1,
+            )
+        )
 
     return contratos, len(dias)
 
@@ -129,7 +124,7 @@ def preparar_rendimientos_irnr(
     ).all()
 
     for inmueble in inmuebles:
-        periodo = _periodo_titularidad(inmueble, desde, hasta)
+        periodo = periodo_titularidad(inmueble, desde, hasta)
         if periodo is None:
             continue
 
@@ -218,7 +213,7 @@ def preparar_rentas_imputadas_irnr(
     ).all()
 
     for inmueble in inmuebles:
-        periodo = _periodo_titularidad(inmueble, desde, hasta)
+        periodo = periodo_titularidad(inmueble, desde, hasta)
         if periodo is None or inmueble.porcentaje_titular == 0:
             continue
 

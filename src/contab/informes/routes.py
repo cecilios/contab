@@ -38,6 +38,7 @@ from contab.informes.irnr import (
     preparar_otras_rentas_irnr,
 )
 from contab.informes.irpf import (
+    PeriodosIRPFError,
     preparar_informe_irpf,
 )
 from contab.informes.detalle_ingresos_gastos import (
@@ -637,10 +638,18 @@ def irpf():
                     400,
                 )
 
-            informe = preparar_informe_irpf(
-                inmueble=inmueble,
-                anio=anio,
-            )
+            try:
+                informe = preparar_informe_irpf(
+                    inmueble=inmueble,
+                    anio=anio,
+                )
+
+            except PeriodosIRPFError as exc:
+                return (
+                    str(exc),
+                    400,
+                    {"Content-Type": "text/plain; charset=utf-8"},
+                )
 
         return render_template(
             "informes/irpf.html",
