@@ -4,7 +4,7 @@
  * 01–04: estilos generales y componentes compartidos.
  * 05–08: particularidades de los formularios compactos.
  * 09–16: pantallas de gestión.
- * 17–22: informes.
+ * 17–23: informes.
  *
  * Mantener las reglas de impresión y de adaptación a pantalla
  * junto a su módulo, después de las reglas ordinarias.
@@ -499,7 +499,8 @@ fieldset {
 .reembolso-revision,
 .situacion-contrato__tabla,
 .resumen-contratos__tabla,
-.revision-tabla {
+.revision-tabla,
+.irpf-tabla {
     width: 100%;
     border-collapse: collapse;
 }
@@ -521,7 +522,9 @@ fieldset {
 .reembolso-revision th,
 .reembolso-revision td,
 .situacion-contrato__tabla th,
-.situacion-contrato__tabla td {
+.situacion-contrato__tabla td,
+.irpf-tabla th,
+.irpf-tabla td {
     border: 1px solid var(--color-borde-tabla);
     padding: 0.4rem 0.6rem;
     text-align: left;
@@ -537,7 +540,8 @@ fieldset {
 .reembolsos-enviados th,
 .reembolso-revision th,
 .situacion-contrato__tabla th,
-.resumen-contratos__tabla thead th {
+.resumen-contratos__tabla thead th,
+.irpf-tabla th {
     background-color: var(--color-fondo-cabecera-tabla);
 }
 
@@ -547,9 +551,11 @@ fieldset {
 .facturacion-otros tbody tr:nth-child(even),
 .apuntes-contables tbody tr:nth-child(even),
 .situacion-contrato__tabla tbody tr:nth-child(even),
-.resumen-contratos__tabla tbody tr:nth-child(even) {
+.resumen-contratos__tabla tbody tr:nth-child(even),
+.irpf-tabla tbody tr:nth-child(even) {
     background-color: var(--color-fondo-fila-alterna);
 }
+
 
 /* ==========================================================
    05. Contabilidad: formulario de apuntes
@@ -2390,4 +2396,33 @@ input.detalle-ingresos-gastos__campo-cambio {
     .detalle-ingresos-gastos__resultado {
         break-before: avoid;
     }
+}
+
+
+/* ==========================================================
+   23. Informe anual de IRPF
+   ========================================================== */
+
+.irpf > section {
+    margin-top: 2rem;
+}
+
+.irpf-tabla {
+    margin-bottom: 1rem;
+}
+
+.irpf-tabla th.irpf-importe,
+.irpf-tabla td.irpf-importe {
+    text-align: right;
+    white-space: nowrap;
+}
+
+.irpf-desplazamiento {
+    overflow-x: auto;
+}
+
+.irpf-periodo {
+    margin-top: 1.5rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--color-borde-suave);
 }

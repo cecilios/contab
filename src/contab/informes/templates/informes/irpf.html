@@ -1,0 +1,618 @@
+{% extends "base.html" %}
+
+{% block title %}IRPF. Informe anual - Contab{% endblock %}
+
+{% macro importe(valor) -%}
+    {{ importe_a_texto(valor) if valor is not none else '—' }}
+{%- endmacro %}
+
+{% macro fecha(valor) -%}
+    {{ fecha_a_texto(valor) if valor is not none else '—' }}
+{%- endmacro %}
+
+{% macro porcentaje(valor) -%}
+    {% if valor is not none -%}
+        {{ porcentaje_a_texto_entrada(valor) }} %
+    {%- else -%}
+        —
+    {%- endif %}
+{%- endmacro %}
+
+{% macro intervalo(p) -%}
+    {{ fecha(p.desde) }} – {{ fecha(p.hasta) }}
+{%- endmacro %}
+
+
+{% block content %}
+
+<section class="irpf">
+
+    <h1>IRPF. Informe anual</h1>
+
+    <form method="get" class="formulario-compacto no-imprimir">
+        <div class="form-fila">
+
+            <div class="form-field">
+                <label for="anio">Ejercicio:</label>
+
+                <input
+                    type="number"
+                    id="anio"
+                    name="anio"
+                    min="1"
+                    max="9999"
+                    value="{{ anio }}"
+                    class="campo-ejercicio"
+                    required
+                >
+            </div>
+
+            <div class="form-field">
+                <label for="inmueble_id">Inmueble:</label>
+
+                <select
+                    id="inmueble_id"
+                    name="inmueble_id"
+                    required
+                >
+                    <option value="">Seleccione...</option>
+
+                    {% for inmueble in inmuebles %}
+                        <option
+                            value="{{ inmueble.id }}"
+                            {% if seleccion == inmueble.id|string %}
+                                selected
+                            {% endif %}
+                        >
+                            {{ inmueble.referencia }}
+                            - {{ inmueble.descripcion }}
+                            {% if not inmueble.activo %}
+                                (inactivo)
+                            {% endif %}
+                        </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <button type="submit">Consultar</button>
+
+        </div>
+    </form>
+
+    {% if informe %}
+
+        {% set inmueble = informe.inmueble %}
+        {% set fiscal = informe.datos_fiscales %}
+        {% set resumen = informe.resumen %}
+
+        <header>
+            <h2>
+                {{ inmueble.referencia }}
+                — {{ inmueble.descripcion }}
+                — Ejercicio {{ informe.anio }}
+            </h2>
+
+            <p class="enlaces-acciones no-imprimir">
+                <a href="#resumen-irpf">Resumen IRPF</a>
+                <a href="#repartos-irpf">Repartos</a>
+                <a href="#detalle-irpf">Detalle por períodos</a>
+                <a href="#totales-control-irpf">Totales de control</a>
+            </p>
+        </header>
+
+        <h3>Datos del inmueble</h3>
+
+        <table class="irpf-tabla">
+            <tbody>
+                <tr>
+                    <th>Dirección</th>
+                    <td colspan="3">
+                        {{ inmueble.direccion }},
+                        {{ inmueble.codigo_postal or '' }}
+                        {{ inmueble.poblacion }}
+                        ({{ inmueble.provincia }})
+                    </td>
+                </tr>
+
+                <tr>
+                    <th>Referencia catastral</th>
+                    <td>{{ inmueble.ref_catastral or '—' }}</td>
+                    <th>Titularidad</th>
+                    <td>{{ porcentaje(inmueble.porcentaje_titular) }}</td>
+                </tr>
+
+                <tr>
+                    <th>Tipo de derecho</th>
+                    <td>
+                        {% if inmueble.tipo_derecho == 'USUFRUCTO' %}
+                            Usufructo
+                        {% else %}
+                            Plena propiedad
+                        {% endif %}
+                    </td>
+                    <th>Porcentaje del derecho</th>
+                    <td>{{ porcentaje(inmueble.porcentaje_derecho) }}</td>
+                </tr>
+
+                <tr>
+                    <th>Fecha de adquisición</th>
+                    <td>{{ fecha(inmueble.fecha_adquisicion) }}</td>
+                    <th>Tipo de adquisición</th>
+                    <td>{{ inmueble.tipo_adquisicion }}</td>
+                </tr>
+
+                <tr>
+                    <th>Importe de adquisición</th>
+                    <td>{{ importe(inmueble.importe_adquisicion) }}</td>
+                    <th>Gastos de adquisición</th>
+                    <td>{{ importe(inmueble.gastos_adquisicion) }}</td>
+                </tr>
+
+                <tr>
+                    <th>Valor catastral</th>
+                    <td>
+                        {{ importe(fiscal.valor_catastral if fiscal else none) }}
+                    </td>
+                    <th>Última revisión catastral</th>
+                    <td>
+                        {{ fiscal.anio_revision_catastral or '—' if fiscal else '—' }}
+                    </td>
+                </tr>
+
+                <tr>
+                    <th>Valor del suelo</th>
+                    <td>
+                        {{ importe(fiscal.valor_suelo if fiscal else none) }}
+                    </td>
+                    <th>Valor de construcción</th>
+                    <td>
+                        {{ importe(fiscal.valor_construccion if fiscal else none) }}
+                    </td>
+                </tr>
+            </tbody>
+        </table>
+
+        {% if inmueble.tipo == 'T' %}
+            <h3>Unidades del inmueble</h3>
+
+            <table class="irpf-tabla">
+                <thead>
+                    <tr>
+                        <th>Referencia</th>
+                        <th>Descripción</th>
+                        <th class="irpf-importe">Participación</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for unidad in inmueble.locales|sort(attribute='referencia') %}
+                        <tr>
+                            <td>{{ unidad.referencia }}</td>
+                            <td>{{ unidad.descripcion }}</td>
+                            <td class="irpf-importe">
+                                {{ porcentaje(unidad.participacion) }}
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        {% endif %}
+
+
+        <section id="resumen-irpf">
+
+            <h2>Resumen IRPF</h2>
+
+            {% if resumen.contratos %}
+
+                <div class="irpf-desplazamiento">
+                    <table class="irpf-tabla">
+                        <thead>
+                            <tr>
+                                <th>Concepto</th>
+
+                                {% for p in resumen.contratos %}
+                                    <th>{{ p.etiqueta }}</th>
+                                {% endfor %}
+
+                                <th class="irpf-importe">Total</th>
+                            </tr>
+                        </thead>
+
+                        <tbody>
+                            <tr>
+                                <th>NIF de los inquilinos</th>
+
+                                {% for p in resumen.contratos %}
+                                    <td>{{ p.nifs|join(', ') }}</td>
+                                {% endfor %}
+
+                                <td></td>
+                            </tr>
+
+                            <tr>
+                                <th>Inicio del contrato</th>
+
+                                {% for p in resumen.contratos %}
+                                    <td>{{ fecha(p.inicio_contrato) }}</td>
+                                {% endfor %}
+
+                                <td></td>
+                            </tr>
+
+                            <tr>
+                                <th>Fin del contrato</th>
+
+                                {% for p in resumen.contratos %}
+                                    <td>{{ fecha(p.fin_contrato) }}</td>
+                                {% endfor %}
+
+                                <td></td>
+                            </tr>
+
+                            <tr>
+                                <th>Período en el ejercicio</th>
+
+                                {% for p in resumen.contratos %}
+                                    <td>{{ intervalo(p) }}</td>
+                                {% endfor %}
+
+                                <td></td>
+                            </tr>
+
+                            <tr>
+                                <th>Días arrendado</th>
+
+                                {% for p in resumen.contratos %}
+                                    <td class="irpf-importe">{{ p.dias }}</td>
+                                {% endfor %}
+
+                                <td class="irpf-importe">
+                                    {% if inmueble.tipo != 'T' %}
+                                        {{ resumen.contratos|sum(attribute='dias') }}
+                                    {% else %}
+                                        —
+                                    {% endif %}
+                                </td>
+                            </tr>
+
+                            {% if inmueble.tipo == 'T' %}
+                                <tr>
+                                    <th>Participación</th>
+
+                                    {% for p in resumen.contratos %}
+                                        <td class="irpf-importe">
+                                            {{ porcentaje(p.unidad.participacion) }}
+                                        </td>
+                                    {% endfor %}
+
+                                    <td></td>
+                                </tr>
+                            {% endif %}
+
+                            {% for fila in resumen.filas %}
+                                <tr>
+                                    <th>{{ fila.concepto }}</th>
+
+                                    {% for valor in fila.importes %}
+                                        <td class="irpf-importe">
+                                            {{ importe(valor) }}
+                                        </td>
+                                    {% endfor %}
+
+                                    <th class="irpf-importe">
+                                        {{ importe(fila.total) }}
+                                    </th>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+
+            {% else %}
+                <p>No hay contratos en el ejercicio.</p>
+            {% endif %}
+
+            <h3>Desalquilado</h3>
+
+            {% if resumen.desalquilados %}
+
+                <table class="irpf-tabla">
+                    <thead>
+                        <tr>
+                            {% if inmueble.tipo == 'T' %}
+                                <th>Unidad</th>
+                                <th>Participación</th>
+                            {% endif %}
+                            <th>Período</th>
+                            <th class="irpf-importe">Días</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for p in resumen.desalquilados %}
+                            <tr>
+                                {% if inmueble.tipo == 'T' %}
+                                    <td>{{ p.unidad.referencia }}</td>
+                                    <td>{{ porcentaje(p.unidad.participacion) }}</td>
+                                {% endif %}
+                                <td>{{ intervalo(p) }}</td>
+                                <td class="irpf-importe">{{ p.dias }}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+
+                <p>
+                    <strong>
+                        {% if inmueble.tipo == 'T' %}
+                            Días equivalentes desalquilado:
+                        {% else %}
+                            Total días desalquilado:
+                        {% endif %}
+                    </strong>
+                    {{ resumen.dias_equivalentes_desalquilado|string|replace('.', ',') }}
+                </p>
+
+                <p>
+                    Porcentaje de imputación:
+                    {{ porcentaje(resumen.porcentaje_imputacion) }}
+                </p>
+
+                <p>
+                    <strong>Renta imputada:</strong>
+                    {{ importe(resumen.renta_imputada) }} €
+                </p>
+
+            {% else %}
+                <p>Sin períodos desalquilados.</p>
+            {% endif %}
+
+        </section>
+
+
+        <section id="repartos-irpf">
+
+            <h2>Repartos</h2>
+
+            {% for reparto in informe.repartos %}
+
+                <h3>{{ reparto.concepto }}</h3>
+
+                <p>
+                    Fecha: {{ fecha(reparto.fecha) }} ·
+                    Período: {{ intervalo(reparto) }} ·
+                    Importe original:
+                    <strong>{{ importe(reparto.importe_original) }} €</strong>
+                </p>
+
+                <table class="irpf-tabla">
+                    <thead>
+                        <tr>
+                            <th>Destino</th>
+                            <th>Período</th>
+                            <th class="irpf-importe">Días</th>
+
+                            {% if inmueble.tipo == 'T' %}
+                                <th class="irpf-importe">Participación</th>
+                            {% endif %}
+
+                            <th class="irpf-importe">Importe (€)</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+                        {% for imputacion in reparto.imputaciones %}
+                            {% set p = imputacion.periodo %}
+                            <tr>
+                                <td>{{ p.etiqueta }}</td>
+                                <td>{{ intervalo(p) }}</td>
+                                <td class="irpf-importe">{{ p.dias }}</td>
+
+                                {% if inmueble.tipo == 'T' %}
+                                    <td class="irpf-importe">
+                                        {{ porcentaje(p.unidad.participacion) }}
+                                    </td>
+                                {% endif %}
+
+                                <td class="irpf-importe">
+                                    {{ importe(imputacion.importe) }}
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+
+                    <tfoot>
+                        <tr>
+                            <th colspan="{{ 4 if inmueble.tipo == 'T' else 3 }}">
+                                Total repartido
+                            </th>
+                            <th class="irpf-importe">
+                                {{ importe(reparto.imputaciones|sum(attribute='importe')) }}
+                            </th>
+                        </tr>
+                    </tfoot>
+                </table>
+
+            {% else %}
+                <p>No hay gastos repartidos.</p>
+            {% endfor %}
+
+        </section>
+
+
+        <section id="detalle-irpf">
+
+            <h2>Detalle por períodos</h2>
+
+            {% for detalle in informe.detalle %}
+
+                {% set p = detalle.periodo %}
+
+                <article class="irpf-periodo">
+
+                    <h3>{{ p.etiqueta }}</h3>
+
+                    <p>
+                        {{ intervalo(p) }} ·
+                        {{ p.dias }} días
+                    </p>
+
+                    {% if not p.desalquilado %}
+
+                        <p>
+                            NIF: {{ p.nifs|join(', ') }}
+                        </p>
+
+                        <p>
+                            Inicio del contrato:
+                            {{ fecha(p.inicio_contrato) }}
+
+                            {% if p.fin_contrato %}
+                                · Fin del contrato:
+                                {{ fecha(p.fin_contrato) }}
+                            {% endif %}
+                        </p>
+
+                        <table class="irpf-tabla">
+                            <thead>
+                                <tr>
+                                    <th>Fecha</th>
+                                    <th>Categoría</th>
+                                    <th>Concepto</th>
+                                    <th class="irpf-importe">Ingresos (€)</th>
+                                    <th class="irpf-importe">Gastos (€)</th>
+
+                                    {% if resumen.mostrar_iva %}
+                                        <th class="irpf-importe">IVA (€)</th>
+                                    {% endif %}
+
+                                    {% if resumen.mostrar_retenciones %}
+                                        <th class="irpf-importe">Retención (€)</th>
+                                    {% endif %}
+                                </tr>
+                            </thead>
+
+                            <tbody>
+                                {% for linea in detalle.lineas %}
+                                    <tr>
+                                        <td>{{ fecha(linea.fecha) }}</td>
+                                        <td>{{ linea.categoria }}</td>
+                                        <td>{{ linea.concepto }}</td>
+
+                                        <td class="irpf-importe">
+                                            {% if linea.es_ingreso %}
+                                                {{ importe(linea.importe) }}
+                                            {% endif %}
+                                        </td>
+
+                                        <td class="irpf-importe">
+                                            {% if not linea.es_ingreso %}
+                                                {{ importe(linea.importe) }}
+                                            {% endif %}
+                                        </td>
+
+                                        {% if resumen.mostrar_iva %}
+                                            <td class="irpf-importe">
+                                                {% if linea.es_ingreso and linea.iva_importe %}
+                                                    {{ importe(linea.iva_importe) }}
+                                                {% endif %}
+                                            </td>
+                                        {% endif %}
+
+                                        {% if resumen.mostrar_retenciones %}
+                                            <td class="irpf-importe">
+                                                {% if linea.es_ingreso and linea.retencion_importe %}
+                                                    {{ importe(linea.retencion_importe) }}
+                                                {% endif %}
+                                            </td>
+                                        {% endif %}
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+
+                            <tfoot>
+                                <tr>
+                                    <th colspan="3">Total</th>
+
+                                    <th class="irpf-importe">
+                                        {{ importe(detalle.ingresos) }}
+                                    </th>
+
+                                    <th class="irpf-importe">
+                                        {{ importe(detalle.gastos) }}
+                                    </th>
+
+                                    {% if resumen.mostrar_iva %}
+                                        <th class="irpf-importe">
+                                            {{ importe(detalle.iva_repercutido) }}
+                                        </th>
+                                    {% endif %}
+
+                                    {% if resumen.mostrar_retenciones %}
+                                        <th class="irpf-importe">
+                                            {{ importe(detalle.retenciones) }}
+                                        </th>
+                                    {% endif %}
+                                </tr>
+                            </tfoot>
+                        </table>
+
+                    {% endif %}
+
+                </article>
+
+            {% endfor %}
+
+        </section>
+
+
+        <section id="totales-control-irpf">
+
+            <h2>Totales de control IRPF</h2>
+
+            <table class="irpf-tabla">
+                <thead>
+                    <tr>
+                        <th>Concepto</th>
+                        <th class="irpf-importe">Importe (€)</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                    <tr>
+                        <th>Renta inmobiliaria imputada</th>
+                        <td class="irpf-importe">
+                            {{ importe(resumen.renta_imputada) }}
+                        </td>
+                    </tr>
+
+                    <tr>
+                        <th>
+                            Rendimiento neto reducido del capital inmobiliario
+                        </th>
+                        <td class="irpf-importe">
+                            {{ importe(resumen.rendimiento_neto_reducido) }}
+                        </td>
+                    </tr>
+
+                    <tr>
+                        <th>Retenciones e ingresos a cuenta</th>
+                        <td class="irpf-importe">
+                            {{ importe(resumen.retenciones) }}
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+
+        </section>
+
+    {% endif %}
+
+    <p class="no-imprimir">
+        <a href="{{ url_for('informes.indice') }}">
+            Volver a informes
+        </a>
+    </p>
+
+</section>
+
+{% endblock %}

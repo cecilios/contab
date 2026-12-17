@@ -37,6 +37,9 @@ from contab.informes.irnr import (
     preparar_rentas_imputadas_irnr,
     preparar_otras_rentas_irnr,
 )
+from contab.informes.irpf import (
+    preparar_informe_irpf,
+)
 from contab.informes.detalle_ingresos_gastos import (
     preparar_detalle_ingresos_gastos,
 )
@@ -568,6 +571,89 @@ def irnr():
             declaraciones=declaraciones,
             otras_rentas=otras_rentas,
             importe_a_texto=importe_a_texto,
+            porcentaje_a_texto_entrada=porcentaje_a_texto_entrada,
+            database_name=get_database_name(),
+        )
+
+
+@bp.get("/irpf")
+def irpf():
+    """Consulta el informe anual de IRPF de un inmueble."""
+
+    anio_texto = request.args.get(
+        "anio",
+        str(date.today().year),
+    ).strip()
+
+    seleccion = request.args.get(
+        "inmueble_id",
+        "",
+    ).strip()
+
+    try:
+        anio = int(anio_texto)
+
+        if not 1 <= anio <= 9999:
+            raise ValueError
+
+    except ValueError:
+        return "Debe indicar un ejercicio válido.", 400
+
+    inmueble_id = None
+
+    if seleccion:
+        try:
+            inmueble_id = int(seleccion)
+
+            if inmueble_id <= 0:
+                raise ValueError
+
+        except ValueError:
+            return "Debe seleccionar un inmueble válido.", 400
+
+    session_factory = get_session_factory()
+
+    with session_factory() as session:
+        inmuebles = session.scalars(
+            select(Inmueble)
+            .where(Inmueble.inmueble_padre_id.is_(None))
+            .order_by(Inmueble.referencia)
+        ).all()
+
+        informe = None
+
+        if inmueble_id is not None:
+            inmueble = session.get(Inmueble, inmueble_id)
+
+            if inmueble is None:
+                return (
+                    "El inmueble seleccionado no existe.",
+                    404,
+                )
+
+            if inmueble.inmueble_padre_id is not None:
+                return (
+                    "Debe seleccionar el inmueble padre.",
+                    400,
+                )
+
+            informe = preparar_informe_irpf(
+                inmueble=inmueble,
+                anio=anio,
+            )
+
+        return render_template(
+            "informes/irpf.html",
+            inmuebles=inmuebles,
+            seleccion=(
+                str(inmueble_id)
+                if inmueble_id is not None
+                else ""
+            ),
+            anio=anio,
+            informe=informe,
+            importe_a_texto=importe_a_texto,
+            fecha_a_texto=fecha_a_texto,
             porcentaje_a_texto_entrada=porcentaje_a_texto_entrada,
             database_name=get_database_name(),
         )

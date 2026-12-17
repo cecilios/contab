@@ -424,6 +424,99 @@ def consulta_detalle_todos(monkeypatch):
     return client, identificadores
 
 
+@pytest.fixture
+def consulta_irpf():
+    """Prepara inmuebles independientes y subdivididos."""
+
+    app = _crear_app_test()
+
+    session_factory = app.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        # El usuario dispone de un piso independiente.
+        piso = _crear_inmueble_prueba(
+            referencia="IRPF-PISO",
+            tipo="P",
+            codigo_facturacion="IP",
+            descripcion="Piso alquilado",
+            direccion="Calle del Piso, 10",
+            poblacion="Madrid",
+            provincia="Madrid",
+            ref_catastral="1234567VK4713A0001AB",
+        )
+
+        # Conserva también un inmueble inactivo.
+        garaje = _crear_inmueble_prueba(
+            referencia="IRPF-GARAJE",
+            tipo="G",
+            codigo_facturacion="IG",
+            descripcion="Garaje antiguo",
+            direccion="Calle del Garaje, 20",
+            poblacion="Madrid",
+            provincia="Madrid",
+            activo=False,
+        )
+
+        # El usuario dispone de un inmueble subdividido.
+        padre = _crear_inmueble_prueba(
+            referencia="IRPF-PADRE",
+            tipo="T",
+            codigo_facturacion="IT",
+            descripcion="Inmueble subdividido",
+            direccion="Calle del Local, 30",
+            poblacion="Madrid",
+            provincia="Madrid",
+        )
+
+        session.add_all([piso, garaje, padre])
+        session.flush()
+
+        # El inmueble subdividido contiene dos locales.
+        hijos = []
+
+        for numero, participacion in (
+            (1, 4000),
+            (2, 6000),
+        ):
+            hijo = _crear_inmueble_prueba(
+                referencia=f"IRPF-HIJO-{numero}",
+                tipo="L",
+                codigo_facturacion=f"IH{numero}",
+                descripcion=f"Local {numero}",
+                direccion="Calle del Local, 30",
+                poblacion="Madrid",
+                provincia="Madrid",
+                inmueble_padre_id=padre.id,
+                participacion=participacion,
+                porcentaje_titular=None,
+                tipo_derecho=None,
+                porcentaje_derecho=None,
+                fecha_adquisicion=None,
+                tipo_adquisicion=None,
+                importe_adquisicion=None,
+                gastos_adquisicion=None,
+                fecha_transmision=None,
+            )
+
+            hijos.append(hijo)
+
+        session.add_all(hijos)
+        session.commit()
+
+        identificadores = {
+            inmueble.referencia: inmueble.id
+            for inmueble in [piso, garaje, padre, *hijos]
+        }
+
+    client = app.test_client()
+    client.post("/", data={"database": "test"})
+
+    return client, identificadores
+
+
+
 
 def test_indice_de_informes() -> None:
     """Comprueba que aparecen los informes vigentes."""
@@ -871,17 +964,19 @@ def test_indice_informes_enlaza_resumen_contratos():
     assert 'href="/contratos/resumen"' in response.text
 
 
+def test_indice_informes_enlaza_irpf():
+    """El informe anual de IRPF está disponible en Informes."""
 
-def test_indice_informes_enlaza_irnr():
     app = _crear_app_test()
     client = app.test_client()
-    client.post('/', data={'database': 'test'})
 
-    response = client.get('/informes/')
+    client.post("/", data={"database": "test"})
+
+    response = client.get("/informes/")
 
     assert response.status_code == 200
-    assert 'IRNR. Modelo 210' in response.text
-    assert 'href="/informes/irnr"' in response.text
+    assert "IRPF. Informe anual" in response.text
+    assert 'href="/informes/irpf"' in response.text
 
 
 def test_irnr_cabecera_y_valores_iniciales():
@@ -2989,4 +3084,468 @@ def test_detalle_xlsx_conserva_parametros_consultados(
     )
 
     assert libro.active["C3"].value == 0.964
+
+
+def test_irpf_pantalla_inicial():
+    """Muestra el formulario sin preparar todavía el informe."""
+
+    app = _crear_app_test()
+    client = app.test_client()
+
+    client.post("/", data={"database": "test"})
+
+    # El usuario accede al informe de IRPF.
+    response = client.get("/informes/irpf")
+
+    assert response.status_code == 200
+    assert response.mimetype == "text/html"
+
+    assert "IRPF. Informe anual" in response.text
+
+    # El ejercicio predeterminado es el actual.
+    assert 'name="anio"' in response.text
+    assert (
+        f'value="{date.today().year}"'
+        in response.text
+    )
+
+    # Todavía no hay ningún inmueble seleccionado.
+    assert 'name="inmueble_id"' in response.text
+    assert "Seleccione..." in response.text
+    assert "Consultar" in response.text
+
+    # El informe todavía no se ha generado.
+    assert 'id="resumen-irpf"' not in response.text
+    assert 'id="repartos-irpf"' not in response.text
+    assert 'id="detalle-irpf"' not in response.text
+
+    assert "Volver a informes" in response.text
+    assert 'href="/informes/"' in response.text
+
+
+def test_irpf_selector_inmuebles(consulta_irpf):
+    """Permite seleccionar únicamente inmuebles fiscales."""
+
+    client, identificadores = consulta_irpf
+
+    # El usuario accede al formulario de consulta.
+    response = client.get("/informes/irpf")
+
+    assert response.status_code == 200
+
+    selector = re.search(
+        r'<select\b[^>]*name="inmueble_id"[^>]*>'
+        r'(.*?)</select>',
+        response.text,
+        flags=re.DOTALL,
+    )
+
+    assert selector is not None
+
+    opciones = re.findall(
+        r'<option\b[^>]*value="([^"]*)"[^>]*>',
+        selector.group(1),
+    )
+
+    # Se incluyen los inmuebles independientes,
+    # también los inactivos, y el inmueble padre.
+    assert opciones == [
+        "",
+        str(identificadores["IRPF-GARAJE"]),
+        str(identificadores["IRPF-PADRE"]),
+        str(identificadores["IRPF-PISO"]),
+    ]
+
+
+@pytest.mark.parametrize(
+    "referencia",
+    [
+        "IRPF-PISO",
+        "IRPF-GARAJE",
+        "IRPF-PADRE",
+    ],
+)
+def test_irpf_muestra_informe(
+    consulta_irpf,
+    referencia,
+):
+    """Muestra las tres secciones del inmueble seleccionado."""
+
+    client, identificadores = consulta_irpf
+
+    # El usuario selecciona el inmueble y el ejercicio.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": 2025,
+            "inmueble_id": identificadores[referencia],
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.mimetype == "text/html"
+
+    assert referencia in response.text
+    assert 'value="2025"' in response.text
+
+    # El informe contiene las tres secciones previstas.
+    assert 'id="resumen-irpf"' in response.text
+    assert 'id="repartos-irpf"' in response.text
+    assert 'id="detalle-irpf"' in response.text
+
+    # Las secciones aparecen en el orden establecido.
+    assert (
+        response.text.index('id="resumen-irpf"')
+        < response.text.index('id="repartos-irpf"')
+        < response.text.index('id="detalle-irpf"')
+    )
+
+
+def test_irpf_muestra_datos_del_inmueble(
+    consulta_irpf,
+):
+    """Utiliza los datos identificativos reales del inmueble."""
+
+    client, identificadores = consulta_irpf
+
+    # El usuario consulta el informe de su piso.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": 2025,
+            "inmueble_id": identificadores["IRPF-PISO"],
+        },
+    )
+
+    assert response.status_code == 200
+
+    assert "Calle del Piso, 10" in response.text
+    assert "1234567VK4713A0001AB" in response.text
+
+
+@pytest.mark.parametrize(
+    "anio",
+    [
+        "",
+        "abc",
+        "0",
+        "-1",
+        "10000",
+    ],
+)
+def test_irpf_rechaza_ejercicio_invalido(anio):
+    """Rechaza ejercicios contables no válidos."""
+
+    app = _crear_app_test()
+    client = app.test_client()
+
+    client.post("/", data={"database": "test"})
+
+    response = client.get(
+        "/informes/irpf",
+        query_string={"anio": anio},
+    )
+
+    assert response.status_code == 400
+    assert (
+        "Debe indicar un ejercicio válido."
+        in response.text
+    )
+
+
+@pytest.mark.parametrize(
+    "inmueble_id",
+    [
+        "abc",
+        "0",
+        "-1",
+        "todos",
+    ],
+)
+def test_irpf_rechaza_inmueble_invalido(
+    inmueble_id,
+):
+    """Rechaza identificadores de inmueble no válidos."""
+
+    app = _crear_app_test()
+    client = app.test_client()
+
+    client.post("/", data={"database": "test"})
+
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": 2025,
+            "inmueble_id": inmueble_id,
+        },
+    )
+
+    assert response.status_code == 400
+    assert (
+        "Debe seleccionar un inmueble válido."
+        in response.text
+    )
+
+
+def test_irpf_rechaza_inmueble_inexistente():
+    """Rechaza la consulta de un inmueble inexistente."""
+
+    app = _crear_app_test()
+    client = app.test_client()
+
+    client.post("/", data={"database": "test"})
+
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": 2025,
+            "inmueble_id": 999999,
+        },
+    )
+
+    assert response.status_code == 404
+    assert (
+        "El inmueble seleccionado no existe."
+        in response.text
+    )
+
+
+def test_irpf_rechaza_consulta_inmueble_hijo(
+    consulta_irpf,
+):
+    """Un inmueble hijo debe declararse junto con su padre."""
+
+    client, identificadores = consulta_irpf
+
+    # Se intenta acceder directamente al informe de un hijo,
+    # aunque no aparezca en el selector de inmuebles.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": 2025,
+            "inmueble_id": identificadores["IRPF-HIJO-1"],
+        },
+    )
+
+    assert response.status_code == 400
+    assert (
+        "Debe seleccionar el inmueble padre."
+        in response.text
+    )
+
+
+@pytest.mark.parametrize(
+    ("referencia", "con_iva", "con_retenciones"),
+    [
+        ("IRPF-PISO", False, False),
+        ("IRPF-GARAJE", True, False),
+        ("IRPF-PADRE", True, True),
+    ],
+)
+def test_irpf_muestra_iva_y_retenciones(
+    consulta_irpf,
+    referencia: str,
+    con_iva: bool,
+    con_retenciones: bool,
+) -> None:
+    """Muestra únicamente la información fiscal necesaria."""
+
+    client, identificadores = consulta_irpf
+
+    # El usuario selecciona el inmueble y consulta
+    # su informe anual de IRPF.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": identificadores[referencia],
+        },
+    )
+
+    assert response.status_code == 200
+
+    html = response.text
+
+    # Se comprueban las filas del resumen fiscal.
+    resumen_html = html[
+        html.index('id="resumen-irpf"'):
+        html.index('id="repartos-irpf"')
+    ]
+
+    filas_resumen = _extraer_filas_detalle(
+        resumen_html
+    )
+
+    conceptos = [
+        fila[0]
+        for fila in filas_resumen
+        if fila
+    ]
+
+    assert ("IVA repercutido" in conceptos) == con_iva
+
+    assert (
+        "Retenciones" in conceptos
+    ) == con_retenciones
+
+    assert "Rendimiento neto reducido" in conceptos
+
+    assert (
+        "Reducción por arrendamiento de vivienda"
+        in conceptos
+    ) == (referencia == "IRPF-PISO")
+
+    # Se comprueban las columnas de todas las
+    # tablas de detalle de los contratos.
+    detalle_html = html[
+        html.index('id="detalle-irpf"'):
+    ]
+
+    filas_detalle = _extraer_filas_detalle(
+        detalle_html
+    )
+
+    cabeceras = [
+        fila
+        for fila in filas_detalle
+        if fila and fila[0] == "Fecha"
+    ]
+
+    assert cabeceras
+
+    for cabecera in cabeceras:
+        assert "Ingresos (€)" in cabecera
+        assert "Gastos (€)" in cabecera
+
+        assert ("IVA (€)" in cabecera) == con_iva
+
+        assert (
+            "Retención (€)" in cabecera
+        ) == con_retenciones
+
+
+@pytest.mark.parametrize(
+    "referencia",
+    [
+        "IRPF-PISO",
+        "IRPF-PADRE",
+    ],
+)
+def test_irpf_muestra_totales_de_control(
+    consulta_irpf,
+    referencia: str,
+) -> None:
+    """Los totales finales reproducen el resumen fiscal."""
+
+    client, identificadores = consulta_irpf
+
+    # El usuario solicita el informe de un inmueble.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": identificadores[referencia],
+        },
+    )
+
+    assert response.status_code == 200
+
+    html = response.text
+
+    posicion_resumen = html.index('id="resumen-irpf"')
+    posicion_repartos = html.index('id="repartos-irpf"')
+    posicion_detalle = html.index('id="detalle-irpf"')
+
+    # El usuario encuentra los totales de control
+    # después del detalle de todos los períodos.
+    assert 'id="totales-control-irpf"' in html
+
+    posicion_totales = html.index(
+        'id="totales-control-irpf"'
+    )
+
+    assert (
+        posicion_resumen
+        < posicion_repartos
+        < posicion_detalle
+        < posicion_totales
+    )
+
+    resumen_html = html[
+        posicion_resumen:posicion_repartos
+    ]
+
+    filas_resumen = {
+        fila[0]: fila
+        for fila in _extraer_filas_detalle(resumen_html)
+        if fila
+    }
+
+    totales_html = html[posicion_totales:]
+
+    filas_totales = [
+        fila
+        for fila in _extraer_filas_detalle(totales_html)
+        if fila and fila[0] != "Concepto"
+    ]
+
+    # Solo se incluyen los tres conceptos
+    # acordados para el contraste con Renta WEB.
+    assert [
+        fila[0] for fila in filas_totales
+    ] == [
+        "Renta inmobiliaria imputada",
+        "Rendimiento neto reducido del capital inmobiliario",
+        "Retenciones e ingresos a cuenta",
+    ]
+
+    assert all(
+        len(fila) == 2
+        for fila in filas_totales
+    )
+
+    totales = {
+        fila[0]: fila[1]
+        for fila in filas_totales
+    }
+
+    # El rendimiento reducido final coincide
+    # con la columna Total del resumen.
+    assert (
+        totales[
+            "Rendimiento neto reducido del capital inmobiliario"
+        ]
+        == filas_resumen["Rendimiento neto reducido"][-1]
+    )
+
+    # Las retenciones finales coinciden con el
+    # resumen o son cero si no hay retenciones.
+    retenciones_resumen = (
+        filas_resumen["Retenciones"][-1]
+        if "Retenciones" in filas_resumen
+        else "0,00"
+    )
+
+    assert (
+        totales["Retenciones e ingresos a cuenta"]
+        == retenciones_resumen
+    )
+
+    # La renta imputada coincide con la mostrada
+    # en el bloque de períodos desalquilados.
+    texto_resumen = " ".join(
+        re.sub(
+            r"<[^>]+>",
+            "",
+            resumen_html,
+        ).split()
+    )
+
+    assert (
+        "Renta imputada: "
+        + totales["Renta inmobiliaria imputada"]
+        + " €"
+        in texto_resumen
+    )
+
 
