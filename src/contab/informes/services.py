@@ -76,6 +76,50 @@ def importes_ingreso(
     )
 
 
+def destinos_apunte(
+    apunte: ApunteContable,
+) -> list[tuple[Inmueble, DistribucionApunte | None]] | None:
+    """Obtiene los destinos contables de un apunte.
+
+    Para un inmueble subdividido utiliza las distribuciones
+    persistidas, sin recalcularlas.
+
+    Devuelve None si las distribuciones no son coherentes.
+    """
+
+    inmueble = apunte.inmueble
+
+    if inmueble.tipo != "T":
+        return [(inmueble, None)]
+
+    distribuciones = apunte.distribuciones
+
+    if (
+        not distribuciones
+        or any(
+            distribucion.inmueble not in inmueble.locales
+            for distribucion in distribuciones
+        )
+        or any(
+            sum(
+                getattr(distribucion, campo)
+                for distribucion in distribuciones
+            ) != getattr(apunte, campo)
+            for campo in (
+                "base",
+                "iva_importe",
+                "retencion_importe",
+            )
+        )
+    ):
+        return None
+
+    return [
+        (distribucion.inmueble, distribucion)
+        for distribucion in distribuciones
+    ]
+
+
 def _base_propietario(
     apunte: ApunteContable,
 ) -> int:

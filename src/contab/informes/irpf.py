@@ -9,12 +9,18 @@ from contab.conciliacion.services import (
     ContratoNoIdentificableError,
     resolver_contrato_alquiler,
 )
+from contab.config import CategoriaContable
 from contab.fiscalidad import (
     calcular_renta_imputada,
     importe_correspondiente_titular,
     porcentaje_imputacion_irpf,
 )
-from contab.informes.services import importes_ingreso
+from contab.informes.gastos_irpf import preparar_gastos_ordinarios
+from contab.informes.services import (
+    _importe_firmado,
+    destinos_apunte,
+    importes_ingreso,
+)
 from contab.models import (
     ApunteContable,
     Contrato,
@@ -566,47 +572,20 @@ def _preparar_ingresos(
             )
             continue
 
-        # Utilizar los importes de las distribuciones
-        # persistidas para los alquileres del inmueble padre.
-        if apunte.inmueble.tipo == "T":
-            distribuciones = apunte.distribuciones
+        # Utilizar las distribuciones contables existentes.
+        destinos = destinos_apunte(apunte)
 
-            if (
-                not distribuciones
-                or any(
-                    distribucion.inmueble not in inmueble.locales
-                    for distribucion in distribuciones
+        if destinos is None:
+            ingresos_sin_asignar.append(
+                ingreso_complementario(
+                    apunte,
+                    apunte.inmueble,
+                    _linea_ingreso(apunte),
+                    "El apunte no dispone de una "
+                    "distribución completa y coherente.",
                 )
-                or any(
-                    sum(
-                        getattr(distribucion, campo)
-                        for distribucion in distribuciones
-                    ) != getattr(apunte, campo)
-                    for campo in (
-                        "base",
-                        "iva_importe",
-                        "retencion_importe",
-                    )
-                )
-            ):
-                ingresos_sin_asignar.append(
-                    ingreso_complementario(
-                        apunte,
-                        apunte.inmueble,
-                        _linea_ingreso(apunte),
-                        "El apunte no dispone de una "
-                        "distribución completa y coherente.",
-                    )
-                )
-                continue
-
-            destinos = [
-                (distribucion.inmueble, distribucion)
-                for distribucion in distribuciones
-            ]
-
-        else:
-            destinos = [(apunte.inmueble, None)]
+            )
+            continue
 
         # Asociar cada ingreso a su contrato.
         for unidad, distribucion in destinos:
@@ -641,6 +620,46 @@ def _preparar_ingresos(
         ingresos_por_contrato,
         ingresos_sin_asignar,
         rentas_comunidad,
+    )
+
+
+def _linea_gasto(
+    apunte: ApunteContable,
+    distribucion: DistribucionApunte | None,
+    categorias: dict[str, CategoriaContable],
+) -> LineaIRPF:
+    """Prepara una línea de gasto a partir de la contabilidad."""
+
+    categoria = categorias.get(apunte.categoria)
+
+    if categoria is None:
+        raise ValueError(
+            f"La categoría contable {apunte.categoria} "
+            f"del gasto '{apunte.concepto}' "
+            "no está definida en el plan contable."
+        )
+
+    if categoria.naturaleza != "GASTO":
+        raise ValueError(
+            f"La categoría contable {apunte.categoria} "
+            "no corresponde a un gasto."
+        )
+
+    origen = (
+        distribucion
+        if distribucion is not None
+        else apunte
+    )
+
+    return LineaIRPF(
+        fecha=apunte.fecha,
+        concepto=apunte.concepto,
+        categoria=categoria.nombre,
+        importe=_importe_firmado(
+            apunte,
+            origen.base,
+        ),
+        es_ingreso=False,
     )
 
 
@@ -694,6 +713,7 @@ def _preparar_detalle(
     periodos: list[PeriodoIRPF],
     repartos: list[RepartoIRPF],
     ingresos_por_contrato: dict[Contrato, list[LineaIRPF]],
+    gastos_por_contrato: dict[Contrato, list[LineaIRPF]],
 ) -> list[DetallePeriodoIRPF]:
     """Prepara los ingresos y gastos de cada contrato."""
 
@@ -712,14 +732,11 @@ def _preparar_detalle(
                 )
             )
 
-            # Gasto ordinario simulado.
-            lineas.append(
-                LineaIRPF(
-                    fecha=periodo.desde,
-                    concepto="Reparación menor",
-                    categoria="Reparación y conservación",
-                    importe=7500,
-                    es_ingreso=False,
+            # Incorporar los gastos ordinarios reales.
+            lineas.extend(
+                gastos_por_contrato.get(
+                    periodo.contrato,
+                    (),
                 )
             )
 
@@ -796,11 +813,14 @@ def _preparar_resumen(
         FilaResumenIRPF("Ingresos íntegros", ingresos)
     ]
 
-    for categoria in (
-        "Reparación y conservación",
-        "Tributos",
-        "Primas de seguros",
-    ):
+    categorias_gasto = sorted({
+        linea.categoria
+        for d in arrendados
+        for linea in d.lineas
+        if not linea.es_ingreso
+    })
+
+    for categoria in categorias_gasto:
         importes = [
             importe_titular(
                 sum(
@@ -1050,6 +1070,7 @@ def _preparar_renta_imputada(
 def preparar_informe_irpf(
     inmueble: Inmueble,
     anio: int,
+    categorias: dict[str, CategoriaContable] | None = None,
 ) -> InformeIRPF:
     """Prepara el contenido completo del informe anual."""
 
@@ -1086,12 +1107,32 @@ def preparar_informe_irpf(
         periodos,
     )
 
+    gastos_contables = preparar_gastos_ordinarios(
+        inmueble=inmueble,
+        anio=anio,
+        hoy=date.today(),
+        periodos=periodos,
+    )
+
+    gastos_por_contrato = {
+        contrato: [
+            _linea_gasto(
+                apunte,
+                distribucion,
+                categorias or {},
+            )
+            for apunte, distribucion in gastos
+        ]
+        for contrato, gastos in gastos_contables.items()
+    }
+
     repartos = _preparar_repartos(periodos, anio)
 
     detalle = _preparar_detalle(
         periodos,
         repartos,
         ingresos_por_contrato,
+        gastos_por_contrato,
     )
 
     resumen = _preparar_resumen(

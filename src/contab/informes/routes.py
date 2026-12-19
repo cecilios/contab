@@ -1,25 +1,29 @@
 """Define las rutas web para informes y exportaciones."""
 
 from datetime import date
-from io import BytesIO
+from decimal import (
+    Decimal,
+    InvalidOperation,
+    ROUND_HALF_UP,
+)
 from flask import (
     Blueprint,
     render_template,
     request,
     send_file,
 )
+from io import BytesIO
 from sqlalchemy import select
 from werkzeug.utils import secure_filename
-from decimal import (
-    Decimal,
-    InvalidOperation,
-    ROUND_HALF_UP,
-)
 
-from contab.config import cargar_categorias_contables
 from contab.calculos import (
     convertir_importe,
     tipo_cambio_inverso,
+)
+from contab.config import cargar_categorias_contables
+from contab.context import (
+    get_database_name,
+    get_session_factory,
 )
 from contab.formato import (
     fecha_a_texto,
@@ -27,10 +31,8 @@ from contab.formato import (
     porcentaje_a_texto_entrada,
     texto_a_tipo_cambio,
 )
-from contab.informes.xlsx import (
-    generar_xlsx_detalle_ingresos_gastos,
-    generar_xlsx_ingresos_gastos,
-    generar_xlsx_resumen_iva,
+from contab.informes.detalle_ingresos_gastos import (
+    preparar_detalle_ingresos_gastos,
 )
 from contab.informes.irnr import (
     preparar_rendimientos_irnr,
@@ -38,19 +40,16 @@ from contab.informes.irnr import (
     preparar_otras_rentas_irnr,
 )
 from contab.informes.irpf import (
-    PeriodosIRPFError,
     preparar_informe_irpf,
-)
-from contab.informes.detalle_ingresos_gastos import (
-    preparar_detalle_ingresos_gastos,
-)
-from contab.context import (
-    get_database_name,
-    get_session_factory,
 )
 from contab.informes.services import (
     preparar_ingresos_gastos_anuales,
     preparar_resumen_anual_iva,
+)
+from contab.informes.xlsx import (
+    generar_xlsx_detalle_ingresos_gastos,
+    generar_xlsx_ingresos_gastos,
+    generar_xlsx_resumen_iva,
 )
 from contab.models import (
     ApunteContable,
@@ -638,13 +637,16 @@ def irpf():
                     400,
                 )
 
+            categorias = cargar_categorias_contables()
+
             try:
                 informe = preparar_informe_irpf(
                     inmueble=inmueble,
                     anio=anio,
+                    categorias=categorias,
                 )
 
-            except PeriodosIRPFError as exc:
+            except ValueError as exc:
                 return (
                     str(exc),
                     400,

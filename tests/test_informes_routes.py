@@ -460,8 +460,13 @@ def _crear_contrato_prueba_irpf(
 
 
 @pytest.fixture
-def consulta_irpf():
+def consulta_irpf(monkeypatch):
     """Prepara inmuebles independientes y subdivididos."""
+
+    monkeypatch.setattr(
+        "contab.informes.routes.cargar_categorias_contables",
+        _crear_categorias_detalle,
+    )
 
     app = _crear_app_test()
 
@@ -4196,5 +4201,101 @@ def test_irpf_oculta_secciones_complementarias_vacias(
         'id="ingresos-sin-asignar-irpf"'
         not in response.text
     )
+
+
+def test_irpf_muestra_gastos_ordinarios_reales(
+    consulta_irpf,
+):
+    """Presenta los gastos contables y fiscales reales."""
+
+    client, identificadores = consulta_irpf
+
+    inmueble_id = identificadores["IRPF-PISO"]
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        inmueble.porcentaje_titular = 5000
+
+        # El usuario contabiliza una cuota de comunidad
+        # durante la vigencia del contrato.
+        session.add(
+            ApunteContable(
+                inmueble=inmueble,
+                fecha=date(2025, 3, 5),
+                naturaleza="GASTO",
+                categoria="GAS_COMUNIDAD",
+                concepto="Comunidad marzo de prueba",
+                periodo_desde=date(2025, 3, 1),
+                periodo_hasta=date(2025, 3, 31),
+                dia_hasta_incluido=True,
+                base=12000,
+                iva_importe=0,
+                retencion_importe=0,
+                total=12000,
+                tratamiento="CONTABILIZAR",
+            )
+        )
+
+        session.commit()
+
+    # El usuario consulta el informe anual.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+        },
+    )
+
+    assert response.status_code == 200
+
+    html = response.text
+
+    resumen_html = html[
+        html.index('id="resumen-irpf"'):
+        html.index('id="repartos-irpf"')
+    ]
+
+    filas_resumen = _extraer_filas_detalle(
+        resumen_html
+    )
+
+    # El resumen presenta el gasto correspondiente
+    # al 50 % de titularidad.
+    assert [
+        "Comunidad",
+        "60,00",
+        "60,00",
+    ] in filas_resumen
+
+    detalle_html = html[
+        html.index('id="detalle-irpf"'):
+        html.index('id="totales-control-irpf"')
+    ]
+
+    filas_detalle = _extraer_filas_detalle(
+        detalle_html
+    )
+
+    # El detalle conserva el importe completo
+    # registrado en la contabilidad.
+    assert any(
+        len(fila) >= 5
+        and fila[1] == "Comunidad"
+        and fila[2] == "Comunidad marzo de prueba"
+        and fila[4] == "120,00"
+        for fila in filas_detalle
+    )
+
+    # Ya no aparece el gasto ordinario simulado.
+    assert "Reparación menor" not in html
 
 
