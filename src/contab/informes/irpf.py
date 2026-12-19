@@ -5,13 +5,21 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from contab.calculos import redondear_division
+from contab.conciliacion.services import (
+    ContratoNoIdentificableError,
+    resolver_contrato_alquiler,
+)
 from contab.fiscalidad import (
     calcular_renta_imputada,
+    importe_correspondiente_titular,
     porcentaje_imputacion_irpf,
 )
+from contab.informes.services import importes_ingreso
 from contab.models import (
+    ApunteContable,
     Contrato,
     DatosFiscalesInmueble,
+    DistribucionApunte,
     Inmueble,
 )
 from contab.periodos import (
@@ -117,6 +125,17 @@ class LineaIRPF:
 
 
 @dataclass(frozen=True)
+class IngresoComplementarioIRPF:
+    """Ingreso que se presenta fuera del detalle de los contratos."""
+
+    unidad: Inmueble
+    linea: LineaIRPF
+    tercero_nombre: str = ""
+    tercero_nif: str = ""
+    motivo: str | None = None
+
+
+@dataclass(frozen=True)
 class DetallePeriodoIRPF:
     """Detalle de un período del ejercicio."""
 
@@ -200,7 +219,28 @@ class InformeIRPF:
     resumen: ResumenIRPF
     repartos: list[RepartoIRPF]
     detalle: list[DetallePeriodoIRPF]
+    ingresos_sin_asignar: list[IngresoComplementarioIRPF]
+    rentas_comunidad: list[IngresoComplementarioIRPF]
 
+    @property
+    def rentas_comunidad_titular(self) -> int:
+        return importe_correspondiente_titular(
+            sum(
+                ingreso.linea.importe
+                for ingreso in self.rentas_comunidad
+            ),
+            self.inmueble.porcentaje_titular,
+        )
+
+    @property
+    def retenciones_comunidad_titular(self) -> int:
+        return importe_correspondiente_titular(
+            sum(
+                ingreso.linea.retencion_importe
+                for ingreso in self.rentas_comunidad
+            ),
+            self.inmueble.porcentaje_titular,
+        )
 
 
 def _periodos_unidad(
@@ -327,6 +367,283 @@ def _determinar_periodos(
     )
 
 
+def _identificar_contrato_ingreso(
+    apunte: ApunteContable,
+    unidad: Inmueble,
+    contratos_facturas: dict[ApunteContable, set[Contrato]],
+    contratos_ejercicio: set[Contrato],
+) -> tuple[Contrato | None, str | None]:
+    """Identifica el contrato al que corresponde un alquiler."""
+
+    vinculados = set(
+        contratos_facturas.get(apunte, ())
+    )
+
+    vinculados.update(
+        movimiento.contrato
+        for movimiento in apunte.movimientos_previstos
+        if movimiento.contrato is not None
+    )
+
+    if len(vinculados) > 1:
+        return (
+            None,
+            "El apunte está vinculado a varios contratos.",
+        )
+
+    if vinculados:
+        contrato = next(iter(vinculados))
+
+    elif (
+        apunte.periodo_desde is not None
+        and apunte.periodo_hasta is not None
+    ):
+        hasta = apunte.periodo_hasta
+
+        if not apunte.dia_hasta_incluido:
+            hasta -= timedelta(days=1)
+
+        candidatos = [
+            contrato
+            for contrato, _, _ in intervalos_contratos(
+                unidad,
+                apunte.periodo_desde,
+                hasta,
+            )
+        ]
+
+        if len(candidatos) != 1:
+            return (
+                None,
+                "El período del apunte no identifica "
+                "un único contrato.",
+            )
+
+        contrato = candidatos[0]
+
+    else:
+        try:
+            contrato = resolver_contrato_alquiler(
+                apunte,
+                inmueble=unidad,
+            )
+
+        except ContratoNoIdentificableError as exc:
+            return None, str(exc)
+
+    if (
+        contrato.inmueble is not unidad
+        or contrato not in contratos_ejercicio
+    ):
+        return (
+            None,
+            "El contrato no corresponde a esta unidad "
+            "o no figura en el ejercicio.",
+        )
+
+    return contrato, None
+
+
+def _linea_ingreso(
+    apunte: ApunteContable,
+    distribucion: DistribucionApunte | None = None,
+) -> LineaIRPF:
+    """Prepara una línea de ingresos a partir de la contabilidad."""
+
+    base, iva, retencion = importes_ingreso(
+        apunte,
+        distribucion,
+    )
+
+    categoria = (
+        "Rentas de la comunidad"
+        if apunte.subcategoria == "RENTAS_COMUNIDAD"
+        else "Alquileres"
+    )
+
+    return LineaIRPF(
+        fecha=apunte.fecha,
+        concepto=apunte.concepto,
+        categoria=categoria,
+        importe=base,
+        es_ingreso=True,
+        iva_importe=iva,
+        retencion_importe=retencion,
+    )
+
+
+def _preparar_ingresos(
+    inmueble: Inmueble,
+    anio: int,
+    periodos: list[PeriodoIRPF],
+) -> tuple[
+    dict[Contrato, list[LineaIRPF]],
+    list[IngresoComplementarioIRPF],
+    list[IngresoComplementarioIRPF],
+]:
+    """Selecciona y clasifica los ingresos contables del ejercicio."""
+
+    ingresos_por_contrato = {}
+    ingresos_sin_asignar = []
+    rentas_comunidad = []
+
+    unidades = (
+        [inmueble, *inmueble.locales]
+        if inmueble.tipo == "T"
+        else [inmueble]
+    )
+
+    contratos_ejercicio = {
+        periodo.contrato
+        for periodo in periodos
+        if periodo.contrato is not None
+    }
+
+    # Identificar los contratos vinculados mediante facturas.
+    contratos_facturas = {}
+
+    for unidad in unidades:
+        for contrato in unidad.contratos:
+            for factura in contrato.facturas:
+                if (
+                    factura.estado == "EMITIDA"
+                    and factura.apunte_contable is not None
+                ):
+                    contratos_facturas.setdefault(
+                        factura.apunte_contable,
+                        set(),
+                    ).add(contrato)
+
+    # Seleccionar los ingresos registrados en el ejercicio.
+    hoy = date.today()
+
+    apuntes = sorted(
+        (
+            apunte
+            for unidad in unidades
+            for apunte in unidad.apuntes_contables
+            if apunte.fecha.year == anio
+            and apunte.fecha <= hoy
+            and apunte.naturaleza == "INGRESO"
+            and apunte.categoria == "ING_INGRESOS"
+            and apunte.subcategoria in (
+                "ALQUILERES",
+                "RENTAS_COMUNIDAD",
+            )
+            and apunte.tratamiento == "CONTABILIZAR"
+        ),
+        key=lambda apunte: (
+            apunte.fecha,
+            apunte.id or 0,
+        ),
+    )
+
+    def ingreso_complementario(
+        apunte,
+        unidad,
+        linea,
+        motivo=None,
+    ):
+        return IngresoComplementarioIRPF(
+            unidad=unidad,
+            linea=linea,
+            tercero_nombre=apunte.tercero_nombre or "",
+            tercero_nif=apunte.tercero_nif or "",
+            motivo=motivo,
+        )
+
+    for apunte in apuntes:
+
+        # Las rentas atribuidas por comunidades se presentan
+        # separadamente de los alquileres.
+        if apunte.subcategoria == "RENTAS_COMUNIDAD":
+            rentas_comunidad.append(
+                ingreso_complementario(
+                    apunte,
+                    apunte.inmueble,
+                    _linea_ingreso(apunte),
+                )
+            )
+            continue
+
+        # Utilizar los importes de las distribuciones
+        # persistidas para los alquileres del inmueble padre.
+        if apunte.inmueble.tipo == "T":
+            distribuciones = apunte.distribuciones
+
+            if (
+                not distribuciones
+                or any(
+                    distribucion.inmueble not in inmueble.locales
+                    for distribucion in distribuciones
+                )
+                or any(
+                    sum(
+                        getattr(distribucion, campo)
+                        for distribucion in distribuciones
+                    ) != getattr(apunte, campo)
+                    for campo in (
+                        "base",
+                        "iva_importe",
+                        "retencion_importe",
+                    )
+                )
+            ):
+                ingresos_sin_asignar.append(
+                    ingreso_complementario(
+                        apunte,
+                        apunte.inmueble,
+                        _linea_ingreso(apunte),
+                        "El apunte no dispone de una "
+                        "distribución completa y coherente.",
+                    )
+                )
+                continue
+
+            destinos = [
+                (distribucion.inmueble, distribucion)
+                for distribucion in distribuciones
+            ]
+
+        else:
+            destinos = [(apunte.inmueble, None)]
+
+        # Asociar cada ingreso a su contrato.
+        for unidad, distribucion in destinos:
+            linea = _linea_ingreso(
+                apunte,
+                distribucion,
+            )
+
+            contrato, motivo = _identificar_contrato_ingreso(
+                apunte,
+                unidad,
+                contratos_facturas,
+                contratos_ejercicio,
+            )
+
+            if contrato is None:
+                ingresos_sin_asignar.append(
+                    ingreso_complementario(
+                        apunte,
+                        unidad,
+                        linea,
+                        motivo,
+                    )
+                )
+            else:
+                ingresos_por_contrato.setdefault(
+                    contrato,
+                    [],
+                ).append(linea)
+
+    return (
+        ingresos_por_contrato,
+        ingresos_sin_asignar,
+        rentas_comunidad,
+    )
+
+
 def _preparar_repartos(
     periodos: list[PeriodoIRPF],
     anio: int,
@@ -376,6 +693,7 @@ def _preparar_repartos(
 def _preparar_detalle(
     periodos: list[PeriodoIRPF],
     repartos: list[RepartoIRPF],
+    ingresos_por_contrato: dict[Contrato, list[LineaIRPF]],
 ) -> list[DetallePeriodoIRPF]:
     """Prepara los ingresos y gastos de cada contrato."""
 
@@ -386,47 +704,24 @@ def _preparar_detalle(
 
         if not periodo.desalquilado:
 
-            # Importes de alquiler, IVA y retenciones
-            # simulados para diseñar el informe.
-            importe_alquiler = periodo.dias * 3000
-
-            iva = (
-                redondear_division(
-                    importe_alquiler * 21,
-                    100,
+            # Incorporar los ingresos reales del contrato.
+            lineas.extend(
+                ingresos_por_contrato.get(
+                    periodo.contrato,
+                    (),
                 )
-                if periodo.unidad.tipo in ("L", "G")
-                else 0
             )
 
-            retencion = (
-                redondear_division(
-                    importe_alquiler * 19,
-                    100,
-                )
-                if periodo.unidad.tipo == "L"
-                else 0
-            )
-
-            # Apuntes ordinarios simulados.
-            lineas.extend([
-                LineaIRPF(
-                    fecha=periodo.desde,
-                    concepto="Ingresos por alquiler",
-                    categoria="Alquileres",
-                    importe=importe_alquiler,
-                    es_ingreso=True,
-                    iva_importe=iva,
-                    retencion_importe=retencion,
-                ),
+            # Gasto ordinario simulado.
+            lineas.append(
                 LineaIRPF(
                     fecha=periodo.desde,
                     concepto="Reparación menor",
                     categoria="Reparación y conservación",
                     importe=7500,
                     es_ingreso=False,
-                ),
-            ])
+                )
+            )
 
             # Incorporar la parte correspondiente de
             # los apuntes que han sido repartidos.
@@ -474,10 +769,28 @@ def _preparar_resumen(
         if d.periodo.desalquilado
     ]
 
-    ingresos = [d.ingresos for d in arrendados]
-    gastos = [d.gastos for d in arrendados]
-    iva = [d.iva_repercutido for d in arrendados]
-    retenciones = [d.retenciones for d in arrendados]
+    def importe_titular(importe: int) -> int:
+        return importe_correspondiente_titular(
+            importe,
+            inmueble.porcentaje_titular,
+        )
+
+    ingresos = [
+        importe_titular(d.ingresos)
+        for d in arrendados
+    ]
+
+    gastos = [0] * len(arrendados)
+
+    iva = [
+        importe_titular(d.iva_repercutido)
+        for d in arrendados
+    ]
+
+    retenciones = [
+        importe_titular(d.retenciones)
+        for d in arrendados
+    ]
 
     filas = [
         FilaResumenIRPF("Ingresos íntegros", ingresos)
@@ -489,12 +802,14 @@ def _preparar_resumen(
         "Primas de seguros",
     ):
         importes = [
-            sum(
-                linea.importe
-                for linea in d.lineas
-                if (
-                    not linea.es_ingreso
-                    and linea.categoria == categoria
+            importe_titular(
+                sum(
+                    linea.importe
+                    for linea in d.lineas
+                    if (
+                        not linea.es_ingreso
+                        and linea.categoria == categoria
+                    )
                 )
             )
             for d in arrendados
@@ -503,6 +818,14 @@ def _preparar_resumen(
         filas.append(
             FilaResumenIRPF(categoria, importes)
         )
+
+        gastos = [
+            acumulado + importe
+            for acumulado, importe in zip(
+                gastos,
+                importes,
+            )
+        ]
 
     filas.append(
         FilaResumenIRPF(
@@ -513,7 +836,7 @@ def _preparar_resumen(
 
     # Amortización simulada.
     amortizaciones = [
-        d.periodo.dias * 300
+        importe_titular(d.periodo.dias * 300)
         for d in arrendados
     ]
 
@@ -752,8 +1075,25 @@ def preparar_informe_irpf(
     )
 
     periodos = _determinar_periodos(inmueble, anio)
+
+    (
+        ingresos_por_contrato,
+        ingresos_sin_asignar,
+        rentas_comunidad,
+    ) = _preparar_ingresos(
+        inmueble,
+        anio,
+        periodos,
+    )
+
     repartos = _preparar_repartos(periodos, anio)
-    detalle = _preparar_detalle(periodos, repartos)
+
+    detalle = _preparar_detalle(
+        periodos,
+        repartos,
+        ingresos_por_contrato,
+    )
+
     resumen = _preparar_resumen(
         inmueble,
         anio,
@@ -771,4 +1111,6 @@ def preparar_informe_irpf(
         resumen=resumen,
         repartos=repartos,
         detalle=detalle,
+        ingresos_sin_asignar=ingresos_sin_asignar,
+        rentas_comunidad=rentas_comunidad,
     )

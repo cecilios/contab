@@ -12,12 +12,17 @@ from contab.informes.irpf import (
     preparar_informe_irpf,
 )
 from contab.models import (
+    ApunteContable,
     Contrato,
     ContratoInquilino,
     DatosFiscalesInmueble,
+    DistribucionApunte,
+    Factura,
     Inmueble,
     Inquilino,
+    MovimientoPrevisto,
 )
+
 
 
 
@@ -85,6 +90,78 @@ def _crear_contrato(
     unidad.contratos.append(contrato)
 
     return contrato
+
+
+def _crear_ingreso(
+    inmueble: Inmueble,
+    fecha: date,
+    base: int,
+    *,
+    iva: int = 0,
+    retencion: int = 0,
+    concepto: str = "Alquiler de prueba",
+    subcategoria: str = "ALQUILERES",
+    negativo: bool = False,
+    **datos,
+) -> ApunteContable:
+    """Construye un apunte de ingreso para las pruebas."""
+
+    apunte = ApunteContable(
+        fecha=fecha,
+        naturaleza="INGRESO",
+        categoria="ING_INGRESOS",
+        subcategoria=subcategoria,
+        concepto=concepto,
+        base=base,
+        iva_importe=iva,
+        retencion_importe=retencion,
+        total=base + iva - retencion,
+        importe_negativo=negativo,
+        tratamiento="CONTABILIZAR",
+        **datos,
+    )
+
+    inmueble.apuntes_contables.append(apunte)
+
+    return apunte
+
+
+def _vincular_ingreso(
+    apunte: ApunteContable,
+    contrato: Contrato,
+    estado: str = "PENDIENTE",
+) -> None:
+    """Vincula un ingreso con un contrato mediante un previsto."""
+
+    apunte.movimientos_previstos.append(
+        MovimientoPrevisto(
+            contrato=contrato,
+            estado=estado,
+        )
+    )
+
+
+def _distribuir_ingreso(
+    apunte: ApunteContable,
+    local: Inmueble,
+    participacion: int,
+    base: int,
+    *,
+    iva: int = 0,
+    retencion: int = 0,
+) -> None:
+    """Incorpora una distribución contable ya realizada."""
+
+    apunte.distribuciones.append(
+        DistribucionApunte(
+            inmueble=local,
+            participacion=participacion,
+            base=base,
+            iva_importe=iva,
+            retencion_importe=retencion,
+            total=base + iva - retencion,
+        )
+    )
 
 
 def _crear_datos_fiscales(
@@ -227,10 +304,23 @@ def test_irpf_coherencia_resumen_y_detalle(
     )
 
     for unidad in unidades:
-        _crear_contrato(
+        contrato = _crear_contrato(
             unidad,
             date(2025, 2, 1),
             date(2025, 12, 31),
+        )
+
+        ingreso = _crear_ingreso(
+            unidad,
+            date(2025, 2, 1),
+            1200000,
+            iva=252000 if con_iva else 0,
+            retencion=228000 if con_retenciones else 0,
+        )
+
+        _vincular_ingreso(
+            ingreso,
+            contrato,
         )
 
     # Se prepara el informe del inmueble solicitado.
@@ -1229,5 +1319,673 @@ def test_irpf_renta_imputada_cero(situacion):
 
     assert resumen.renta_imputada == 0
     assert resumen.aviso_renta_imputada is None
+
+
+def test_irpf_ingresos_reales_y_signo():
+    """Utiliza los importes contabilizados con su signo."""
+
+    inmueble = _crear_inmueble("L")
+
+    contrato = _crear_contrato(
+        inmueble,
+        date(2024, 1, 1),
+    )
+
+    # El usuario contabiliza dos alquileres,
+    # uno cobrado y otro pendiente de cobro.
+    ingreso1 = _crear_ingreso(
+        inmueble,
+        date(2025, 1, 1),
+        100000,
+        iva=21000,
+        retencion=19000,
+        concepto="Alquiler enero",
+    )
+
+    _vincular_ingreso(
+        ingreso1,
+        contrato,
+        estado="CONCILIADO",
+    )
+
+    ingreso2 = _crear_ingreso(
+        inmueble,
+        date(2025, 2, 1),
+        150000,
+        iva=31500,
+        retencion=28500,
+        concepto="Alquiler febrero",
+    )
+
+    _vincular_ingreso(
+        ingreso2,
+        contrato,
+    )
+
+    # Se contabiliza una rectificación negativa.
+    rectificacion = _crear_ingreso(
+        inmueble,
+        date(2025, 3, 1),
+        25000,
+        iva=5250,
+        retencion=4750,
+        concepto="Rectificación alquiler",
+        negativo=True,
+    )
+
+    _vincular_ingreso(
+        rectificacion,
+        contrato,
+    )
+
+    # Se registran ingresos que no corresponden
+    # al ejercicio o a los alquileres.
+    _crear_ingreso(
+        inmueble,
+        date(2024, 12, 1),
+        90000,
+    )
+
+    _crear_ingreso(
+        inmueble,
+        date(2026, 1, 1),
+        90000,
+    )
+
+    _crear_ingreso(
+        inmueble,
+        date(2025, 4, 1),
+        50000,
+        subcategoria="OTRO_INGRESO",
+    )
+
+    # El usuario consulta el informe de 2025.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    detalle = informe.detalle[0]
+
+    assert [
+        (
+            linea.concepto,
+            linea.importe,
+            linea.iva_importe,
+            linea.retencion_importe,
+        )
+        for linea in detalle.lineas
+        if linea.es_ingreso
+    ] == [
+        ("Alquiler enero", 100000, 21000, 19000),
+        ("Alquiler febrero", 150000, 31500, 28500),
+        ("Rectificación alquiler", -25000, -5250, -4750),
+    ]
+
+    assert detalle.ingresos == 225000
+    assert detalle.iva_repercutido == 47250
+    assert detalle.retenciones == 42750
+
+    filas = {
+        fila.concepto: fila
+        for fila in informe.resumen.filas
+    }
+
+    assert filas["Ingresos íntegros"].total == 225000
+    assert filas["IVA repercutido"].total == 47250
+    assert filas["Retenciones"].total == 42750
+    assert informe.resumen.retenciones == 42750
+
+    assert informe.ingresos_sin_asignar == []
+
+
+@pytest.mark.parametrize(
+    "origen_vinculacion",
+    [
+        "factura",
+        "movimiento_previsto",
+        "periodo",
+        "fecha",
+    ],
+)
+def test_irpf_identifica_contrato_del_ingreso(
+    origen_vinculacion,
+):
+    """Identifica el contrato utilizando la información disponible."""
+
+    inmueble = _crear_inmueble("L")
+
+    # Durante el ejercicio se suceden dos contratos.
+    primero = _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+        date(2025, 6, 30),
+    )
+
+    segundo = _crear_contrato(
+        inmueble,
+        date(2025, 7, 1),
+    )
+
+    datos = {}
+
+    if origen_vinculacion == "periodo":
+        datos = {
+            "periodo_desde": date(2025, 6, 1),
+            "periodo_hasta": date(2025, 7, 1),
+            "dia_hasta_incluido": False,
+        }
+
+    # El usuario dispone de un ingreso contabilizado
+    # en julio, con distinta información de vinculación.
+    apunte = _crear_ingreso(
+        inmueble,
+        date(2025, 7, 15),
+        100000,
+        **datos,
+    )
+
+    if origen_vinculacion == "factura":
+        primero.facturas.append(
+            Factura(
+                apunte_contable=apunte,
+                estado="EMITIDA",
+            )
+        )
+
+    elif origen_vinculacion == "movimiento_previsto":
+        _vincular_ingreso(
+            apunte,
+            primero,
+        )
+
+    # El usuario consulta el informe anual.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    contrato_esperado = (
+        segundo
+        if origen_vinculacion == "fecha"
+        else primero
+    )
+
+    assert [
+        (
+            detalle.periodo.contrato,
+            detalle.ingresos,
+        )
+        for detalle in informe.detalle
+    ] == [
+        (
+            primero,
+            100000 if contrato_esperado is primero else 0,
+        ),
+        (
+            segundo,
+            100000 if contrato_esperado is segundo else 0,
+        ),
+    ]
+
+    assert informe.ingresos_sin_asignar == []
+
+
+def test_irpf_ingreso_facturado_no_duplicado():
+    """No duplica un ingreso con dos vías de vinculación."""
+
+    inmueble = _crear_inmueble("L")
+
+    contrato = _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+    )
+
+    # La facturación genera una factura, un apunte
+    # contable y su correspondiente cobro previsto.
+    apunte = _crear_ingreso(
+        inmueble,
+        date(2025, 1, 1),
+        120000,
+        iva=25200,
+        retencion=22800,
+    )
+
+    contrato.facturas.append(
+        Factura(
+            apunte_contable=apunte,
+            estado="EMITIDA",
+        )
+    )
+
+    _vincular_ingreso(
+        apunte,
+        contrato,
+    )
+
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    detalle = informe.detalle[0]
+
+    assert len([
+        linea
+        for linea in detalle.lineas
+        if linea.es_ingreso
+    ]) == 1
+
+    assert detalle.ingresos == 120000
+    assert detalle.iva_repercutido == 25200
+    assert detalle.retenciones == 22800
+    assert informe.ingresos_sin_asignar == []
+
+
+@pytest.mark.parametrize(
+    "situacion",
+    [
+        "sin_contrato_vigente",
+        "periodo_ambiguo",
+        "vinculaciones_distintas",
+    ],
+)
+def test_irpf_ingreso_sin_asignacion(situacion):
+    """Conserva los ingresos cuya asignación no es inequívoca."""
+
+    inmueble = _crear_inmueble("P")
+
+    primero = _crear_contrato(
+        inmueble,
+        date(2025, 2, 1),
+        date(2025, 6, 30),
+    )
+
+    segundo = _crear_contrato(
+        inmueble,
+        date(2025, 7, 1),
+    )
+
+    # Se registra un ingreso cuya asignación
+    # contractual presenta una dificultad.
+    if situacion == "sin_contrato_vigente":
+        apunte = _crear_ingreso(
+            inmueble,
+            date(2025, 1, 15),
+            75000,
+        )
+
+    elif situacion == "periodo_ambiguo":
+        apunte = _crear_ingreso(
+            inmueble,
+            date(2025, 6, 1),
+            75000,
+            periodo_desde=date(2025, 6, 1),
+            periodo_hasta=date(2025, 7, 31),
+            dia_hasta_incluido=True,
+        )
+
+    else:
+        apunte = _crear_ingreso(
+            inmueble,
+            date(2025, 6, 1),
+            75000,
+        )
+
+        primero.facturas.append(
+            Factura(
+                apunte_contable=apunte,
+                estado="EMITIDA",
+            )
+        )
+
+        _vincular_ingreso(
+            apunte,
+            segundo,
+        )
+
+    # El usuario consulta el informe.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    assert sum(
+        detalle.ingresos
+        for detalle in informe.detalle
+    ) == 0
+
+    # El ingreso no desaparece del informe:
+    # queda pendiente de asignación.
+    assert len(informe.ingresos_sin_asignar) == 1
+
+    pendiente = informe.ingresos_sin_asignar[0]
+
+    assert pendiente.unidad is inmueble
+    assert pendiente.linea.importe == 75000
+    assert pendiente.motivo
+
+    filas = {
+        fila.concepto: fila
+        for fila in informe.resumen.filas
+    }
+
+    assert filas["Ingresos íntegros"].total == 0
+
+
+def test_irpf_contrato_sin_ingresos_contabilizados():
+    """No genera ingresos que no existen en la contabilidad."""
+
+    inmueble = _crear_inmueble("L")
+
+    _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+    )
+
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    detalle = informe.detalle[0]
+
+    assert detalle.ingresos == 0
+    assert detalle.iva_repercutido == 0
+    assert detalle.retenciones == 0
+
+    assert not any(
+        linea.es_ingreso
+        for linea in detalle.lineas
+    )
+
+    assert not informe.resumen.mostrar_iva
+    assert not informe.resumen.mostrar_retenciones
+
+    assert informe.ingresos_sin_asignar == []
+
+
+def test_irpf_importes_correspondientes_titularidad():
+    """Aplica la titularidad únicamente en el resumen fiscal."""
+
+    inmueble = _crear_inmueble("L")
+
+    inmueble.tipo_derecho = "USUFRUCTO"
+    inmueble.porcentaje_titular = 5000
+    inmueble.porcentaje_derecho = 3000
+
+    _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+    )
+
+    # El usuario contabiliza dos alquileres
+    # por los importes completos del inmueble.
+    for mes in (1, 2):
+        _crear_ingreso(
+            inmueble,
+            date(2025, mes, 1),
+            100001,
+            iva=21001,
+            retencion=19001,
+        )
+
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    detalle = informe.detalle[0]
+
+    # El detalle conserva los importes contables.
+    assert detalle.ingresos == 200002
+    assert detalle.iva_repercutido == 42002
+    assert detalle.retenciones == 38002
+
+    filas = {
+        fila.concepto: fila
+        for fila in informe.resumen.filas
+    }
+
+    # El resumen aplica el 50 % al total,
+    # sin utilizar la valoración del usufructo.
+    assert filas["Ingresos íntegros"].total == 100001
+    assert filas["IVA repercutido"].total == 21001
+    assert filas["Retenciones"].total == 19001
+
+    assert (
+        informe.resumen.retenciones
+        == 19001
+    )
+
+    # También se aplica la titularidad a los gastos
+    # que todavía son simulados.
+    gastos = filas[
+        "Total gastos contabilizados"
+    ].total
+
+    assert gastos == (detalle.gastos + 1) // 2
+
+    amortizacion = filas["Amortización"].total
+
+    assert (
+        filas["Rendimiento neto antes de reducciones"].total
+        == 100001 - gastos - amortizacion
+    )
+
+
+def test_irpf_ingresos_inmueble_subdividido():
+    """Utiliza las distribuciones sin volver a repartirlas."""
+
+    inmueble = _crear_inmueble("T")
+    inmueble.porcentaje_titular = 5000
+
+    local1, local2 = inmueble.locales
+
+    for local in inmueble.locales:
+        _crear_contrato(
+            local,
+            date(2025, 1, 1),
+        )
+
+    # Cada local tiene sus propios alquileres.
+    _crear_ingreso(
+        local1,
+        date(2025, 1, 1),
+        80000,
+    )
+
+    _crear_ingreso(
+        local2,
+        date(2025, 1, 1),
+        120000,
+    )
+
+    # Existe además un ingreso común ya distribuido
+    # contablemente entre ambos locales.
+    ingreso_comun = _crear_ingreso(
+        inmueble,
+        date(2025, 2, 1),
+        100000,
+        iva=21000,
+        retencion=19000,
+    )
+
+    _distribuir_ingreso(
+        ingreso_comun,
+        local1,
+        3000,
+        30000,
+        iva=6300,
+        retencion=5700,
+    )
+
+    _distribuir_ingreso(
+        ingreso_comun,
+        local2,
+        7000,
+        70000,
+        iva=14700,
+        retencion=13300,
+    )
+
+    # El usuario consulta el inmueble completo.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    assert [
+        (
+            detalle.periodo.unidad.referencia,
+            detalle.ingresos,
+            detalle.iva_repercutido,
+            detalle.retenciones,
+        )
+        for detalle in informe.detalle
+    ] == [
+        ("LOCAL-1", 110000, 6300, 5700),
+        ("LOCAL-2", 190000, 14700, 13300),
+    ]
+
+    filas = {
+        fila.concepto: fila
+        for fila in informe.resumen.filas
+    }
+
+    assert filas["Ingresos íntegros"].importes == [
+        55000,
+        95000,
+    ]
+
+    assert filas["IVA repercutido"].importes == [
+        3150,
+        7350,
+    ]
+
+    assert filas["Retenciones"].importes == [
+        2850,
+        6650,
+    ]
+
+    assert filas["Ingresos íntegros"].total == 150000
+    assert informe.resumen.retenciones == 9500
+    assert informe.ingresos_sin_asignar == []
+
+
+def test_irpf_rentas_comunidad_separadas():
+    """No mezcla las rentas atribuidas con los alquileres."""
+
+    inmueble = _crear_inmueble("P")
+    inmueble.porcentaje_titular = 5000
+
+    _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+    )
+
+    # El usuario contabiliza un alquiler ordinario.
+    _crear_ingreso(
+        inmueble,
+        date(2025, 1, 1),
+        120000,
+    )
+
+    # Registra también rentas atribuidas
+    # por su comunidad de propietarios.
+    _crear_ingreso(
+        inmueble,
+        date(2025, 12, 1),
+        40000,
+        retencion=7600,
+        concepto="Rentas de la comunidad",
+        subcategoria="RENTAS_COMUNIDAD",
+        tercero_nombre="Comunidad de propietarios",
+        tercero_nif="NIF-COMUNIDAD",
+    )
+
+    # Existen rentas atribuidas de otro ejercicio.
+    _crear_ingreso(
+        inmueble,
+        date(2024, 12, 1),
+        90000,
+        subcategoria="RENTAS_COMUNIDAD",
+    )
+
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    filas = {
+        fila.concepto: fila
+        for fila in informe.resumen.filas
+    }
+
+    # Las rentas atribuidas no forman parte
+    # de los ingresos ni retenciones del contrato.
+    assert filas["Ingresos íntegros"].total == 60000
+    assert informe.resumen.retenciones == 0
+    assert informe.detalle[0].ingresos == 120000
+
+    assert informe.ingresos_sin_asignar == []
+
+    # Las rentas atribuidas se conservan
+    # en su sección independiente.
+    assert len(informe.rentas_comunidad) == 1
+
+    renta = informe.rentas_comunidad[0]
+
+    assert renta.linea.importe == 40000
+    assert renta.linea.retencion_importe == 7600
+    assert renta.tercero_nombre == "Comunidad de propietarios"
+    assert renta.tercero_nif == "NIF-COMUNIDAD"
+
+    assert informe.rentas_comunidad_titular == 20000
+    assert informe.retenciones_comunidad_titular == 3800
+
+
+def test_irpf_ingresos_ejercicio_en_curso(monkeypatch):
+    """No incorpora apuntes con fecha posterior a la consulta."""
+
+    class FechaPrueba(date):
+
+        @classmethod
+        def today(cls):
+            return cls(2025, 7, 15)
+
+    monkeypatch.setattr(
+        "contab.informes.irpf.date",
+        FechaPrueba,
+    )
+
+    inmueble = _crear_inmueble("P")
+
+    _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+    )
+
+    # El usuario ha contabilizado un ingreso
+    # en julio y otro con fecha futura.
+    _crear_ingreso(
+        inmueble,
+        date(2025, 7, 1),
+        100000,
+    )
+
+    _crear_ingreso(
+        inmueble,
+        date(2025, 8, 1),
+        100000,
+    )
+
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    assert informe.detalle[0].ingresos == 100000
+    assert informe.ingresos_sin_asignar == []
 
 

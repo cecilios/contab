@@ -560,6 +560,38 @@ def consulta_irpf():
 
             session.add(contrato)
 
+            # El usuario ha contabilizado los ingresos
+            # correspondientes a este contrato.
+            base = 1200000
+
+            iva = (
+                252000
+                if unidad.tipo in ("L", "G")
+                else 0
+            )
+
+            retencion = (
+                228000
+                if unidad.tipo == "L"
+                else 0
+            )
+
+            apunte = ApunteContable(
+                inmueble=unidad,
+                fecha=date(2025, 2, 1),
+                naturaleza="INGRESO",
+                categoria="ING_INGRESOS",
+                subcategoria="ALQUILERES",
+                concepto="Alquiler de prueba",
+                base=base,
+                iva_importe=iva,
+                retencion_importe=retencion,
+                total=base + iva - retencion,
+                tratamiento="CONTABILIZAR",
+            )
+
+            session.add(apunte)
+
         session.commit()
 
         identificadores = {
@@ -3995,5 +4027,174 @@ def test_irpf_muestra_renta_imputada_pendiente(
         "Renta inmobiliaria imputada",
         "—",
     ] in filas
+
+
+def test_irpf_muestra_ingresos_reales_y_complementarios(
+    consulta_irpf,
+):
+    """Diferencia los importes contables y fiscales."""
+
+    client, identificadores = consulta_irpf
+
+    inmueble_id = identificadores["IRPF-PISO"]
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        inmueble.porcentaje_titular = 5000
+
+        # El usuario registra las rentas atribuidas
+        # por una comunidad de propietarios.
+        session.add(
+            ApunteContable(
+                inmueble=inmueble,
+                fecha=date(2025, 12, 1),
+                naturaleza="INGRESO",
+                categoria="ING_INGRESOS",
+                subcategoria="RENTAS_COMUNIDAD",
+                concepto="Rentas de la comunidad",
+                base=100000,
+                iva_importe=0,
+                retencion_importe=19000,
+                total=81000,
+                tratamiento="CONTABILIZAR",
+                tercero_nombre="Comunidad de propietarios",
+                tercero_nif="NIF-COMUNIDAD",
+            )
+        )
+
+        # Existe un ingreso sin contrato identificable.
+        session.add(
+            ApunteContable(
+                inmueble=inmueble,
+                fecha=date(2025, 1, 15),
+                naturaleza="INGRESO",
+                categoria="ING_INGRESOS",
+                subcategoria="ALQUILERES",
+                concepto="Alquiler sin asignación",
+                base=75000,
+                iva_importe=0,
+                retencion_importe=0,
+                total=75000,
+                tratamiento="CONTABILIZAR",
+            )
+        )
+
+        session.commit()
+
+    # El usuario consulta el informe anual.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+        },
+    )
+
+    assert response.status_code == 200
+
+    html = response.text
+
+    resumen_html = html[
+        html.index('id="resumen-irpf"'):
+        html.index('id="repartos-irpf"')
+    ]
+
+    filas_resumen = _extraer_filas_detalle(
+        resumen_html
+    )
+
+    # El resumen muestra los importes
+    # correspondientes al 50 % de titularidad.
+    assert [
+        "Ingresos íntegros",
+        "6.000,00",
+        "6.000,00",
+    ] in filas_resumen
+
+    # El detalle conserva el importe completo
+    # del apunte registrado en contabilidad.
+    detalle_html = html[
+        html.index('id="detalle-irpf"'):
+        html.index('id="totales-control-irpf"')
+    ]
+
+    filas_detalle = _extraer_filas_detalle(
+        detalle_html
+    )
+
+    assert any(
+        len(fila) >= 4
+        and fila[2] == "Alquiler de prueba"
+        and fila[3] == "12.000,00"
+        for fila in filas_detalle
+    )
+
+    # Las rentas atribuidas se muestran aparte.
+    comunidad_html = html.split(
+        'id="rentas-comunidad-irpf"',
+        1,
+    )[1].split("</section>", 1)[0]
+
+    assert "NIF-COMUNIDAD" in comunidad_html
+    assert "Rentas de la comunidad" in comunidad_html
+    assert "500,00" in comunidad_html
+    assert "95,00" in comunidad_html
+
+    # El usuario puede localizar el ingreso
+    # pendiente de asignación.
+    pendientes_html = html.split(
+        'id="ingresos-sin-asignar-irpf"',
+        1,
+    )[1].split("</section>", 1)[0]
+
+    assert "Alquiler sin asignación" in pendientes_html
+    assert "750,00" in pendientes_html
+
+    # Las retenciones de la comunidad no se
+    # incorporan a los totales de los alquileres.
+    totales_html = html[
+        html.index('id="totales-control-irpf"'):
+    ]
+
+    assert [
+        "Retenciones e ingresos a cuenta",
+        "0,00",
+    ] in _extraer_filas_detalle(totales_html)
+
+
+def test_irpf_oculta_secciones_complementarias_vacias(
+    consulta_irpf,
+):
+    """No muestra secciones que no aportan información."""
+
+    client, identificadores = consulta_irpf
+
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": identificadores["IRPF-PISO"],
+        },
+    )
+
+    assert response.status_code == 200
+
+    assert (
+        'id="rentas-comunidad-irpf"'
+        not in response.text
+    )
+
+    assert (
+        'id="ingresos-sin-asignar-irpf"'
+        not in response.text
+    )
 
 

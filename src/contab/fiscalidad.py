@@ -62,3 +62,22 @@ def calcular_renta_imputada(
         * porcentaje_titular,
         dias_anio * 10000**3,
     )
+
+
+def importe_correspondiente_titular(
+    importe: int,
+    porcentaje_titular: int,
+) -> int:
+    """Calcula el importe atribuible al titular de un derecho.
+
+    Redondea al céntimo más próximo, alejándose de cero
+    en los casos de empate.
+    """
+
+    resultado = redondear_division(
+        abs(importe) * porcentaje_titular,
+        10000,
+    )
+
+    return -resultado if importe < 0 else resultado
+

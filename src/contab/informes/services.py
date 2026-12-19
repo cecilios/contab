@@ -53,6 +53,29 @@ def _base_no_repercutida(
     return base - base_repercutida - base_pendiente
 
 
+def importes_ingreso(
+    apunte: ApunteContable,
+    distribucion: DistribucionApunte | None = None,
+) -> tuple[int, int, int]:
+    """Devuelve la base, el IVA y la retención con su signo.
+
+    Si existe una distribución, devuelve los importes
+    atribuidos al inmueble de dicha distribución.
+    """
+
+    origen = (
+        distribucion
+        if distribucion is not None
+        else apunte
+    )
+
+    return (
+        _importe_firmado(apunte, origen.base),
+        _importe_firmado(apunte, origen.iva_importe),
+        _importe_firmado(apunte, origen.retencion_importe),
+    )
+
+
 def _base_propietario(
     apunte: ApunteContable,
 ) -> int:
@@ -232,36 +255,14 @@ def preparar_ingresos_gastos_anuales(
             inmueble=inmueble,
         )
 
-        importe_base = (
-            distribucion.base
-            if distribucion is not None
-            else apunte.base
-        )
-
-        importe_iva = (
-            distribucion.iva_importe
-            if distribucion is not None
-            else apunte.iva_importe
-        )
-
-        importe_retencion = (
-            distribucion.retencion_importe
-            if distribucion is not None
-            else apunte.retencion_importe
-        )
-
         importes = importes_vacios()
 
         if apunte.naturaleza == "INGRESO":
-            importes["ingresos"] = _importe_firmado(
-                apunte, importe_base
-            )
-            importes["iva"] = _importe_firmado(
-                apunte, importe_iva
-            )
-            importes["retencion"] = _importe_firmado(
-                apunte, importe_retencion
-            )
+            (
+                importes["ingresos"],
+                importes["iva"],
+                importes["retencion"],
+            ) = importes_ingreso(apunte, distribucion)
 
         else:
             if apunte.categoria not in importes["gastos"]:

@@ -22,6 +22,71 @@
     {{ fecha(p.desde) }} – {{ fecha(p.hasta) }}
 {%- endmacro %}
 
+{% macro tabla_ingresos_complementarios(ingresos, mostrar_motivo=false) %}
+
+    {% set mostrar_iva = ingresos|selectattr('linea.iva_importe')|list %}
+
+    <table class="irpf-tabla">
+        <thead>
+            <tr>
+                <th>Fecha</th>
+                <th>Unidad</th>
+                <th>Concepto</th>
+                <th>Tercero</th>
+                <th class="irpf-importe">Ingresos (€)</th>
+
+                {% if mostrar_iva %}
+                    <th class="irpf-importe">IVA (€)</th>
+                {% endif %}
+
+                <th class="irpf-importe">Retención (€)</th>
+
+                {% if mostrar_motivo %}
+                    <th>Motivo</th>
+                {% endif %}
+            </tr>
+        </thead>
+
+        <tbody>
+            {% for ingreso in ingresos %}
+                {% set linea = ingreso.linea %}
+
+                <tr>
+                    <td>{{ fecha(linea.fecha) }}</td>
+                    <td>{{ ingreso.unidad.referencia }}</td>
+                    <td>{{ linea.concepto }}</td>
+
+                    <td>
+                        {{ ingreso.tercero_nombre }}
+
+                        {% if ingreso.tercero_nif %}
+                            ({{ ingreso.tercero_nif }})
+                        {% endif %}
+                    </td>
+
+                    <td class="irpf-importe">
+                        {{ importe(linea.importe) }}
+                    </td>
+
+                    {% if mostrar_iva %}
+                        <td class="irpf-importe">
+                            {{ importe(linea.iva_importe) }}
+                        </td>
+                    {% endif %}
+
+                    <td class="irpf-importe">
+                        {{ importe(linea.retencion_importe) }}
+                    </td>
+
+                    {% if mostrar_motivo %}
+                        <td>{{ ingreso.motivo }}</td>
+                    {% endif %}
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
+{% endmacro %}
 
 {% block content %}
 
@@ -220,6 +285,11 @@
         <section id="resumen-irpf">
 
             <h2>Resumen IRPF</h2>
+
+            <p>
+                Importes correspondientes a la titularidad del usuario
+                ({{ porcentaje(inmueble.porcentaje_titular) }}).
+            </p>
 
             {% if resumen.contratos %}
 
@@ -474,6 +544,10 @@
 
             <h2>Detalle por períodos</h2>
 
+            <p>
+                Importes contables antes de aplicar la titularidad.
+            </p>
+
             {% for detalle in informe.detalle %}
 
                 {% set p = detalle.periodo %}
@@ -594,6 +668,67 @@
             {% endfor %}
 
         </section>
+
+        {% if informe.ingresos_sin_asignar %}
+
+            <section id="ingresos-sin-asignar-irpf">
+
+                <h2>Ingresos por alquiler sin asignar</h2>
+
+                <p>
+                    Ingresos contables que no se han podido
+                    asociar a un contrato y que no están
+                    incluidos en el resumen IRPF.
+                </p>
+
+                {{ tabla_ingresos_complementarios(
+                    informe.ingresos_sin_asignar,
+                    mostrar_motivo=true
+                ) }}
+
+            </section>
+
+        {% endif %}
+
+
+        {% if informe.rentas_comunidad %}
+
+            <section id="rentas-comunidad-irpf">
+
+                <h2>Rentas atribuidas por comunidades</h2>
+
+                <p>
+                    Importes contables no incluidos en
+                    los rendimientos por alquiler.
+                </p>
+
+                {{ tabla_ingresos_complementarios(
+                    informe.rentas_comunidad
+                ) }}
+
+                <h3>Importes correspondientes a la titularidad</h3>
+
+                <table class="irpf-tabla">
+                    <tbody>
+                        <tr>
+                            <th>Ingresos atribuidos</th>
+                            <td class="irpf-importe">
+                                {{ importe(informe.rentas_comunidad_titular) }}
+                            </td>
+                        </tr>
+
+                        <tr>
+                            <th>Retenciones atribuidas</th>
+                            <td class="irpf-importe">
+                                {{ importe(informe.retenciones_comunidad_titular) }}
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+
+            </section>
+
+        {% endif %}
 
 
         <section id="totales-control-irpf">
