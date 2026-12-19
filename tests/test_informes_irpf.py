@@ -87,6 +87,49 @@ def _crear_contrato(
     return contrato
 
 
+def _crear_datos_fiscales(
+    inmueble: Inmueble,
+    anio: int,
+    *,
+    valor_catastral: int = 12000000,
+    revision: int | None = 2018,
+) -> DatosFiscalesInmueble:
+    """Incorpora los datos fiscales de un ejercicio."""
+
+    valor_suelo = valor_catastral // 3
+
+    datos = DatosFiscalesInmueble(
+        ejercicio=anio,
+        valor_catastral=valor_catastral,
+        valor_suelo=valor_suelo,
+        valor_construccion=(
+            valor_catastral - valor_suelo
+        ),
+        anio_revision_catastral=revision,
+        amortizacion_aplicada=0,
+    )
+
+    inmueble.datos_fiscales.append(datos)
+
+    return datos
+
+
+@pytest.fixture
+def fecha_irpf_2027(monkeypatch):
+    """Permite consultar ejercicios completos hasta 2027."""
+
+    class FechaPrueba(date):
+
+        @classmethod
+        def today(cls):
+            return cls(2027, 12, 31)
+
+    monkeypatch.setattr(
+        "contab.informes.irpf.date",
+        FechaPrueba,
+    )
+
+
 
 
 def test_irpf_detalle_acumula_iva_y_retenciones() -> None:
@@ -842,5 +885,349 @@ def test_irpf_rechaza_contratos_solapados():
             inmueble=inmueble,
             anio=2025,
         )
+
+
+@pytest.mark.parametrize(
+    ("anio", "revision", "porcentaje"),
+    [
+        (2015, 2005, 110),
+        (2015, 2004, 200),
+        (2022, 2012, 110),
+        (2022, 2011, 200),
+        (2023, 2012, 110),
+        (2024, 2012, 110),
+        (2025, 2012, 110),
+        (2025, 2011, 200),
+        (2025, 2025, 110),
+        (2026, 2012, 110),
+        (2026, 2011, 200),
+    ],
+)
+def test_irpf_porcentaje_imputacion_segun_ejercicio(
+    fecha_irpf_2027,
+    anio,
+    revision,
+    porcentaje,
+):
+    """Aplica el porcentaje correspondiente a cada ejercicio."""
+
+    inmueble = _crear_inmueble("P")
+    inmueble.fecha_adquisicion = date(2010, 1, 1)
+
+    _crear_datos_fiscales(
+        inmueble,
+        anio,
+        revision=revision,
+    )
+
+    # El usuario consulta un inmueble que ha
+    # permanecido desalquilado todo el ejercicio.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=anio,
+    )
+
+    resumen = informe.resumen
+
+    assert resumen.porcentaje_imputacion == porcentaje
+
+    assert resumen.renta_imputada == (
+        132000 if porcentaje == 110 else 240000
+    )
+
+    assert resumen.aviso_renta_imputada is None
+
+
+@pytest.mark.parametrize(
+    (
+        "anio",
+        "tipo_derecho",
+        "porcentaje_titular",
+        "porcentaje_derecho",
+        "renta_esperada",
+    ),
+    [
+        (
+            2025,
+            "PLENA_PROPIEDAD",
+            10000,
+            10000,
+            11211,
+        ),
+        (
+            2024,
+            "PLENA_PROPIEDAD",
+            5000,
+            10000,
+            5590,
+        ),
+        (
+            2025,
+            "USUFRUCTO",
+            5000,
+            3000,
+            5605,
+        ),
+    ],
+)
+def test_irpf_renta_imputada_dias_y_titularidad(
+    anio,
+    tipo_derecho,
+    porcentaje_titular,
+    porcentaje_derecho,
+    renta_esperada,
+):
+    """Prorratea por los días vacantes y la titularidad."""
+
+    inmueble = _crear_inmueble("P")
+
+    inmueble.tipo_derecho = tipo_derecho
+    inmueble.porcentaje_titular = porcentaje_titular
+    inmueble.porcentaje_derecho = porcentaje_derecho
+
+    _crear_datos_fiscales(
+        inmueble,
+        anio,
+    )
+
+    # El inmueble permanece desalquilado durante
+    # enero y se alquila el resto del ejercicio.
+    _crear_contrato(
+        inmueble,
+        date(anio, 2, 1),
+    )
+
+    # El usuario consulta el informe anual.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=anio,
+    )
+
+    resumen = informe.resumen
+
+    assert resumen.dias_equivalentes_desalquilado == 31
+    assert resumen.porcentaje_imputacion == 110
+    assert resumen.renta_imputada == renta_esperada
+    assert resumen.aviso_renta_imputada is None
+
+
+def test_irpf_renta_imputada_titularidad_parcial():
+    """Solo imputa los días vacantes de titularidad."""
+
+    inmueble = _crear_inmueble("P")
+
+    # El usuario adquiere el inmueble en marzo
+    # y lo transmite en octubre.
+    inmueble.fecha_adquisicion = date(2025, 3, 1)
+    inmueble.fecha_transmision = date(2025, 10, 1)
+
+    _crear_datos_fiscales(
+        inmueble,
+        2025,
+    )
+
+    # El inmueble se alquila desde mayo.
+    _crear_contrato(
+        inmueble,
+        date(2025, 5, 1),
+    )
+
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    resumen = informe.resumen
+
+    assert resumen.dias_equivalentes_desalquilado == 61
+    assert resumen.porcentaje_imputacion == 110
+    assert resumen.renta_imputada == 22060
+    assert resumen.aviso_renta_imputada is None
+
+
+def test_irpf_renta_imputada_inmueble_subdividido():
+    """Aplica la superficie vacante y la titularidad una sola vez."""
+
+    inmueble = _crear_inmueble("T")
+    inmueble.porcentaje_titular = 5000
+
+    _crear_datos_fiscales(
+        inmueble,
+        2025,
+    )
+
+    local1, local2 = inmueble.locales
+
+    # El primer local está alquilado todo el año.
+    _crear_contrato(
+        local1,
+        date(2025, 1, 1),
+    )
+
+    # El segundo local permanece desalquilado
+    # durante los primeros 31 días.
+    _crear_contrato(
+        local2,
+        date(2025, 2, 1),
+    )
+
+    # El usuario consulta el inmueble completo.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    resumen = informe.resumen
+
+    assert (
+        resumen.dias_equivalentes_desalquilado
+        == Decimal("18.6")
+    )
+
+    assert resumen.porcentaje_imputacion == 110
+    assert resumen.renta_imputada == 3363
+    assert resumen.aviso_renta_imputada is None
+
+
+@pytest.mark.parametrize(
+    ("valor_catastral", "revision"),
+    [
+        (None, 2018),
+        (0, 2018),
+        (12000000, None),
+        (12000000, 2026),
+    ],
+)
+def test_irpf_renta_imputada_pendiente(
+    valor_catastral,
+    revision,
+):
+    """No calcula una renta imputada con datos insuficientes."""
+
+    inmueble = _crear_inmueble("P")
+
+    # Existen datos fiscales de otro ejercicio
+    # que no deben sustituir a los de 2025.
+    _crear_datos_fiscales(
+        inmueble,
+        2024,
+    )
+
+    if valor_catastral is not None:
+        _crear_datos_fiscales(
+            inmueble,
+            2025,
+            valor_catastral=valor_catastral,
+            revision=revision,
+        )
+
+    # El usuario consulta el ejercicio 2025.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    resumen = informe.resumen
+
+    # Los períodos se conocen, aunque no sea
+    # posible calcular su renta imputada.
+    assert resumen.dias_equivalentes_desalquilado == 365
+
+    assert resumen.renta_imputada is None
+    assert resumen.aviso_renta_imputada
+
+
+def test_irpf_renta_imputada_participaciones_incorrectas():
+    """Impide calcular la renta con superficies incoherentes."""
+
+    inmueble = _crear_inmueble("T")
+
+    # Las participaciones de los locales suman
+    # únicamente el 90 % de la superficie.
+    inmueble.locales[1].participacion = 5000
+
+    _crear_datos_fiscales(
+        inmueble,
+        2025,
+    )
+
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    resumen = informe.resumen
+
+    assert resumen.renta_imputada is None
+    assert resumen.aviso_renta_imputada
+
+
+@pytest.mark.parametrize(
+    "anio",
+    [2014, 2027],
+)
+def test_irpf_renta_imputada_ejercicio_no_implementado(
+    fecha_irpf_2027,
+    anio,
+):
+    """No aplica la normativa fiscal de otros ejercicios."""
+
+    inmueble = _crear_inmueble("P")
+    inmueble.fecha_adquisicion = date(2010, 1, 1)
+
+    _crear_datos_fiscales(
+        inmueble,
+        anio,
+        revision=2012,
+    )
+
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=anio,
+    )
+
+    resumen = informe.resumen
+
+    assert resumen.porcentaje_imputacion is None
+    assert resumen.renta_imputada is None
+    assert resumen.aviso_renta_imputada
+
+
+@pytest.mark.parametrize(
+    "situacion",
+    [
+        "arrendado",
+        "sin_titularidad",
+        "titularidad_cero",
+    ],
+)
+def test_irpf_renta_imputada_cero(situacion):
+    """Distingue la ausencia de renta de un cálculo pendiente."""
+
+    inmueble = _crear_inmueble("P")
+
+    if situacion == "arrendado":
+        _crear_contrato(
+            inmueble,
+            date(2025, 1, 1),
+        )
+
+    elif situacion == "sin_titularidad":
+        inmueble.fecha_adquisicion = date(2026, 1, 1)
+
+    else:
+        inmueble.porcentaje_titular = 0
+
+    # El usuario consulta el informe sin haber
+    # registrado todavía los datos catastrales.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    resumen = informe.resumen
+
+    assert resumen.renta_imputada == 0
+    assert resumen.aviso_renta_imputada is None
 
 

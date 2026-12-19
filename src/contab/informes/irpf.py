@@ -5,6 +5,10 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from contab.calculos import redondear_division
+from contab.fiscalidad import (
+    calcular_renta_imputada,
+    porcentaje_imputacion_irpf,
+)
 from contab.models import (
     Contrato,
     DatosFiscalesInmueble,
@@ -172,8 +176,9 @@ class ResumenIRPF:
     filas: list[FilaResumenIRPF]
     desalquilados: list[PeriodoIRPF]
     dias_equivalentes_desalquilado: Decimal
-    porcentaje_imputacion: int
-    renta_imputada: int
+    porcentaje_imputacion: int | None
+    renta_imputada: int | None
+    aviso_renta_imputada: str | None
     rendimiento_neto_reducido: int
     retenciones: int
     mostrar_iva: bool
@@ -452,6 +457,9 @@ def _preparar_detalle(
 
 
 def _preparar_resumen(
+    inmueble: Inmueble,
+    anio: int,
+    datos_fiscales: DatosFiscalesInmueble | None,
     detalle: list[DetallePeriodoIRPF],
 ) -> ResumenIRPF:
     """Agrupa los importes necesarios para el resumen fiscal."""
@@ -606,6 +614,15 @@ def _preparar_resumen(
         for p in desalquilados
     )
 
+    porcentaje, renta_imputada, aviso = (
+        _preparar_renta_imputada(
+            inmueble,
+            anio,
+            datos_fiscales,
+            dias_ponderados,
+        )
+    )
+
     return ResumenIRPF(
         contratos=[d.periodo for d in arrendados],
         filas=filas,
@@ -613,9 +630,9 @@ def _preparar_resumen(
         dias_equivalentes_desalquilado=(
             Decimal(dias_ponderados) / 10000
         ),
-        porcentaje_imputacion=110,
-        # Renta imputada simulada.
-        renta_imputada=3500 if desalquilados else 0,
+        porcentaje_imputacion=porcentaje,
+        renta_imputada=renta_imputada,
+        aviso_renta_imputada=aviso,
         rendimiento_neto_reducido=sum(
             rendimientos_reducidos
         ),
@@ -623,6 +640,88 @@ def _preparar_resumen(
         mostrar_iva=mostrar_iva,
         mostrar_retenciones=mostrar_retenciones,
     )
+
+
+def _preparar_renta_imputada(
+    inmueble: Inmueble,
+    anio: int,
+    datos_fiscales: DatosFiscalesInmueble | None,
+    dias_ponderados: int,
+) -> tuple[int | None, int | None, str | None]:
+    """Prepara el porcentaje, importe y aviso de la renta imputada."""
+
+    # Una titularidad del 0 % no genera renta imputada.
+    if inmueble.porcentaje_titular == 0:
+        return None, 0, None
+
+    # Comprobar la integridad de las participaciones
+    # de los locales de un inmueble subdividido.
+    if inmueble.tipo == "T":
+        participacion_total = sum(
+            local.participacion
+            for local in inmueble.locales
+        )
+
+        if participacion_total != 10000:
+            titularidad = periodo_titularidad(
+                inmueble,
+                date(anio, 1, 1),
+                min(
+                    date(anio, 12, 31),
+                    date.today(),
+                ),
+            )
+
+            if titularidad is not None:
+                return (
+                    None,
+                    None,
+                    "Las participaciones de los locales "
+                    "no suman el 100 %.",
+                )
+
+    # Si no existen días desalquilados, no es
+    # necesario disponer de los datos catastrales.
+    if dias_ponderados == 0:
+        return None, 0, None
+
+    if datos_fiscales is None:
+        return (
+            None,
+            None,
+            "Faltan los datos fiscales del ejercicio.",
+        )
+
+    if datos_fiscales.valor_catastral <= 0:
+        return (
+            None,
+            None,
+            "Falta un valor catastral positivo "
+            "para el ejercicio.",
+        )
+
+    try:
+        porcentaje = porcentaje_imputacion_irpf(
+            anio,
+            datos_fiscales.anio_revision_catastral,
+        )
+
+    except ValueError as exc:
+        return None, None, str(exc)
+
+    dias_anio = (
+        date(anio, 12, 31) - date(anio, 1, 1)
+    ).days + 1
+
+    renta = calcular_renta_imputada(
+        valor_catastral=datos_fiscales.valor_catastral,
+        dias_ponderados=dias_ponderados,
+        dias_anio=dias_anio,
+        porcentaje_imputacion=porcentaje,
+        porcentaje_titular=inmueble.porcentaje_titular,
+    )
+
+    return porcentaje, renta, None
 
 
 def preparar_informe_irpf(
@@ -655,7 +754,12 @@ def preparar_informe_irpf(
     periodos = _determinar_periodos(inmueble, anio)
     repartos = _preparar_repartos(periodos, anio)
     detalle = _preparar_detalle(periodos, repartos)
-    resumen = _preparar_resumen(detalle)
+    resumen = _preparar_resumen(
+        inmueble,
+        anio,
+        datos_fiscales,
+        detalle,
+    )
 
     return InformeIRPF(
         inmueble=inmueble,

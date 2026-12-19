@@ -1828,9 +1828,12 @@ Keep each declaration together when printing.
 The HTML report skeleton is implemented and its presentation
 has been validated by the user against Renta WEB.
 
-The report is still under development. It contains real property
-identification and fiscal data, but simulated contracts,
-accounting entries, allocations and tax calculations.
+The report is still under development. Property identification,
+annual fiscal data, contracts, rental and vacant periods, and
+imputed real-estate income are obtained from real data.
+
+Accounting entries, expense allocations, depreciation and
+rental income reductions are still simulated.
 
 It must not yet be used to prepare tax returns.
 
@@ -1843,6 +1846,8 @@ Implementation:
 - `src/contab/informes/routes.py`
 - `src/contab/informes/irpf.py`
 - `src/contab/informes/templates/informes/irpf.html`
+- `src/contab/periodos.py`
+- `src/contab/fiscalidad.py`
 
 Tests:
 
@@ -1905,10 +1910,16 @@ corresponding information in the report.
   excluding their amounts from deductible rental expenses.
 - Accounting classification remains independent from the
   fiscal classification used in the report.
-- Accounting and acquisition amounts represent the full
-  property. Ownership share is applied once.
-- For lifetime usufructs, the registered acquisition amount
-  represents the acquired right itself.
+- Accounting amounts and cadastral values represent 100 %
+  of the property, regardless of the user's ownership share.
+- Acquisition amounts represent the full acquired property
+  or the full usufruct right.
+- `porcentaje_titular` represents the user's share in the
+  property or usufruct right.
+- `porcentaje_derecho` represents the valuation of the right
+  relative to full ownership, not an additional ownership share.
+- Apply the ownership share only once when calculating
+  the amounts attributable to the taxpayer.
 - Historical depreciation is not necessarily complete.
   Only amounts actually registered in Contab may be accumulated.
 - Do not persist calculated depreciation automatically.
@@ -1920,8 +1931,71 @@ mechanisms solely for the simulated development stages.
 
 No database changes are required by the report skeleton.
 
-XLSX export and definitive fiscal calculations are not yet
-implemented.
+#### Rental and vacant periods
+
+Rental periods are obtained from actual contracts.
+
+- Contract start and termination dates are inclusive.
+- Contract expiry and billing start dates do not limit
+  the rental period.
+- Original contract dates and tenant tax identifiers
+  are preserved.
+- Periods are limited to the selected fiscal year and
+  the property's ownership period.
+- The acquisition date is inclusive and the transfer
+  date is exclusive.
+- The current fiscal year is limited to the current date.
+- Future fiscal years contain no elapsed periods.
+- Child units inherit the ownership period of their parent.
+- Overlapping contracts within the same unit are rejected.
+- Simultaneous contracts in different child units are supported.
+
+The common module `periodos.py` provides
+`periodo_titularidad()` and `intervalos_contratos()`,
+shared by the IRPF and IRNR reports.
+
+#### Imputed real-estate income
+
+The calculation is implemented for fiscal years 2015–2026.
+
+- For 2015–2022, the reduced rate applies when the general
+  cadastral revision became effective during the fiscal
+  year or the preceding ten fiscal years.
+- For 2023–2026, the reduced rate applies to qualifying
+  revisions effective from 2012 onwards.
+- The regime applicable from 2027 requires a separate
+  implementation.
+
+The calculation uses the full cadastral value, the applicable
+imputation rate, participation-weighted vacant days, the
+number of days in the fiscal year and the taxpayer's ownership
+share.
+
+The valuation percentage of a usufruct right does not reduce
+imputed real-estate income.
+
+Amounts are rounded only at the end of the calculation.
+
+Missing cadastral data, unknown revision years, inconsistent
+child-unit participations and unsupported fiscal regimes
+produce an incomplete calculation rather than a zero amount.
+
+The reason is displayed in the fiscal summary. The final
+control totals reuse the same calculated amount.
+
+The common module `fiscalidad.py` provides:
+
+- `porcentaje_imputacion_irpf()`: year-specific IRPF rules.
+- `calcular_renta_imputada()`: monetary calculation shared
+  by IRPF and IRNR.
+
+#### Remaining implementation
+
+- Actual accounting entries and expense allocations.
+- Fiscal classification of accounting entries.
+- Depreciation.
+- Rental income reductions.
+- XLSX export.
 
 
 ## Bank import and reconciliation

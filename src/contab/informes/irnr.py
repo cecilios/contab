@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from contab.calculos import redondear_division
+from contab.fiscalidad import calcular_renta_imputada
 from contab.models import (
     ApunteContable,
     Contrato,
@@ -256,10 +257,12 @@ def preparar_rentas_imputadas_irnr(
         if valor_catastral is None or valor_catastral == 0:
             avisos.append("Falta un valor catastral positivo para el ejercicio. Revisar el caso.")
         elif dias_ponderados is not None:
-            renta_imputada = redondear_division(
-                valor_catastral * dias_ponderados * tipo_imputacion
-                * inmueble.porcentaje_titular,
-                dias_anio * 10000**3,
+            renta_imputada = calcular_renta_imputada(
+                valor_catastral=valor_catastral,
+                dias_ponderados=dias_ponderados,
+                dias_anio=dias_anio,
+                porcentaje_imputacion=tipo_imputacion,
+                porcentaje_titular=inmueble.porcentaje_titular,
             )
             cuota_integra = redondear_division(
                 renta_imputada * tipo_gravamen, 10000

@@ -3496,6 +3496,33 @@ def test_irpf_muestra_totales_de_control(
 
     client, identificadores = consulta_irpf
 
+    inmueble_id = identificadores[referencia]
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    # El usuario ha registrado los datos fiscales
+    # correspondientes al ejercicio consultado.
+    with session_factory() as session:
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        inmueble.datos_fiscales.append(
+            DatosFiscalesInmueble(
+                ejercicio=2025,
+                valor_catastral=12000000,
+                valor_suelo=4000000,
+                valor_construccion=8000000,
+                anio_revision_catastral=2018,
+                amortizacion_aplicada=0,
+            )
+        )
+
+        session.commit()
+
     # El usuario solicita el informe de un inmueble.
     response = client.get(
         "/informes/irpf",
@@ -3565,6 +3592,19 @@ def test_irpf_muestra_totales_de_control(
         fila[0]: fila[1]
         for fila in filas_totales
     }
+
+    # El importe coincide con la renta imputada
+    # calculada a partir de los datos reales.
+    renta_esperada = (
+        "112,11"
+        if referencia == "IRPF-PISO"
+        else "67,27"
+    )
+
+    assert (
+        totales["Renta inmobiliaria imputada"]
+        == renta_esperada
+    )
 
     # El rendimiento reducido final coincide
     # con la columna Total del resumen.
@@ -3902,5 +3942,58 @@ def test_irpf_informa_de_contratos_solapados(
 
     assert response.status_code == 400
     assert "contratos solapados" in response.text.lower()
+
+
+def test_irpf_muestra_renta_imputada_pendiente(
+    consulta_irpf,
+):
+    """No presenta como cero una renta que no se ha calculado."""
+
+    client, identificadores = consulta_irpf
+
+    # El usuario consulta un inmueble con días
+    # desalquilados y sin datos fiscales registrados.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": identificadores["IRPF-GARAJE"],
+        },
+    )
+
+    assert response.status_code == 200
+
+    html = response.text
+
+    resumen_html = html[
+        html.index('id="resumen-irpf"'):
+        html.index('id="repartos-irpf"')
+    ]
+
+    texto_resumen = " ".join(
+        re.sub(
+            r"<[^>]+>",
+            "",
+            resumen_html,
+        ).split()
+    )
+
+    # El usuario puede identificar que el cálculo
+    # está pendiente y conocer el motivo.
+    assert "Pendiente de cálculo" in texto_resumen
+    assert "datos fiscales" in texto_resumen.lower()
+
+    # El total de control tampoco presenta
+    # un importe inexistente como si fuera cero.
+    totales_html = html[
+        html.index('id="totales-control-irpf"'):
+    ]
+
+    filas = _extraer_filas_detalle(totales_html)
+
+    assert [
+        "Renta inmobiliaria imputada",
+        "—",
+    ] in filas
 
 

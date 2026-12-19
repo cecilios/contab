@@ -371,18 +371,30 @@
                     {{ resumen.dias_equivalentes_desalquilado|string|replace('.', ',') }}
                 </p>
 
+                {% if resumen.porcentaje_imputacion is not none %}
+                    <p>
+                        Porcentaje de imputación:
+                        {{ porcentaje(resumen.porcentaje_imputacion) }}
+                    </p>
+                {% endif %}
+
+            {% elif not resumen.aviso_renta_imputada %}
+                <p>Sin períodos desalquilados.</p>
+            {% endif %}
+
+            {% if resumen.renta_imputada is none %}
                 <p>
-                    Porcentaje de imputación:
-                    {{ porcentaje(resumen.porcentaje_imputacion) }}
+                    <strong>Renta imputada:</strong>
+                    Pendiente de cálculo
                 </p>
 
+                <p>{{ resumen.aviso_renta_imputada }}</p>
+
+            {% elif resumen.desalquilados %}
                 <p>
                     <strong>Renta imputada:</strong>
                     {{ importe(resumen.renta_imputada) }} €
                 </p>
-
-            {% else %}
-                <p>Sin períodos desalquilados.</p>
             {% endif %}
 
         </section>
