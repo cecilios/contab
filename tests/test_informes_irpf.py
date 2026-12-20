@@ -19,6 +19,7 @@ from contab.models import (
     DatosFiscalesInmueble,
     DistribucionApunte,
     Factura,
+    ImputacionContrato,
     Inmueble,
     Inquilino,
     MovimientoPrevisto,
@@ -197,6 +198,25 @@ def _crear_gasto(
     return apunte
 
 
+def _crear_gasto_anual(
+    inmueble: Inmueble,
+    fecha: date,
+    base: int,
+    **datos,
+) -> ApunteContable:
+    """Construye un gasto con período anual completo."""
+
+    return _crear_gasto(
+        inmueble,
+        fecha,
+        base,
+        periodo_desde=date(fecha.year, 1, 1),
+        periodo_hasta=date(fecha.year, 12, 31),
+        dia_hasta_incluido=True,
+        **datos,
+    )
+
+
 @pytest.fixture
 def categorias_gastos_irpf():
     """Construye un plan contable para probar los gastos."""
@@ -218,22 +238,34 @@ def categorias_gastos_irpf():
             activa=True,
             subcategorias=(),
         ),
+        "GAS_SEGUROS": CategoriaContable(
+            codigo="GAS_SEGUROS",
+            codigo_contable="06",
+            naturaleza="GASTO",
+            nombre="Primas de seguros",
+            activa=True,
+            subcategorias=(),
+        ),
+        "GAS_TRIBUTOS": CategoriaContable(
+            codigo="GAS_TRIBUTOS",
+            codigo_contable="07",
+            naturaleza="GASTO",
+            nombre="Tributos y tasas",
+            activa=True,
+            subcategorias=(),
+        ),
     }
 
 
-def _gastos_ordinarios(
+def _gastos_detalle(
     detalle: DetallePeriodoIRPF,
 ) -> list[LineaIRPF]:
-    """Obtiene los gastos excluyendo los repartos aún simulados."""
+    """Obtiene todas las líneas de gasto del detalle."""
 
     return [
         linea
         for linea in detalle.lineas
         if not linea.es_ingreso
-        and linea.concepto not in (
-            "Seguro anual",
-            "IBI",
-        )
     ]
 
 
@@ -891,22 +923,33 @@ def test_irpf_ejercicio_sin_titularidad(anio):
     assert informe.resumen.dias_equivalentes_desalquilado == 0
 
 
-def test_irpf_ejercicio_en_curso():
-    """Limita los períodos a la fecha actual."""
+def test_irpf_ejercicio_en_curso(monkeypatch):
+    """Considera todos los días del ejercicio en curso."""
 
-    hoy = date.today()
-    inicio = date(hoy.year, 1, 1)
+    class FechaPrueba(date):
+
+        @classmethod
+        def today(cls):
+            return cls(2025, 6, 30)
+
+    monkeypatch.setattr(
+        "contab.informes.irpf.date",
+        FechaPrueba,
+    )
 
     inmueble = _crear_inmueble("P")
 
+    # El usuario dispone de un contrato vigente
+    # durante todo el ejercicio.
     contrato = _crear_contrato(
         inmueble,
-        inicio,
+        date(2025, 1, 1),
     )
 
+    # Consulta el informe anual en junio.
     informe = preparar_informe_irpf(
         inmueble=inmueble,
-        anio=hoy.year,
+        anio=2025,
     )
 
     assert len(informe.detalle) == 1
@@ -914,9 +957,9 @@ def test_irpf_ejercicio_en_curso():
     periodo = informe.detalle[0].periodo
 
     assert periodo.contrato is contrato
-    assert periodo.desde == inicio
-    assert periodo.hasta == hoy
-    assert periodo.dias == (hoy - inicio).days + 1
+    assert periodo.desde == date(2025, 1, 1)
+    assert periodo.hasta == date(2025, 12, 31)
+    assert periodo.dias == 365
 
 
 def test_irpf_ejercicio_futuro():
@@ -2019,7 +2062,7 @@ def test_irpf_rentas_comunidad_separadas():
 
 
 def test_irpf_ingresos_ejercicio_en_curso(monkeypatch):
-    """No incorpora apuntes con fecha posterior a la consulta."""
+    """Incluye todos los ingresos contabilizados del ejercicio."""
 
     class FechaPrueba(date):
 
@@ -2039,8 +2082,8 @@ def test_irpf_ingresos_ejercicio_en_curso(monkeypatch):
         date(2025, 1, 1),
     )
 
-    # El usuario ha contabilizado un ingreso
-    # en julio y otro con fecha futura.
+    # El usuario dispone de ingresos contabilizados
+    # antes y después de la fecha de consulta.
     _crear_ingreso(
         inmueble,
         date(2025, 7, 1),
@@ -2053,13 +2096,30 @@ def test_irpf_ingresos_ejercicio_en_curso(monkeypatch):
         100000,
     )
 
+    # Existe también un ingreso de otro ejercicio.
+    _crear_ingreso(
+        inmueble,
+        date(2026, 1, 1),
+        100000,
+    )
+
+    # El usuario consulta el informe de 2025.
     informe = preparar_informe_irpf(
         inmueble=inmueble,
         anio=2025,
     )
 
-    assert informe.detalle[0].ingresos == 100000
+    assert informe.detalle[0].ingresos == 200000
     assert informe.ingresos_sin_asignar == []
+
+    assert [
+        linea.fecha
+        for linea in informe.detalle[0].lineas
+        if linea.es_ingreso
+    ] == [
+        date(2025, 7, 1),
+        date(2025, 8, 1),
+    ]
 
 
 def test_irpf_gastos_ordinarios_reales_y_signo(
@@ -2136,7 +2196,7 @@ def test_irpf_gastos_ordinarios_reales_y_signo(
             linea.categoria,
             linea.importe,
         )
-        for linea in _gastos_ordinarios(detalle)
+        for linea in _gastos_detalle(detalle)
     ] == [
         ("Comunidad enero", "Comunidad", 10000),
         ("Comunidad febrero", "Comunidad", 15000),
@@ -2224,7 +2284,7 @@ def test_irpf_gasto_asignado_por_periodo(
             detalle.periodo.contrato,
             [
                 (linea.concepto, linea.importe)
-                for linea in _gastos_ordinarios(detalle)
+                for linea in _gastos_detalle(detalle)
             ],
         )
         for detalle in informe.detalle
@@ -2311,7 +2371,7 @@ def test_irpf_gasto_facturado_no_duplicado(
     # El gasto original se conserva una sola vez.
     assert [
         (linea.concepto, linea.importe)
-        for linea in _gastos_ordinarios(detalle)
+        for linea in _gastos_detalle(detalle)
     ] == [
         ("Suministro facturado", 10000),
     ]
@@ -2385,7 +2445,7 @@ def test_irpf_gastos_ordinarios_inmueble_subdividido(
             detalle.periodo.unidad.referencia,
             sum(
                 linea.importe
-                for linea in _gastos_ordinarios(detalle)
+                for linea in _gastos_detalle(detalle)
             ),
         )
         for detalle in informe.detalle
@@ -2440,7 +2500,7 @@ def test_irpf_gastos_ordinarios_titularidad(
     # El detalle conserva los importes completos.
     assert [
         linea.importe
-        for linea in _gastos_ordinarios(detalle)
+        for linea in _gastos_detalle(detalle)
     ] == [10001, 10001]
 
     filas = {
@@ -2474,7 +2534,7 @@ def test_irpf_contrato_sin_gastos_ordinarios():
         anio=2025,
     )
 
-    assert _gastos_ordinarios(
+    assert _gastos_detalle(
         informe.detalle[0]
     ) == []
 
@@ -2528,7 +2588,7 @@ def test_irpf_gasto_ordinario_periodo_desalquilado(
 
     assert [
         (linea.concepto, linea.importe)
-        for linea in _gastos_ordinarios(arrendado)
+        for linea in _gastos_detalle(arrendado)
     ] == [
         ("Comunidad febrero", 18000),
     ]
@@ -2545,7 +2605,7 @@ def test_irpf_gastos_ordinarios_ejercicio_en_curso(
     monkeypatch,
     categorias_gastos_irpf,
 ):
-    """No incorpora gastos con fecha futura."""
+    """Incluye todos los gastos contabilizados del ejercicio."""
 
     class FechaPrueba(date):
 
@@ -2565,8 +2625,8 @@ def test_irpf_gastos_ordinarios_ejercicio_en_curso(
         date(2025, 1, 1),
     )
 
-    # El usuario tiene contabilizado un gasto
-    # de julio y otro con fecha posterior a la consulta.
+    # El usuario dispone de gastos contabilizados
+    # antes y después de la fecha de consulta.
     _crear_gasto(
         inmueble,
         date(2025, 7, 5),
@@ -2581,6 +2641,15 @@ def test_irpf_gastos_ordinarios_ejercicio_en_curso(
         concepto="Comunidad agosto",
     )
 
+    # Existe también un gasto de otro ejercicio.
+    _crear_gasto(
+        inmueble,
+        date(2026, 1, 5),
+        18000,
+        concepto="Comunidad enero siguiente",
+    )
+
+    # El usuario consulta el informe de 2025.
     informe = preparar_informe_irpf(
         inmueble=inmueble,
         anio=2025,
@@ -2589,11 +2658,803 @@ def test_irpf_gastos_ordinarios_ejercicio_en_curso(
 
     assert [
         (linea.concepto, linea.importe)
-        for linea in _gastos_ordinarios(
+        for linea in _gastos_detalle(
             informe.detalle[0]
         )
     ] == [
         ("Comunidad julio", 10000),
+        ("Comunidad agosto", 15000),
     ]
+
+    assert informe.detalle[0].gastos == 25000
+
+
+def test_irpf_reparto_anual_un_contrato(
+    categorias_gastos_irpf,
+):
+    """Incluye el importe real de un gasto anual."""
+
+    inmueble = _crear_inmueble("P")
+
+    contrato = _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+    )
+
+    # El usuario contabiliza la prima anual en abril.
+    _crear_gasto_anual(
+        inmueble,
+        date(2025, 4, 18),
+        42000,
+        categoria="GAS_SEGUROS",
+        concepto="Seguro anual",
+    )
+
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+        categorias=categorias_gastos_irpf,
+    )
+
+    assert len(informe.repartos) == 1
+
+    reparto = informe.repartos[0]
+
+    assert reparto.concepto == "Seguro anual"
+    assert reparto.fecha == date(2025, 4, 18)
+    assert reparto.importe_original == 42000
+    assert len(reparto.imputaciones) == 1
+
+    imputacion = reparto.imputaciones[0]
+
+    assert imputacion.periodo.contrato is contrato
+    assert imputacion.dias == 365
+    assert imputacion.importe == 42000
+
+    # El detalle contiene una sola vez el gasto real.
+    assert [
+        (linea.concepto, linea.importe)
+        for linea in _gastos_detalle(informe.detalle[0])
+    ] == [
+        ("Seguro anual", 42000),
+    ]
+
+    filas = {
+        fila.concepto: fila
+        for fila in informe.resumen.filas
+    }
+
+    assert filas["Primas de seguros"].total == 42000
+    assert filas["Total gastos contabilizados"].total == 42000
+
+
+def test_irpf_reparto_anual_varios_periodos(
+    categorias_gastos_irpf,
+):
+    """Distribuye el gasto anual entre todos los períodos."""
+
+    inmueble = _crear_inmueble("P")
+    inmueble.porcentaje_titular = 5000
+
+    # Hay dos contratos, precedidos por sendos
+    # períodos de un mes sin alquilar.
+    primero = _crear_contrato(
+        inmueble,
+        date(2025, 2, 1),
+        date(2025, 6, 30),
+    )
+
+    segundo = _crear_contrato(
+        inmueble,
+        date(2025, 8, 1),
+    )
+
+    # El usuario contabiliza 365 euros de IBI.
+    _crear_gasto_anual(
+        inmueble,
+        date(2025, 5, 15),
+        36500,
+        categoria="GAS_TRIBUTOS",
+        concepto="Recibo anual del IBI",
+    )
+
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+        categorias=categorias_gastos_irpf,
+    )
+
+    assert len(informe.repartos) == 1
+
+    reparto = informe.repartos[0]
+
+    assert reparto.importe_original == 36500
+
+    assert [
+        (
+            imputacion.periodo.contrato,
+            imputacion.dias,
+            imputacion.importe,
+        )
+        for imputacion in reparto.imputaciones
+    ] == [
+        (None, 31, 3100),
+        (primero, 150, 15000),
+        (None, 31, 3100),
+        (segundo, 153, 15300),
+    ]
+
+    # Se conserva la totalidad del gasto en el reparto.
+    assert sum(
+        i.importe for i in reparto.imputaciones
+    ) == 36500
+
+    # Los períodos desalquilados no tienen líneas de gasto.
+    assert [
+        detalle.gastos
+        for detalle in informe.detalle
+    ] == [
+        0,
+        15000,
+        0,
+        15300,
+    ]
+
+    filas = {
+        fila.concepto: fila
+        for fila in informe.resumen.filas
+    }
+
+    # El resumen aplica la titularidad del usuario.
+    assert filas["Tributos y tasas"].importes == [
+        7500,
+        7650,
+    ]
+
+    assert filas["Total gastos contabilizados"].total == 15150
+
+
+@pytest.mark.parametrize(
+    "negativo",
+    [False, True],
+)
+def test_irpf_reparto_gasto_ordinario(
+    categorias_gastos_irpf,
+    negativo,
+):
+    """Reparte un gasto ordinario por sus días efectivos."""
+
+    inmueble = _crear_inmueble("P")
+
+    primero = _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+        date(2025, 6, 24),
+    )
+
+    segundo = _crear_contrato(
+        inmueble,
+        date(2025, 6, 27),
+    )
+
+    # Se contabiliza una factura correspondiente
+    # a diez días, con dos días desalquilados.
+    _crear_gasto(
+        inmueble,
+        date(2025, 7, 5),
+        10001,
+        categoria="GAS_SERVICIOS_SUMINISTROS",
+        concepto="Suministro de junio",
+        negativo=negativo,
+        periodo_desde=date(2025, 6, 21),
+        periodo_hasta=date(2025, 6, 30),
+        dia_hasta_incluido=True,
+    )
+
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+        categorias=categorias_gastos_irpf,
+    )
+
+    signo = -1 if negativo else 1
+
+    assert len(informe.repartos) == 1
+
+    reparto = informe.repartos[0]
+
+    assert reparto.importe_original == signo * 10001
+
+    # Se muestran los días del suministro,
+    # no la duración completa de cada contrato.
+    assert [
+        (
+            imputacion.periodo.contrato,
+            imputacion.desde,
+            imputacion.hasta,
+            imputacion.dias,
+            imputacion.importe,
+        )
+        for imputacion in reparto.imputaciones
+    ] == [
+        (
+            primero,
+            date(2025, 6, 21),
+            date(2025, 6, 24),
+            4,
+            signo * 4000,
+        ),
+        (
+            None,
+            date(2025, 6, 25),
+            date(2025, 6, 26),
+            2,
+            signo * 2001,
+        ),
+        (
+            segundo,
+            date(2025, 6, 27),
+            date(2025, 6, 30),
+            4,
+            signo * 4000,
+        ),
+    ]
+
+    assert sum(
+        i.importe for i in reparto.imputaciones
+    ) == reparto.importe_original
+
+    assert [
+        detalle.gastos
+        for detalle in informe.detalle
+    ] == [
+        signo * 4000,
+        0,
+        signo * 4000,
+    ]
+
+
+def test_irpf_reparto_anual_inmueble_subdividido(
+    categorias_gastos_irpf,
+):
+    """Respeta las distribuciones históricas del inmueble."""
+
+    inmueble = _crear_inmueble("T")
+
+    local1, local2 = inmueble.locales
+
+    _crear_contrato(
+        local1,
+        date(2025, 1, 1),
+    )
+
+    _crear_contrato(
+        local2,
+        date(2025, 2, 1),
+    )
+
+    # El usuario contabiliza un IBI común
+    # de 3.650 euros en el inmueble padre.
+    gasto = _crear_gasto_anual(
+        inmueble,
+        date(2025, 5, 15),
+        365000,
+        categoria="GAS_TRIBUTOS",
+        concepto="IBI inmueble subdividido",
+    )
+
+    # Se conservan las distribuciones históricas
+    # del 30 % y 70 %, distintas de las actuales.
+    _distribuir_apunte(
+        gasto,
+        local1,
+        3000,
+        109500,
+    )
+
+    _distribuir_apunte(
+        gasto,
+        local2,
+        7000,
+        255500,
+    )
+
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+        categorias=categorias_gastos_irpf,
+    )
+
+    assert len(informe.repartos) == 1
+
+    reparto = informe.repartos[0]
+
+    assert reparto.importe_original == 365000
+
+    assert [
+        (
+            imputacion.periodo.unidad.referencia,
+            imputacion.periodo.desalquilado,
+            imputacion.participacion,
+            imputacion.dias,
+            imputacion.importe,
+        )
+        for imputacion in reparto.imputaciones
+    ] == [
+        ("LOCAL-1", False, 3000, 365, 109500),
+        ("LOCAL-2", True, 7000, 31, 21700),
+        ("LOCAL-2", False, 7000, 334, 233800),
+    ]
+
+    assert sum(
+        i.importe for i in reparto.imputaciones
+    ) == 365000
+
+    filas = {
+        fila.concepto: fila
+        for fila in informe.resumen.filas
+    }
+
+    assert filas["Tributos y tasas"].importes == [
+        109500,
+        233800,
+    ]
+
+    assert filas["Total gastos contabilizados"].total == 343300
+
+
+def test_irpf_reparto_imputaciones_persistidas(
+    categorias_gastos_irpf,
+):
+    """Utiliza las imputaciones ya guardadas en Contab."""
+
+    inmueble = _crear_inmueble("L")
+
+    primero = _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+        date(2025, 6, 25),
+    )
+
+    segundo = _crear_contrato(
+        inmueble,
+        date(2025, 6, 26),
+    )
+
+    # El usuario registra un gasto con tratamiento Facturar.
+    gasto = _crear_gasto(
+        inmueble,
+        date(2025, 7, 5),
+        10000,
+        categoria="GAS_SERVICIOS_SUMINISTROS",
+        concepto="Suministro facturado",
+        tratamiento="FACTURAR",
+        periodo_desde=date(2025, 6, 21),
+        periodo_hasta=date(2025, 6, 30),
+        dia_hasta_incluido=True,
+    )
+
+    # Existen imputaciones históricas que deben conservarse.
+    for contrato, base in (
+        (primero, 4500),
+        (segundo, 5500),
+    ):
+        gasto.imputaciones_contrato.append(
+            ImputacionContrato(
+                contrato=contrato,
+                base=base,
+                iva_importe=0,
+                retencion_importe=0,
+                importe=base,
+                asumido_por_propietario=False,
+            )
+        )
+
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+        categorias=categorias_gastos_irpf,
+    )
+
+    assert len(informe.repartos) == 1
+
+    assert [
+        (
+            imputacion.periodo.contrato,
+            imputacion.importe,
+        )
+        for imputacion in informe.repartos[0].imputaciones
+    ] == [
+        (primero, 4500),
+        (segundo, 5500),
+    ]
+
+    assert [
+        detalle.gastos
+        for detalle in informe.detalle
+    ] == [4500, 5500]
+
+
+def test_irpf_reparto_conserva_centimos(
+    categorias_gastos_irpf,
+):
+    """No genera diferencias ni importes de signo incorrecto."""
+
+    inmueble = _crear_inmueble("P")
+
+    # Existen cuatro contratos consecutivos.
+    for dia in range(1, 5):
+        _crear_contrato(
+            inmueble,
+            date(2025, 1, dia),
+            date(2025, 1, dia),
+        )
+
+    # Se registra un ajuste de solamente dos céntimos.
+    _crear_gasto(
+        inmueble,
+        date(2025, 1, 5),
+        2,
+        concepto="Ajuste de céntimos",
+        periodo_desde=date(2025, 1, 1),
+        periodo_hasta=date(2025, 1, 4),
+        dia_hasta_incluido=True,
+    )
+
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+        categorias=categorias_gastos_irpf,
+    )
+
+    assert len(informe.repartos) == 1
+
+    reparto = informe.repartos[0]
+
+    assert reparto.importe_original == 2
+
+    assert sum(
+        imputacion.importe
+        for imputacion in reparto.imputaciones
+    ) == 2
+
+    assert all(
+        imputacion.importe >= 0
+        for imputacion in reparto.imputaciones
+    )
+
+    assert sum(
+        detalle.gastos
+        for detalle in informe.detalle
+    ) == 2
+
+
+def test_irpf_reparto_anual_ejercicio_en_curso(
+    monkeypatch,
+    categorias_gastos_irpf,
+):
+    """Reparte los gastos anuales sobre el ejercicio completo."""
+
+    class FechaPrueba(date):
+
+        @classmethod
+        def today(cls):
+            return cls(2025, 6, 30)
+
+    monkeypatch.setattr(
+        "contab.informes.irpf.date",
+        FechaPrueba,
+    )
+
+    inmueble = _crear_inmueble("P")
+
+    contrato = _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+    )
+
+    # El usuario contabiliza el seguro anual en abril.
+    _crear_gasto_anual(
+        inmueble,
+        date(2025, 4, 18),
+        36500,
+        categoria="GAS_SEGUROS",
+        concepto="Seguro anual",
+    )
+
+    # Consulta el informe antes de finalizar el año.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+        categorias=categorias_gastos_irpf,
+    )
+
+    assert len(informe.repartos) == 1
+
+    reparto = informe.repartos[0]
+
+    assert reparto.importe_original == 36500
+    assert reparto.importe_fuera_periodos == 0
+
+    assert len(reparto.imputaciones) == 1
+
+    imputacion = reparto.imputaciones[0]
+
+    assert imputacion.periodo.contrato is contrato
+    assert imputacion.desde == date(2025, 1, 1)
+    assert imputacion.hasta == date(2025, 12, 31)
+    assert imputacion.dias == 365
+    assert imputacion.importe == 36500
+
+    assert informe.detalle[0].gastos == 36500
+
+    assert informe.resumen.desalquilados == []
+
+    filas = {
+        fila.concepto: fila
+        for fila in informe.resumen.filas
+    }
+
+    assert filas["Total gastos contabilizados"].total == 36500
+
+
+@pytest.mark.parametrize(
+    "cambio_contrato",
+    [False, True],
+)
+def test_irpf_gasto_entre_ejercicios(
+    fecha_irpf_2027,
+    categorias_gastos_irpf,
+    cambio_contrato,
+):
+    """Mantiene el ejercicio contable de la factura."""
+
+    inmueble = _crear_inmueble("P")
+
+    # El inmueble permanece alquilado entre ambos ejercicios.
+    primero = _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+        (
+            date(2025, 12, 31)
+            if cambio_contrato
+            else None
+        ),
+    )
+
+    if cambio_contrato:
+        segundo = _crear_contrato(
+            inmueble,
+            date(2026, 1, 1),
+        )
+    else:
+        segundo = primero
+
+    # En abril de 2026 se contabiliza un suministro
+    # correspondiente a diciembre, enero y febrero.
+    _crear_gasto(
+        inmueble,
+        date(2026, 4, 20),
+        12400,
+        categoria="GAS_SERVICIOS_SUMINISTROS",
+        concepto="Factura entre ejercicios",
+        periodo_desde=date(2025, 12, 15),
+        periodo_hasta=date(2026, 2, 14),
+        dia_hasta_incluido=True,
+    )
+
+    # La factura no pertenece al ejercicio de 2025.
+    informe_anterior = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+        categorias=categorias_gastos_irpf,
+    )
+
+    assert sum(
+        detalle.gastos
+        for detalle in informe_anterior.detalle
+    ) == 0
+
+    assert informe_anterior.repartos == []
+
+    # El usuario consulta el ejercicio de la factura.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2026,
+        categorias=categorias_gastos_irpf,
+    )
+
+    assert informe.detalle[0].periodo.contrato is segundo
+
+    if cambio_contrato:
+        # Se conserva por separado la parte
+        # correspondiente al contrato anterior.
+        assert informe.detalle[0].gastos == 9000
+
+        assert len(informe.repartos) == 1
+
+        reparto = informe.repartos[0]
+
+        assert reparto.importe_original == 12400
+        assert reparto.importe_fuera_periodos == 3400
+
+    else:
+        # Todo el gasto corresponde al mismo contrato.
+        assert informe.detalle[0].gastos == 12400
+
+
+def test_irpf_sin_gastos_incorporables(
+    categorias_gastos_irpf,
+):
+    """No genera gastos ni repartos ficticios."""
+
+    inmueble = _crear_inmueble("P")
+
+    _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+    )
+
+    # El único gasto está marcado como Repercutir.
+    _crear_gasto(
+        inmueble,
+        date(2025, 2, 15),
+        10000,
+        categoria="GAS_SERVICIOS_SUMINISTROS",
+        concepto="Suministro repercutido",
+        tratamiento="REPERCUTIR",
+        periodo_desde=date(2025, 2, 1),
+        periodo_hasta=date(2025, 2, 28),
+        dia_hasta_incluido=True,
+    )
+
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+        categorias=categorias_gastos_irpf,
+    )
+
+    assert informe.repartos == []
+    assert informe.detalle[0].gastos == 0
+
+    filas = {
+        fila.concepto: fila
+        for fila in informe.resumen.filas
+    }
+
+    assert filas["Total gastos contabilizados"].total == 0
+
+
+def test_irpf_renta_imputada_ejercicio_en_curso(
+    monkeypatch,
+):
+    """Considera los períodos desalquilados hasta fin de año."""
+
+    class FechaPrueba(date):
+
+        @classmethod
+        def today(cls):
+            return cls(2025, 6, 30)
+
+    monkeypatch.setattr(
+        "contab.informes.irpf.date",
+        FechaPrueba,
+    )
+
+    inmueble = _crear_inmueble("P")
+
+    _crear_datos_fiscales(
+        inmueble,
+        2025,
+        valor_catastral=12000000,
+        revision=2018,
+    )
+
+    # El contrato finaliza el 30 de junio y todavía
+    # no se ha registrado otro contrato posterior.
+    contrato = _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+        date(2025, 6, 30),
+    )
+
+    # El usuario consulta el informe anual.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    assert len(informe.detalle) == 2
+
+    arrendado, desalquilado = [
+        detalle.periodo
+        for detalle in informe.detalle
+    ]
+
+    assert arrendado.contrato is contrato
+    assert arrendado.dias == 181
+
+    assert desalquilado.desalquilado
+    assert desalquilado.desde == date(2025, 7, 1)
+    assert desalquilado.hasta == date(2025, 12, 31)
+    assert desalquilado.dias == 184
+
+    resumen = informe.resumen
+
+    assert resumen.dias_equivalentes_desalquilado == 184
+    assert resumen.porcentaje_imputacion == 110
+    assert resumen.renta_imputada == 66542
+
+
+def test_irpf_gasto_periodo_ejercicio_siguiente(
+    monkeypatch,
+    categorias_gastos_irpf,
+):
+    """Excluye la parte del gasto posterior al ejercicio."""
+
+    class FechaPrueba(date):
+
+        @classmethod
+        def today(cls):
+            return cls(2025, 12, 20)
+
+    monkeypatch.setattr(
+        "contab.informes.irpf.date",
+        FechaPrueba,
+    )
+
+    inmueble = _crear_inmueble("L")
+
+    contrato = _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+    )
+
+    # El usuario contabiliza un gasto correspondiente
+    # a diciembre y enero del siguiente ejercicio.
+    _crear_gasto(
+        inmueble,
+        date(2025, 12, 20),
+        3100,
+        concepto="Suministro diciembre-enero",
+        categoria="GAS_SERVICIOS_SUMINISTROS",
+        periodo_desde=date(2025, 12, 16),
+        periodo_hasta=date(2026, 1, 15),
+        dia_hasta_incluido=True,
+    )
+
+    # Consulta el informe de 2025.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+        categorias=categorias_gastos_irpf,
+    )
+
+    assert len(informe.repartos) == 1
+
+    reparto = informe.repartos[0]
+
+    assert reparto.importe_original == 3100
+    assert reparto.importe_fuera_periodos == 1500
+    assert reparto.total_repartido == 3100
+
+    assert len(reparto.imputaciones) == 1
+
+    imputacion = reparto.imputaciones[0]
+
+    assert imputacion.periodo.contrato is contrato
+    assert imputacion.desde == date(2025, 12, 16)
+    assert imputacion.hasta == date(2025, 12, 31)
+    assert imputacion.dias == 16
+    assert imputacion.importe == 1600
+
+    assert informe.detalle[0].gastos == 1600
+
+    filas = {
+        fila.concepto: fila
+        for fila in informe.resumen.filas
+    }
+
+    assert filas["Total gastos contabilizados"].total == 1600
 
 

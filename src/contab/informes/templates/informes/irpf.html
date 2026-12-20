@@ -22,6 +22,24 @@
     {{ fecha(p.desde) }} – {{ fecha(p.hasta) }}
 {%- endmacro %}
 
+{% macro celdas_apunte_reparto(reparto, filas) %}
+    <td rowspan="{{ filas }}">
+        {{ fecha(reparto.fecha) }}
+    </td>
+
+    <td rowspan="{{ filas }}">
+        {{ reparto.concepto }}
+
+        <div class="irpf-intervalo-reparto">
+            {{ intervalo(reparto) }}
+        </div>
+    </td>
+
+    <td rowspan="{{ filas }}" class="irpf-importe">
+        {{ importe(reparto.importe_original) }}
+    </td>
+{% endmacro %}
+
 {% macro tabla_ingresos_complementarios(ingresos, mostrar_motivo=false) %}
 
     {% set mostrar_iva = ingresos|selectattr('linea.iva_importe')|list %}
@@ -90,7 +108,7 @@
 
 {% block content %}
 
-<section class="irpf">
+<section class="irpf" id="inicio-irpf">
 
     <h1>IRPF. Informe anual</h1>
 
@@ -474,71 +492,111 @@
 
             <h2>Repartos</h2>
 
-            {% for reparto in informe.repartos %}
+            {% if informe.repartos %}
 
-                <h3>{{ reparto.concepto }}</h3>
+                <div class="irpf-desplazamiento">
 
-                <p>
-                    Fecha: {{ fecha(reparto.fecha) }} ·
-                    Período: {{ intervalo(reparto) }} ·
-                    Importe original:
-                    <strong>{{ importe(reparto.importe_original) }} €</strong>
-                </p>
+                    <table class="irpf-tabla irpf-tabla-repartos">
 
-                <table class="irpf-tabla">
-                    <thead>
-                        <tr>
-                            <th>Destino</th>
-                            <th>Período</th>
-                            <th class="irpf-importe">Días</th>
-
-                            {% if inmueble.tipo == 'T' %}
-                                <th class="irpf-importe">Participación</th>
-                            {% endif %}
-
-                            <th class="irpf-importe">Importe (€)</th>
-                        </tr>
-                    </thead>
-
-                    <tbody>
-                        {% for imputacion in reparto.imputaciones %}
-                            {% set p = imputacion.periodo %}
+                        <thead>
                             <tr>
-                                <td>{{ p.etiqueta }}</td>
-                                <td>{{ intervalo(p) }}</td>
-                                <td class="irpf-importe">{{ p.dias }}</td>
+                                <th>Fecha</th>
+                                <th>Concepto y período</th>
+                                <th class="irpf-importe">Original (€)</th>
+                                <th>Destino</th>
+                                <th class="irpf-importe">Días</th>
 
                                 {% if inmueble.tipo == 'T' %}
-                                    <td class="irpf-importe">
-                                        {{ porcentaje(p.unidad.participacion) }}
-                                    </td>
+                                    <th class="irpf-importe">Participación</th>
                                 {% endif %}
 
-                                <td class="irpf-importe">
-                                    {{ importe(imputacion.importe) }}
-                                </td>
+                                <th class="irpf-importe">Importe (€)</th>
                             </tr>
-                        {% endfor %}
-                    </tbody>
+                        </thead>
 
-                    <tfoot>
-                        <tr>
-                            <th colspan="{{ 4 if inmueble.tipo == 'T' else 3 }}">
-                                Total repartido
-                            </th>
-                            <th class="irpf-importe">
-                                {{ importe(reparto.imputaciones|sum(attribute='importe')) }}
-                            </th>
-                        </tr>
-                    </tfoot>
-                </table>
+                        {% for reparto in informe.repartos %}
+
+                            {% set mostrar_fuera =
+                                reparto.importe_fuera_periodos
+                                or not reparto.imputaciones
+                            %}
+
+                            {% set filas =
+                                reparto.imputaciones|length
+                                + (1 if mostrar_fuera else 0)
+                            %}
+
+                            <tbody>
+
+                                {% for imputacion in reparto.imputaciones %}
+
+                                    <tr>
+                                        {% if loop.first %}
+                                            {{ celdas_apunte_reparto(reparto, filas) }}
+                                        {% endif %}
+
+                                        <td>
+                                            {{ imputacion.periodo.etiqueta }}
+
+                                            {% if
+                                                imputacion.desde != reparto.desde
+                                                or imputacion.hasta != reparto.hasta
+                                            %}
+                                                <div class="irpf-intervalo-reparto">
+                                                    {{ intervalo(imputacion) }}
+                                                </div>
+                                            {% endif %}
+                                        </td>
+
+                                        <td class="irpf-importe">
+                                            {{ imputacion.dias }}
+                                        </td>
+
+                                        {% if inmueble.tipo == 'T' %}
+                                            <td class="irpf-importe">
+                                                {{ porcentaje(imputacion.participacion) }}
+                                            </td>
+                                        {% endif %}
+
+                                        <td class="irpf-importe">
+                                            {{ importe(imputacion.importe) }}
+                                        </td>
+                                    </tr>
+
+                                {% endfor %}
+
+                                {% if mostrar_fuera %}
+
+                                    <tr>
+                                        {% if not reparto.imputaciones %}
+                                            {{ celdas_apunte_reparto(reparto, filas) }}
+                                        {% endif %}
+
+                                        <td colspan="{{ 3 if inmueble.tipo == 'T' else 2 }}">
+                                            Fuera de los períodos del informe
+                                            (no incluido en el resumen)
+                                        </td>
+
+                                        <td class="irpf-importe">
+                                            {{ importe(reparto.importe_fuera_periodos) }}
+                                        </td>
+                                    </tr>
+
+                                {% endif %}
+
+                            </tbody>
+
+                        {% endfor %}
+
+                    </table>
+
+                </div>
 
             {% else %}
                 <p>No hay gastos repartidos.</p>
-            {% endfor %}
+            {% endif %}
 
         </section>
-
 
         <section id="detalle-irpf">
 
@@ -777,6 +835,14 @@
         <a href="{{ url_for('informes.indice') }}">
             Volver a informes
         </a>
+
+        {% if informe %}
+            &nbsp;·&nbsp;
+
+            <a href="#inicio-irpf">
+                Ir al inicio del informe
+            </a>
+        {% endif %}
     </p>
 
 </section>

@@ -1,5 +1,6 @@
 """Proporciona funciones comunes para cálculos monetarios y porcentuales."""
 
+from collections.abc import Sequence
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 
 
@@ -7,6 +8,47 @@ def redondear_division(numerador: int, denominador: int) -> int:
     """Redondea una división al entero más próximo, con mitad hacia arriba."""
     return (numerador + denominador // 2) // denominador
 
+
+def repartir_importe_por_pesos(
+    importe: int,
+    pesos: Sequence[int],
+) -> list[int]:
+    """Reparte un importe proporcionalmente a unos pesos.
+
+    Los importes se expresan en céntimos.
+
+    Se garantiza que la suma de las partes coincide
+    con el importe original y que el redondeo no
+    genera partes de signo contrario.
+    """
+
+    if not pesos or any(peso <= 0 for peso in pesos):
+        raise ValueError(
+            "Los pesos del reparto deben ser positivos."
+        )
+
+    signo = -1 if importe < 0 else 1
+    importe = abs(importe)
+
+    total_pesos = sum(pesos)
+    pendiente = importe
+    partes = []
+
+    for peso in pesos[:-1]:
+        parte = min(
+            pendiente,
+            redondear_division(
+                importe * peso,
+                total_pesos,
+            ),
+        )
+
+        partes.append(signo * parte)
+        pendiente -= parte
+
+    partes.append(signo * pendiente)
+
+    return partes
 
 def convertir_importe(
     importe: int,

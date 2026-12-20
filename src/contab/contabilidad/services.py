@@ -9,6 +9,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 
 from contab.calculos import (
     redondear_division,
+    repartir_importe_por_pesos,
 )
 from contab.conciliacion.services import (
     ContratoNoIdentificableError,
@@ -921,24 +922,16 @@ def calcular_reparto_contratos_detallado(
     ] = []
 
     propietario = 0
-    acumulado = 0
 
-    for indice, (contrato, dias) in enumerate(
-        destinos
+    partes = repartir_importe_por_pesos(
+        importe,
+        [dias for _, dias in destinos],
+    )
+
+    for (contrato, dias), parte in zip(
+        destinos,
+        partes,
     ):
-        es_ultimo = (
-            indice == len(destinos) - 1
-        )
-
-        if es_ultimo:
-            parte = importe - acumulado
-        else:
-            parte = redondear_division(
-                importe * dias,
-                dias_totales,
-            )
-            acumulado += parte
-
         if contrato is None:
             propietario = parte
         elif parte:

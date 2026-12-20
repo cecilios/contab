@@ -205,3 +205,71 @@ los datos de propiedad y los valores catastrales de los inmuebles.
 El informe puede imprimirse. Los datos del ejercicio en curso
 son provisionales.
 
+
+## Informe: IRPF. Informe anual
+
+Accesible desde **Informes → IRPF. Informe anual**.
+
+Informe destinado a facilitar la cumplimentación de Renta WEB
+y la justificación de los ingresos y gastos declarados.
+
+Actualmente se encuentra en desarrollo y todavía no debe
+utilizarse para confeccionar declaraciones fiscales.
+
+Se genera un informe por inmueble independiente o por inmueble
+subdividido, incluyendo en este último caso todos sus locales hijos.
+
+El informe comprende:
+
+- Datos identificativos, de titularidad y fiscales del inmueble.
+- Resumen fiscal por contrato.
+- Períodos desalquilados y renta inmobiliaria imputada.
+- Justificación de los repartos de gastos.
+- Detalle cronológico de ingresos y gastos por contrato.
+- Ingresos pendientes de asignación, cuando existan.
+- Rentas atribuidas por comunidades de propietarios.
+- Totales fiscales de control.
+
+### Período del informe
+
+El informe comprende el ejercicio completo, desde el 1 de enero
+hasta el 31 de diciembre, respetando las fechas de adquisición,
+transmisión y vigencia de los contratos.
+
+Se consideran los apuntes contabilizados en el ejercicio seleccionado.
+
+Los informes de ejercicios todavía no finalizados son provisionales.
+
+### Gastos y repartos
+
+Los gastos de carácter anual, como seguros, IBI y tasas anuales,
+deben registrarse indicando como período el ejercicio completo.
+
+Los gastos sin período informado se consideran puntuales y se
+asignan según la fecha del apunte.
+
+Contab respeta los repartos espaciales y las imputaciones a contratos
+ya contabilizados, calculando únicamente los repartos necesarios.
+
+La sección de repartos muestra en una única tabla los importes
+originales, sus destinos, los días correspondientes, los porcentajes
+de participación cuando proceda y los importes asignados.
+
+Las partes correspondientes a períodos desalquilados se muestran
+en la justificación del reparto, pero no se incorporan a los gastos
+de los contratos.
+
+En el informe de IRPF se excluyen los gastos registrados con
+tratamiento REPERCUTIR, según el criterio funcional adoptado
+para este informe.
+
+El detalle conserva los importes completos registrados en
+la contabilidad. El resumen presenta los importes correspondientes
+a la titularidad del usuario.
+
+### Funcionalidades pendientes
+
+El cálculo de la amortización, las reducciones por arrendamiento
+de vivienda, la clasificación fiscal definitiva de los gastos
+y la exportación a Excel están pendientes de implementación.
+

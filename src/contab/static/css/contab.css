@@ -2433,3 +2433,25 @@ input.detalle-ingresos-gastos__campo-cambio {
     padding-top: 0.5rem;
     border-top: 1px solid var(--color-borde-suave);
 }
+
+/* Repartos: alternar el fondo por apunte, no por imputación. */
+
+.irpf-tabla-repartos tbody tr:nth-child(even) {
+    background-color: transparent;
+}
+
+.irpf-tabla-repartos tbody:nth-of-type(even) {
+    background-color: var(--color-fondo-fila-alterna);
+}
+
+.irpf-tabla-repartos tbody + tbody tr:first-child td {
+    border-top: 1px solid var(--color-borde-separador);
+}
+
+/* Información secundaria de los períodos de reparto. */
+
+.irpf-intervalo-reparto {
+    font-size: 0.9em;
+    color: var(--color-texto-secundario);
+    white-space: nowrap;
+}

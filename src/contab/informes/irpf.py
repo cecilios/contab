@@ -15,9 +15,12 @@ from contab.fiscalidad import (
     importe_correspondiente_titular,
     porcentaje_imputacion_irpf,
 )
-from contab.informes.gastos_irpf import preparar_gastos_ordinarios
+from contab.informes.gastos_irpf import (
+    ImputacionIRPF,
+    RepartoIRPF,
+    preparar_gastos_irpf,
+)
 from contab.informes.services import (
-    _importe_firmado,
     destinos_apunte,
     importes_ingreso,
 )
@@ -94,27 +97,6 @@ class PeriodoIRPF:
             descripcion = f"Contrato {self.numero_contrato}"
 
         return f"{self.unidad.referencia} — {descripcion}"
-
-
-@dataclass(frozen=True)
-class ImputacionIRPF:
-    """Parte de un apunte asignada a un período."""
-
-    periodo: PeriodoIRPF
-    importe: int
-
-
-@dataclass(frozen=True)
-class RepartoIRPF:
-    """Distribución de un apunte entre varios períodos."""
-
-    fecha: date
-    concepto: str
-    categoria: str
-    desde: date
-    hasta: date
-    importe_original: int
-    imputaciones: list[ImputacionIRPF]
 
 
 @dataclass(frozen=True)
@@ -333,13 +315,9 @@ def _determinar_periodos(
 ) -> list[PeriodoIRPF]:
     """Determina los períodos arrendados y desalquilados."""
 
-    titularidad = periodo_titularidad(
+    titularidad = _titularidad_ejercicio(
         inmueble,
-        date(anio, 1, 1),
-        min(
-            date(anio, 12, 31),
-            date.today(),
-        ),
+        anio,
     )
 
     if titularidad is None:
@@ -370,6 +348,22 @@ def _determinar_periodos(
             periodo.desde,
             periodo.unidad.referencia,
         ),
+    )
+
+
+def _titularidad_ejercicio(
+    inmueble: Inmueble,
+    anio: int,
+) -> tuple[date, date] | None:
+    """Determina el período de titularidad del ejercicio completo."""
+
+    if anio > date.today().year:
+        return None
+
+    return periodo_titularidad(
+        inmueble,
+        date(anio, 1, 1),
+        date(anio, 12, 31),
     )
 
 
@@ -489,6 +483,9 @@ def _preparar_ingresos(
 ]:
     """Selecciona y clasifica los ingresos contables del ejercicio."""
 
+    if anio > date.today().year:
+        return {}, [], []
+
     ingresos_por_contrato = {}
     ingresos_sin_asignar = []
     rentas_comunidad = []
@@ -521,15 +518,12 @@ def _preparar_ingresos(
                     ).add(contrato)
 
     # Seleccionar los ingresos registrados en el ejercicio.
-    hoy = date.today()
-
     apuntes = sorted(
         (
             apunte
             for unidad in unidades
             for apunte in unidad.apuntes_contables
             if apunte.fecha.year == anio
-            and apunte.fecha <= hoy
             and apunte.naturaleza == "INGRESO"
             and apunte.categoria == "ING_INGRESOS"
             and apunte.subcategoria in (
@@ -623,97 +617,10 @@ def _preparar_ingresos(
     )
 
 
-def _linea_gasto(
-    apunte: ApunteContable,
-    distribucion: DistribucionApunte | None,
-    categorias: dict[str, CategoriaContable],
-) -> LineaIRPF:
-    """Prepara una línea de gasto a partir de la contabilidad."""
-
-    categoria = categorias.get(apunte.categoria)
-
-    if categoria is None:
-        raise ValueError(
-            f"La categoría contable {apunte.categoria} "
-            f"del gasto '{apunte.concepto}' "
-            "no está definida en el plan contable."
-        )
-
-    if categoria.naturaleza != "GASTO":
-        raise ValueError(
-            f"La categoría contable {apunte.categoria} "
-            "no corresponde a un gasto."
-        )
-
-    origen = (
-        distribucion
-        if distribucion is not None
-        else apunte
-    )
-
-    return LineaIRPF(
-        fecha=apunte.fecha,
-        concepto=apunte.concepto,
-        categoria=categoria.nombre,
-        importe=_importe_firmado(
-            apunte,
-            origen.base,
-        ),
-        es_ingreso=False,
-    )
-
-
-def _preparar_repartos(
-    periodos: list[PeriodoIRPF],
-    anio: int,
-) -> list[RepartoIRPF]:
-    """Prepara los repartos de los gastos entre períodos."""
-
-    if not periodos:
-        return []
-
-    # Gastos anuales simulados para visualizar el reparto.
-    repartos = []
-
-    for concepto, categoria, importe_diario in (
-        ("Seguro anual", "Primas de seguros", 100),
-        ("IBI", "Tributos", 200),
-    ):
-        imputaciones = [
-            ImputacionIRPF(
-                periodo=periodo,
-                importe=redondear_division(
-                    importe_diario
-                    * periodo.dias
-                    * periodo.unidad.participacion,
-                    10000,
-                ),
-            )
-            for periodo in periodos
-        ]
-
-        repartos.append(
-            RepartoIRPF(
-                fecha=date(anio, 1, 1),
-                concepto=concepto,
-                categoria=categoria,
-                desde=date(anio, 1, 1),
-                hasta=date(anio, 12, 31),
-                importe_original=sum(
-                    i.importe for i in imputaciones
-                ),
-                imputaciones=imputaciones,
-            )
-        )
-
-    return repartos
-
-
 def _preparar_detalle(
     periodos: list[PeriodoIRPF],
-    repartos: list[RepartoIRPF],
+    gastos: list[RepartoIRPF],
     ingresos_por_contrato: dict[Contrato, list[LineaIRPF]],
-    gastos_por_contrato: dict[Contrato, list[LineaIRPF]],
 ) -> list[DetallePeriodoIRPF]:
     """Prepara los ingresos y gastos de cada contrato."""
 
@@ -724,7 +631,7 @@ def _preparar_detalle(
 
         if not periodo.desalquilado:
 
-            # Incorporar los ingresos reales del contrato.
+            # Incorporar los ingresos del contrato.
             lineas.extend(
                 ingresos_por_contrato.get(
                     periodo.contrato,
@@ -732,24 +639,16 @@ def _preparar_detalle(
                 )
             )
 
-            # Incorporar los gastos ordinarios reales.
-            lineas.extend(
-                gastos_por_contrato.get(
-                    periodo.contrato,
-                    (),
-                )
-            )
-
-            # Incorporar la parte correspondiente de
-            # los apuntes que han sido repartidos.
-            for reparto in repartos:
-                for imputacion in reparto.imputaciones:
+            # Incorporar los gastos correspondientes
+            # al contrato, sean ordinarios o repartidos.
+            for gasto in gastos:
+                for imputacion in gasto.imputaciones:
                     if imputacion.periodo == periodo:
                         lineas.append(
                             LineaIRPF(
-                                fecha=reparto.fecha,
-                                concepto=reparto.concepto,
-                                categoria=reparto.categoria,
+                                fecha=gasto.fecha,
+                                concepto=gasto.concepto,
+                                categoria=gasto.categoria,
                                 importe=imputacion.importe,
                                 es_ingreso=False,
                             )
@@ -1006,13 +905,9 @@ def _preparar_renta_imputada(
         )
 
         if participacion_total != 10000:
-            titularidad = periodo_titularidad(
+            titularidad = _titularidad_ejercicio(
                 inmueble,
-                date(anio, 1, 1),
-                min(
-                    date(anio, 12, 31),
-                    date.today(),
-                ),
+                anio,
             )
 
             if titularidad is not None:
@@ -1107,32 +1002,24 @@ def preparar_informe_irpf(
         periodos,
     )
 
-    gastos_contables = preparar_gastos_ordinarios(
+    gastos = preparar_gastos_irpf(
         inmueble=inmueble,
         anio=anio,
         hoy=date.today(),
         periodos=periodos,
+        categorias=categorias or {},
     )
 
-    gastos_por_contrato = {
-        contrato: [
-            _linea_gasto(
-                apunte,
-                distribucion,
-                categorias or {},
-            )
-            for apunte, distribucion in gastos
-        ]
-        for contrato, gastos in gastos_contables.items()
-    }
-
-    repartos = _preparar_repartos(periodos, anio)
+    repartos = [
+        gasto
+        for gasto in gastos
+        if gasto.mostrar
+    ]
 
     detalle = _preparar_detalle(
         periodos,
-        repartos,
+        gastos,
         ingresos_por_contrato,
-        gastos_por_contrato,
     )
 
     resumen = _preparar_resumen(

@@ -1825,15 +1825,16 @@ Keep each declaration together when printing.
 
 ### Annual IRPF report
 
-The HTML report skeleton is implemented and its presentation
+The HTML report is implemented and its presentation
 has been validated by the user against Renta WEB.
 
 The report is still under development. Property identification,
-annual fiscal data, contracts, rental and vacant periods, and
-imputed real-estate income are obtained from real data.
+annual fiscal data, contracts, rental and vacant periods,
+imputed real-estate income, accounting entries and expense
+allocations are obtained from real data.
 
-Accounting entries, expense allocations, depreciation and
-rental income reductions are still simulated.
+Depreciation and rental income reductions are still simulated.
+Fiscal classification of expenses is not yet implemented.
 
 It must not yet be used to prepare tax returns.
 
@@ -1845,19 +1846,23 @@ Implementation:
 
 - `src/contab/informes/routes.py`
 - `src/contab/informes/irpf.py`
+- `src/contab/informes/gastos_irpf.py`
+- `src/contab/informes/services.py`
 - `src/contab/informes/templates/informes/irpf.html`
 - `src/contab/periodos.py`
 - `src/contab/fiscalidad.py`
+- `src/contab/calculos.py`
 
 Tests:
 
 - `tests/test_informes_irpf.py`
 - `tests/test_informes_routes.py`
 
-`preparar_informe_irpf()` coordinates four independent stages:
+`preparar_informe_irpf()` coordinates the following stages:
 
 - `_determinar_periodos()`
-- `_preparar_repartos()`
+- `_preparar_ingresos()`
+- `preparar_gastos_irpf()`
 - `_preparar_detalle()`
 - `_preparar_resumen()`
 
@@ -1874,8 +1879,10 @@ The report contains:
 
 - Property identification, ownership and annual fiscal data.
 - Fiscal summary by contract.
-- Expense allocations.
+- Expense allocations in a single compact table.
 - Chronological detail by contract and vacant period.
+- Rental income pending contract assignment, when applicable.
+- Income attributed by owners' associations, when applicable.
 - Final fiscal control totals.
 
 The final control totals are:
@@ -1944,8 +1951,13 @@ Rental periods are obtained from actual contracts.
   the property's ownership period.
 - The acquisition date is inclusive and the transfer
   date is exclusive.
-- The current fiscal year is limited to the current date.
-- Future fiscal years contain no elapsed periods.
+- The entire selected fiscal year is considered, even
+  when the year has not yet ended.
+- Current-year reports are provisional because accounting
+  entries and contract information may still change.
+- Fiscal years that have not yet started contain no periods.
+- `_titularidad_ejercicio()` applies these rules consistently
+  to occupancy periods and imputed income calculations.
 - Child units inherit the ownership period of their parent.
 - Overlapping contracts within the same unit are rejected.
 - Simultaneous contracts in different child units are supported.
@@ -1989,12 +2001,141 @@ The common module `fiscalidad.py` provides:
 - `calcular_renta_imputada()`: monetary calculation shared
   by IRPF and IRNR.
 
+#### Accounting entries and income
+
+Accounting entries are selected according to their accounting
+date and the requested fiscal year.
+
+All accounting entries belonging to the selected year are
+considered, even when their date is later than the date
+of consultation.
+
+Future fiscal years are excluded.
+
+Rental income is assigned to contracts using existing invoice
+and expected-movement links, accounting periods or applicable
+contract dates.
+
+Income that cannot be assigned reliably is presented separately
+rather than silently excluded or attributed to another contract.
+
+Income attributed by owners' associations is shown in a separate
+section and is not included in rental income totals.
+
+The common function `destinos_apunte()` in
+`informes/services.py` preserves and validates existing spatial
+accounting distributions.
+
+The detailed report preserves full accounting amounts.
+The fiscal summary applies the taxpayer's ownership share
+after grouping the corresponding amounts.
+
+#### Expenses and allocations
+
+Expense preparation is implemented in
+`informes/gastos_irpf.py`.
+
+The same preparation process handles ordinary expenses,
+annual expenses and spatial or temporal allocations.
+
+Current functional criteria:
+
+- Include expenses with treatment `CONTABILIZAR` or `FACTURAR`.
+- Exclude all expenses with treatment `REPERCUTIR` from
+  this report, including portions borne by the owner.
+- Preserve the original expense when it is subsequently
+  invoiced to a tenant.
+- Preserve the sign of negative accounting entries.
+- Use accounting bases; supported VAT treatment is not yet
+  implemented as part of fiscal classification.
+- Use the accounting entry date to select the fiscal year.
+- Use the expense period to determine its allocation.
+- Expenses without a period are treated as punctual expenses.
+- Annual expenses must explicitly cover the entire calendar year.
+- Preserve historical spatial distributions and percentages.
+- Preserve existing contract allocations and calculate
+  only the portions that still require allocation.
+- Exclude expenses attributed to vacant periods from the
+  rental expense totals.
+
+The exclusion of repercuted expenses is specific to the current
+IRPF report design. It does not modify the treatment of those
+expenses in the other accounting reports and requires review
+before final fiscal validation.
+
+Ordinary expenses spanning two fiscal years are selected
+according to their accounting date.
+
+A portion corresponding to the preceding year may be assigned
+to a contract that continues in the selected year.
+
+Amounts that cannot be assigned to periods included in the
+report are preserved separately in `importe_fuera_periodos`.
+They are not included in the fiscal summary.
+
+No expense is automatically transferred to another fiscal year.
+
+#### Expense allocation data
+
+`gastos_irpf.py` defines:
+
+- `ImputacionIRPF`: amount, destination period, effective
+  allocation dates, days and historical participation.
+- `RepartoIRPF`: original accounting entry information,
+  allocations and amounts outside the report periods.
+
+Both ordinary and allocated expenses use the same structure.
+
+The `mostrar` attribute determines whether an expense must
+also appear in the visible allocation section.
+
+The chronological detail and fiscal summary reuse the
+prepared allocations without recalculating them.
+
+The sum of allocated amounts and amounts outside the report
+periods must equal the original accounting amount.
+
+`repartir_importe_por_pesos()` in `calculos.py` provides
+proportional monetary allocation, shared with accounting services.
+
+It preserves the original total in cents and prevents rounding
+from producing allocations with the opposite sign.
+
+#### Allocation presentation
+
+All allocations are presented in a single table with one
+shared header.
+
+Each accounting entry uses a separate HTML table body.
+Common cells span the corresponding allocation rows.
+
+The background colour alternates by accounting entry rather
+than by individual allocation.
+
+Allocation dates are shown only when they differ from the
+original expense period.
+
+The table preserves original amounts, destinations, allocation
+days, applicable historical participation percentages and
+allocated amounts.
+
+Individual allocation totals are not repeated when the
+original amount already provides the necessary control figure.
+
+Amounts outside the report periods are identified explicitly.
+
+Ordinary expenses that do not require visible allocations
+appear directly in the contract detail.
+
+An internal link at the end of the report allows the user
+to return to its beginning without repeating the consultation.
+
 #### Remaining implementation
 
-- Actual accounting entries and expense allocations.
-- Fiscal classification of accounting entries.
-- Depreciation.
+- Depreciation of properties and usufruct rights.
 - Rental income reductions.
+- Independent fiscal classification of accounting entries.
+- Final validation of fiscal expense treatment.
 - XLSX export.
 
 

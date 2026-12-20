@@ -18,6 +18,7 @@ from contab.database import Base
 from contab.models import (
     ApunteContable,
     DatosFiscalesInmueble,
+    DistribucionApunte,
     Contrato,
     ContratoInquilino,
     Inmueble,
@@ -4297,5 +4298,228 @@ def test_irpf_muestra_gastos_ordinarios_reales(
 
     # Ya no aparece el gasto ordinario simulado.
     assert "Reparación menor" not in html
+
+
+def test_irpf_muestra_reparto_espacial_real(
+    consulta_irpf,
+):
+    """Presenta todos los repartos en una tabla compacta."""
+
+    client, identificadores = consulta_irpf
+
+    inmueble_id = identificadores["IRPF-PADRE"]
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        local1 = session.get(
+            Inmueble,
+            identificadores["IRPF-HIJO-1"],
+        )
+
+        local2 = session.get(
+            Inmueble,
+            identificadores["IRPF-HIJO-2"],
+        )
+
+        # El usuario contabiliza un gasto común
+        # cuyo período comprende un cambio de ocupación.
+        gasto_enero = ApunteContable(
+            inmueble=inmueble,
+            fecha=date(2025, 2, 1),
+            naturaleza="GASTO",
+            categoria="GAS_COMUNIDAD",
+            concepto="Comunidad parcial enero",
+            periodo_desde=date(2025, 1, 15),
+            periodo_hasta=date(2025, 2, 14),
+            dia_hasta_incluido=True,
+            base=31000,
+            iva_importe=0,
+            retencion_importe=0,
+            total=31000,
+            tratamiento="CONTABILIZAR",
+        )
+
+        # Contabiliza otro gasto común durante
+        # un período en que ambos locales están alquilados.
+        gasto_febrero = ApunteContable(
+            inmueble=inmueble,
+            fecha=date(2025, 2, 20),
+            naturaleza="GASTO",
+            categoria="GAS_COMUNIDAD",
+            concepto="Comunidad general febrero",
+            periodo_desde=date(2025, 2, 1),
+            periodo_hasta=date(2025, 2, 28),
+            dia_hasta_incluido=True,
+            base=10000,
+            iva_importe=0,
+            retencion_importe=0,
+            total=10000,
+            tratamiento="CONTABILIZAR",
+        )
+
+        # Los gastos conservan las participaciones
+        # históricas del reparto contable.
+        for apunte, base1, base2 in (
+            (gasto_enero, 9300, 21700),
+            (gasto_febrero, 3000, 7000),
+        ):
+            apunte.distribuciones = [
+                DistribucionApunte(
+                    inmueble=local1,
+                    participacion=3000,
+                    base=base1,
+                    iva_importe=0,
+                    retencion_importe=0,
+                    total=base1,
+                ),
+                DistribucionApunte(
+                    inmueble=local2,
+                    participacion=7000,
+                    base=base2,
+                    iva_importe=0,
+                    retencion_importe=0,
+                    total=base2,
+                ),
+            ]
+
+            session.add(apunte)
+
+        session.commit()
+
+    # El usuario consulta el informe del inmueble.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+        },
+    )
+
+    assert response.status_code == 200
+
+    html = response.text
+
+    repartos_html = html[
+        html.index('id="repartos-irpf"'):
+        html.index('id="detalle-irpf"')
+    ]
+
+    # Todos los apuntes comparten una única tabla
+    # y una única cabecera.
+    assert repartos_html.count("<table") == 1
+    assert repartos_html.count("<thead") == 1
+
+    # Los datos comunes de cada apunte aparecen
+    # una sola vez.
+    assert repartos_html.count(
+        "Comunidad parcial enero"
+    ) == 1
+
+    assert repartos_html.count(
+        "Comunidad general febrero"
+    ) == 1
+
+    # Las celdas compartidas abarcan todas las
+    # imputaciones del apunte correspondiente.
+    assert repartos_html.count('rowspan="3"') == 3
+    assert repartos_html.count('rowspan="2"') == 3
+
+    filas = _extraer_filas_detalle(
+        repartos_html
+    )
+
+    # El primer gasto tiene tres destinos:
+    # local 1, local 2 desalquilado y local 2 alquilado.
+    assert [
+        "01/02/2025",
+        "Comunidad parcial enero 15/01/2025 – 14/02/2025",
+        "310,00",
+        "IRPF-HIJO-1 — Contrato 1",
+        "31",
+        "30 %",
+        "93,00",
+    ] in filas
+
+    assert [
+        "IRPF-HIJO-2 — Desalquilado 15/01/2025 – 31/01/2025",
+        "17",
+        "70 %",
+        "119,00",
+    ] in filas
+
+    assert [
+        "IRPF-HIJO-2 — Contrato 1 01/02/2025 – 14/02/2025",
+        "14",
+        "70 %",
+        "98,00",
+    ] in filas
+
+    # El segundo gasto solo requiere reparto espacial.
+    assert [
+        "20/02/2025",
+        "Comunidad general febrero 01/02/2025 – 28/02/2025",
+        "100,00",
+        "IRPF-HIJO-1 — Contrato 1",
+        "28",
+        "30 %",
+        "30,00",
+    ] in filas
+
+    assert [
+        "IRPF-HIJO-2 — Contrato 1",
+        "28",
+        "70 %",
+        "70,00",
+    ] in filas
+
+    # No se repiten los totales individuales.
+    assert "Total repartido" not in repartos_html
+
+    # Una cabecera y cinco filas de imputaciones.
+    assert len(filas) == 6
+
+    assert "Seguro anual" not in repartos_html
+
+
+def test_irpf_enlace_inicio_informe(consulta_irpf):
+    """Permite volver al inicio sin abandonar el informe."""
+
+    client, identificadores = consulta_irpf
+
+    # El usuario consulta el informe de un inmueble.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": identificadores["IRPF-PISO"],
+        },
+    )
+
+    assert response.status_code == 200
+
+    html = response.text
+
+    # Existe un destino al comienzo del informe.
+    assert 'id="inicio-irpf"' in html
+
+    # El usuario puede volver a dicho destino
+    # desde el final del informe.
+    assert 'href="#inicio-irpf"' in html
+    assert "Ir al inicio del informe" in html
+
+    assert (
+        html.index('id="inicio-irpf"')
+        < html.index('id="resumen-irpf"')
+        < html.rindex("Volver a informes")
+        < html.index('href="#inicio-irpf"')
+    )
 
 
