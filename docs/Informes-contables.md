@@ -222,6 +222,7 @@ subdividido, incluyendo en este último caso todos sus locales hijos.
 El informe comprende:
 
 - Datos identificativos, de titularidad y fiscales del inmueble.
+- Cálculo y justificación de la amortización del inmueble.
 - Resumen fiscal por contrato.
 - Períodos desalquilados y renta inmobiliaria imputada.
 - Justificación de los repartos de gastos.
@@ -267,9 +268,64 @@ El detalle conserva los importes completos registrados en
 la contabilidad. El resumen presenta los importes correspondientes
 a la titularidad del usuario.
 
+### Amortización
+
+El informe calcula la amortización correspondiente al ejercicio,
+distinguiendo entre inmuebles en plena propiedad y derechos de
+usufructo vitalicio.
+
+Para inmuebles en plena propiedad se determina la base amortizable
+comparando el coste de adquisición correspondiente a la construcción
+con su valor catastral.
+
+Para los derechos de usufructo vitalicio se utiliza el coste de
+adquisición del propio derecho, incluidos los gastos de adquisición.
+
+Actualmente se aplica un porcentaje de amortización del 3 %.
+
+La amortización se calcula proporcionalmente a los días arrendados
+y, en los inmuebles subdivididos, a la participación de cada local.
+
+No se amortizan los períodos desalquilados.
+
+Se tienen en cuenta el límite acumulado de amortización y, en los
+usufructos, el límite correspondiente a los ingresos íntegros
+del arrendamiento.
+
+La amortización acumulada de ejercicios anteriores se obtiene
+exclusivamente de los importes registrados en Contab. Estos datos
+pueden no representar el histórico completo.
+
+El informe muestra:
+
+- Los datos utilizados para determinar la base amortizable.
+- El porcentaje de amortización aplicado.
+- La amortización anual y la correspondiente a los días arrendados.
+- Los límites aplicables.
+- La amortización total del inmueble o derecho.
+- La amortización ajustada al porcentaje de titularidad.
+
+El resumen fiscal presenta la amortización correspondiente a
+cada contrato, ajustada a la titularidad del usuario.
+
+Cuando faltan datos necesarios para calcular la amortización,
+esta y los rendimientos netos que dependen de ella quedan
+pendientes de cálculo.
+
+La consulta del informe no modifica los datos fiscales almacenados.
+El usuario registrará posteriormente la amortización efectivamente
+aplicada, utilizando el importe total y no el ajustado a su
+porcentaje de titularidad.
+
+No se contemplan todavía las mejoras del inmueble ni la
+amortización de los bienes muebles cedidos con el arrendamiento.
+
+
 ### Funcionalidades pendientes
 
-El cálculo de la amortización, las reducciones por arrendamiento
-de vivienda, la clasificación fiscal definitiva de los gastos
-y la exportación a Excel están pendientes de implementación.
+Las reducciones por arrendamiento de vivienda, la clasificación
+fiscal definitiva de los gastos y la exportación a Excel están
+pendientes de implementación.
+
+Queda pendiente la validación fiscal definitiva del informe.
 

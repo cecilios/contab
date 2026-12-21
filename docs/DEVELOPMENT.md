@@ -1833,7 +1833,10 @@ annual fiscal data, contracts, rental and vacant periods,
 imputed real-estate income, accounting entries and expense
 allocations are obtained from real data.
 
-Depreciation and rental income reductions are still simulated.
+Property and lifetime usufruct depreciation is calculated
+from real data.
+
+Rental income reductions are still simulated.
 Fiscal classification of expenses is not yet implemented.
 
 It must not yet be used to prepare tax returns.
@@ -1847,6 +1850,7 @@ Implementation:
 - `src/contab/informes/routes.py`
 - `src/contab/informes/irpf.py`
 - `src/contab/informes/gastos_irpf.py`
+- `src/contab/informes/amortizacion_irpf.py`
 - `src/contab/informes/services.py`
 - `src/contab/informes/templates/informes/irpf.html`
 - `src/contab/periodos.py`
@@ -1864,6 +1868,7 @@ Tests:
 - `_preparar_ingresos()`
 - `preparar_gastos_irpf()`
 - `_preparar_detalle()`
+- `preparar_amortizacion_irpf()`
 - `_preparar_resumen()`
 
 The report uses structured data rather than generated HTML
@@ -1878,6 +1883,7 @@ and calculation logic.
 The report contains:
 
 - Property identification, ownership and annual fiscal data.
+- Depreciation calculation and supporting data.
 - Fiscal summary by contract.
 - Expense allocations in a single compact table.
 - Chronological detail by contract and vacant period.
@@ -2130,12 +2136,82 @@ appear directly in the contract detail.
 An internal link at the end of the report allows the user
 to return to its beginning without repeating the consultation.
 
+#### Depreciation
+
+Depreciation is implemented in
+`informes/amortizacion_irpf.py`.
+
+The public function `preparar_amortizacion_irpf()` returns
+an `AmortizacionIRPF` object containing the calculation data
+and the amounts allocated to each rental period.
+
+The calculation is performed for the full property or
+usufruct right before applying the taxpayer's ownership share.
+
+Current implementation:
+
+- Full ownership uses the greater of the acquisition cost
+  attributable to the building and its cadastral building value.
+- The building acquisition cost also determines the accumulated
+  depreciation limit.
+- Lifetime usufruct uses the acquisition cost of the right,
+  including acquisition expenses, without excluding land value.
+- Usufruct depreciation is additionally limited by gross
+  rental income.
+- The valuation percentage of the usufruct right is not
+  applied to the acquisition cost or rental income.
+- The depreciation rate is currently 3 %, encapsulated in
+  `_porcentaje_amortizacion()`.
+- Rental periods are weighted by their actual days and,
+  for subdivided properties, by each unit's participation.
+- Calendar-year calculations include leap years.
+- Vacant periods generate no depreciation.
+- Monetary allocations preserve the calculated total in cents.
+- Ownership-adjusted allocations preserve the ownership-adjusted
+  total through cumulative rounding.
+
+The `amortizacion_aplicada` field stores the depreciation
+of the full property or usufruct right, not the amount
+corresponding to a particular taxpayer.
+
+Previous years' registered amounts are used to calculate
+remaining depreciation limits. Missing historical records
+are not reconstructed.
+
+Calculated depreciation is never persisted automatically.
+
+`AmortizacionIRPF.total` and `total_titular` provide the full
+and ownership-adjusted amounts respectively.
+
+The fiscal summary reuses `importes_titular` rather than
+recalculating depreciation or applying the ownership share again.
+
+The HTML depreciation section precedes the fiscal summary
+and displays both depreciation totals.
+
+Missing calculation data is represented by `None`, distinct
+from a calculated zero amount.
+
+`FilaResumenIRPF.total` returns `None` when any of its
+component amounts is unknown. This uncertainty propagates
+to dependent net income amounts and final control totals.
+
+The depreciation service and presentation are covered by
+tests in `test_informes_irpf.py` and `test_informes_routes.py`.
+
+No database changes are required.
+
+Depreciation of improvements and movable assets, alternative
+depreciation rates and reconstruction of historical depreciation
+remain outside the current implementation.
+
 #### Remaining implementation
 
-- Depreciation of properties and usufruct rights.
 - Rental income reductions.
 - Independent fiscal classification of accounting entries.
 - Final validation of fiscal expense treatment.
+- Final validation of depreciation data entry in Renta WEB,
+  particularly for simultaneous property uses.
 - XLSX export.
 
 

@@ -312,6 +312,34 @@ def fecha_irpf_2027(monkeypatch):
     )
 
 
+def _crear_inmueble_amortizable(
+    tipo: str = "P",
+    *,
+    derecho: str = "PLENA_PROPIEDAD",
+    adquisicion: int = 18000000,
+    gastos: int = 300000,
+    titularidad: int = 10000,
+) -> Inmueble:
+    """Construye un inmueble con datos de adquisición."""
+
+    inmueble = _crear_inmueble(tipo)
+
+    inmueble.tipo_derecho = derecho
+    inmueble.tipo_adquisicion = "ONEROSA"
+    inmueble.importe_adquisicion = adquisicion
+    inmueble.gastos_adquisicion = gastos
+    inmueble.porcentaje_titular = titularidad
+
+    inmueble.porcentaje_derecho = (
+        10000
+        if derecho == "PLENA_PROPIEDAD"
+        else 3000
+    )
+
+    return inmueble
+
+
+
 
 
 def test_irpf_detalle_acumula_iva_y_retenciones() -> None:
@@ -398,7 +426,12 @@ def test_irpf_coherencia_resumen_y_detalle(
 ) -> None:
     """El resumen fiscal se obtiene del detalle de los contratos."""
 
-    inmueble = _crear_inmueble(tipo)
+    inmueble = _crear_inmueble_amortizable(tipo)
+
+    _crear_datos_fiscales(
+        inmueble,
+        2025,
+    )
 
     # El usuario dispone de contratos reales
     # durante el ejercicio consultado.
@@ -505,6 +538,18 @@ def test_irpf_coherencia_resumen_y_detalle(
     # El rendimiento neto se calcula sin incorporar
     # el IVA repercutido ni las retenciones.
     amortizaciones = filas["Amortización"].importes
+
+    # El resumen utiliza la amortización real
+    # correspondiente a cada contrato.
+    assert (
+        amortizaciones
+        == informe.amortizacion.importes_titular
+    )
+
+    assert (
+        filas["Amortización"].total
+        == informe.amortizacion.total_titular
+    )
 
     rendimientos_netos = [
         ingreso - gasto - amortizacion
@@ -1824,11 +1869,13 @@ def test_irpf_contrato_sin_ingresos_contabilizados():
 def test_irpf_importes_correspondientes_titularidad():
     """Aplica la titularidad únicamente en el resumen fiscal."""
 
-    inmueble = _crear_inmueble("L")
-
-    inmueble.tipo_derecho = "USUFRUCTO"
-    inmueble.porcentaje_titular = 5000
-    inmueble.porcentaje_derecho = 3000
+    inmueble = _crear_inmueble_amortizable(
+        "L",
+        derecho="USUFRUCTO",
+        adquisicion=6000000,
+        gastos=300000,
+        titularidad=5000,
+    )
 
     _crear_contrato(
         inmueble,
@@ -1874,8 +1921,8 @@ def test_irpf_importes_correspondientes_titularidad():
         == 19001
     )
 
-    # También se aplica la titularidad a los gastos
-    # que todavía son simulados.
+    # Los gastos del resumen corresponden
+    # a la titularidad del usuario.
     gastos = filas[
         "Total gastos contabilizados"
     ].total
@@ -1883,6 +1930,13 @@ def test_irpf_importes_correspondientes_titularidad():
     assert gastos == (detalle.gastos + 1) // 2
 
     amortizacion = filas["Amortización"].total
+
+    # La amortización completa es de 1.890 euros.
+    # El resumen solo incorpora el 50 %.
+    assert informe.amortizacion.total == 189000
+    assert informe.amortizacion.total_titular == 94500
+
+    assert amortizacion == 94500
 
     assert (
         filas["Rendimiento neto antes de reducciones"].total
@@ -3456,5 +3510,560 @@ def test_irpf_gasto_periodo_ejercicio_siguiente(
     }
 
     assert filas["Total gastos contabilizados"].total == 1600
+
+
+@pytest.mark.parametrize(
+    (
+        "tipo_adquisicion",
+        "adquisicion",
+        "base_esperada",
+        "limite_esperado",
+        "amortizacion_esperada",
+    ),
+    [
+        (
+            "ONEROSA",
+            18000000,
+            12200000,
+            12200000,
+            366000,
+        ),
+        (
+            "LUCRATIVA",
+            9000000,
+            8000000,
+            6200000,
+            240000,
+        ),
+    ],
+)
+def test_irpf_amortizacion_plena_propiedad(
+    tipo_adquisicion,
+    adquisicion,
+    base_esperada,
+    limite_esperado,
+    amortizacion_esperada,
+):
+    """Selecciona la mayor base amortizable."""
+
+    inmueble = _crear_inmueble_amortizable(
+        adquisicion=adquisicion,
+        titularidad=5000,
+    )
+
+    inmueble.tipo_adquisicion = tipo_adquisicion
+
+    # El usuario registra los datos catastrales
+    # y un contrato vigente durante todo el año.
+    _crear_datos_fiscales(
+        inmueble,
+        2025,
+        valor_catastral=12000000,
+    )
+
+    _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+    )
+
+    # Consulta el informe anual.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    amortizacion = informe.amortizacion
+
+    assert amortizacion.base_amortizable == base_esperada
+    assert amortizacion.limite_acumulado == limite_esperado
+    assert amortizacion.porcentaje == 300
+
+    assert amortizacion.importes == [
+        amortizacion_esperada,
+    ]
+
+    assert amortizacion.importes_titular == [
+        amortizacion_esperada // 2,
+    ]
+
+    assert amortizacion.total == amortizacion_esperada
+    assert (
+        amortizacion.total_titular
+        == amortizacion_esperada // 2
+    )
+
+
+@pytest.mark.parametrize(
+    ("anterior", "esperada"),
+    [
+        (7900000, 100000),
+        (8000000, 0),
+    ],
+)
+def test_irpf_amortizacion_limite_acumulado(
+    anterior,
+    esperada,
+):
+    """Comprueba el límite sobre el inmueble completo."""
+
+    inmueble = _crear_inmueble_amortizable(
+        adquisicion=12000000,
+        gastos=0,
+        titularidad=5000,
+    )
+
+    inmueble.fecha_adquisicion = date(1980, 1, 1)
+
+    # El usuario dispone de amortizaciones registradas
+    # correspondientes al inmueble completo.
+    fiscal_2023 = _crear_datos_fiscales(
+        inmueble,
+        2023,
+    )
+
+    fiscal_2023.amortizacion_aplicada = anterior // 2
+
+    fiscal_2024 = _crear_datos_fiscales(
+        inmueble,
+        2024,
+    )
+
+    fiscal_2024.amortizacion_aplicada = (
+        anterior - fiscal_2023.amortizacion_aplicada
+    )
+
+    # Registra los datos fiscales del ejercicio consultado.
+    fiscal_2025 = _crear_datos_fiscales(
+        inmueble,
+        2025,
+        valor_catastral=15000000,
+    )
+
+    fiscal_2025.amortizacion_aplicada = 190000
+
+    _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+    )
+
+    # Consulta el informe sin modificar los datos registrados.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    amortizacion = informe.amortizacion
+
+    # Debe utilizarse el valor catastral para el
+    # límite anual y el de adquisición para el acumulado.
+    assert amortizacion.base_amortizable == 10000000
+    assert amortizacion.limite_acumulado == 8000000
+
+    assert (
+        informe.amortizacion_anterior_registrada
+        == anterior
+    )
+
+    assert amortizacion.total == esperada
+    assert amortizacion.total_titular == esperada // 2
+
+    assert amortizacion.importes == [esperada]
+
+    assert amortizacion.importes_titular == [
+        esperada // 2,
+    ]
+
+    # Consultar el informe no modifica la amortización
+    # registrada por el usuario para ese ejercicio.
+    assert fiscal_2025.amortizacion_aplicada == 190000
+
+
+def test_irpf_amortizacion_por_contratos_anio_bisiesto():
+    """Prorratea la amortización por días arrendados."""
+
+    inmueble = _crear_inmueble_amortizable(
+        titularidad=5000,
+    )
+
+    _crear_datos_fiscales(
+        inmueble,
+        2024,
+    )
+
+    # El inmueble permanece alquilado durante enero
+    # y febrero y, posteriormente, durante abril.
+    primero = _crear_contrato(
+        inmueble,
+        date(2024, 1, 1),
+        date(2024, 2, 29),
+    )
+
+    segundo = _crear_contrato(
+        inmueble,
+        date(2024, 4, 1),
+        date(2024, 4, 30),
+    )
+
+    # El usuario consulta un ejercicio bisiesto.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2024,
+    )
+
+    amortizacion = informe.amortizacion
+
+    arrendados = [
+        detalle.periodo
+        for detalle in informe.detalle
+        if not detalle.periodo.desalquilado
+    ]
+
+    assert [
+        (periodo.contrato, periodo.dias)
+        for periodo in arrendados
+    ] == [
+        (primero, 60),
+        (segundo, 30),
+    ]
+
+    # La amortización anual completa es de 3.660 euros.
+    # En un año de 366 días equivale a 10 euros diarios.
+    assert amortizacion.importes == [
+        60000,
+        30000,
+    ]
+
+    assert amortizacion.importes_titular == [
+        30000,
+        15000,
+    ]
+
+    assert amortizacion.total == 90000
+    assert amortizacion.total_titular == 45000
+
+
+def test_irpf_amortizacion_inmueble_subdividido():
+    """Distribuye la amortización por superficie y días."""
+
+    inmueble = _crear_inmueble_amortizable(
+        "T",
+        titularidad=5000,
+    )
+
+    _crear_datos_fiscales(
+        inmueble,
+        2024,
+    )
+
+    local1, local2 = inmueble.locales
+
+    # El primer local está alquilado todo el año.
+    _crear_contrato(
+        local1,
+        date(2024, 1, 1),
+    )
+
+    # El segundo local permanece desalquilado
+    # durante los primeros 31 días.
+    _crear_contrato(
+        local2,
+        date(2024, 2, 1),
+    )
+
+    # El usuario consulta el inmueble completo.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2024,
+    )
+
+    amortizacion = informe.amortizacion
+
+    assert amortizacion.base_amortizable == 12200000
+
+    # Local 1: 3.660 euros x 40 %.
+    # Local 2: 3.660 euros x 60 % x 335/366.
+    assert amortizacion.importes == [
+        146400,
+        201000,
+    ]
+
+    assert amortizacion.importes_titular == [
+        73200,
+        100500,
+    ]
+
+    assert amortizacion.total == 347400
+    assert amortizacion.total_titular == 173700
+
+
+@pytest.mark.parametrize(
+    ("ingresos", "esperada"),
+    [
+        (300000, 189000),
+        (100000, 100000),
+    ],
+)
+def test_irpf_amortizacion_usufructo_vitalicio(
+    ingresos,
+    esperada,
+):
+    """Amortiza el derecho con el límite de sus ingresos."""
+
+    inmueble = _crear_inmueble_amortizable(
+        "L",
+        derecho="USUFRUCTO",
+        adquisicion=6000000,
+        gastos=300000,
+        titularidad=5000,
+    )
+
+    # El usuario dispone de un usufructo vitalicio
+    # arrendado durante todo el ejercicio.
+    _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+    )
+
+    # Contabiliza los ingresos del alquiler.
+    _crear_ingreso(
+        inmueble,
+        date(2025, 2, 1),
+        ingresos,
+        iva=ingresos * 21 // 100,
+        retencion=ingresos * 19 // 100,
+    )
+
+    # Consulta el informe sin datos catastrales registrados.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    amortizacion = informe.amortizacion
+
+    # El porcentaje de valoración del usufructo
+    # no vuelve a aplicarse sobre su valor de adquisición.
+    assert amortizacion.base_amortizable == 6300000
+    assert amortizacion.limite_acumulado == 6300000
+    assert amortizacion.porcentaje == 300
+
+    assert amortizacion.total == esperada
+    assert amortizacion.total_titular == esperada // 2
+
+    assert amortizacion.importes == [esperada]
+
+    assert amortizacion.importes_titular == [
+        esperada // 2,
+    ]
+
+
+def test_irpf_amortizacion_usufructo_limite_acumulado():
+    """No amortiza más que el coste del derecho."""
+
+    inmueble = _crear_inmueble_amortizable(
+        "L",
+        derecho="USUFRUCTO",
+        adquisicion=6000000,
+        gastos=300000,
+        titularidad=5000,
+    )
+
+    inmueble.fecha_adquisicion = date(1980, 1, 1)
+
+    # El derecho está prácticamente amortizado.
+    fiscal = _crear_datos_fiscales(
+        inmueble,
+        2024,
+    )
+
+    fiscal.amortizacion_aplicada = 6250000
+
+    _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+    )
+
+    # Los ingresos superan la amortización anual.
+    _crear_ingreso(
+        inmueble,
+        date(2025, 2, 1),
+        1000000,
+    )
+
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    amortizacion = informe.amortizacion
+
+    assert amortizacion.limite_acumulado == 6300000
+
+    assert (
+        informe.amortizacion_anterior_registrada
+        == 6250000
+    )
+
+    assert amortizacion.total == 50000
+    assert amortizacion.total_titular == 25000
+
+
+@pytest.mark.parametrize(
+    "dato_incompleto",
+    [
+        "sin_datos_fiscales",
+        "sin_valor_catastral",
+        "sin_adquisicion",
+    ],
+)
+def test_irpf_amortizacion_datos_insuficientes(
+    dato_incompleto,
+):
+    """No genera amortizaciones ficticias sin datos suficientes."""
+
+    inmueble = _crear_inmueble_amortizable()
+
+    _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+    )
+
+    # El usuario todavía no ha completado
+    # todos los datos necesarios del inmueble.
+    if dato_incompleto == "sin_valor_catastral":
+        _crear_datos_fiscales(
+            inmueble,
+            2025,
+            valor_catastral=0,
+        )
+
+    elif dato_incompleto == "sin_adquisicion":
+        inmueble.importe_adquisicion = 0
+        inmueble.gastos_adquisicion = 0
+
+        _crear_datos_fiscales(
+            inmueble,
+            2025,
+        )
+
+    # Consulta el informe con información incompleta.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    amortizacion = informe.amortizacion
+
+    assert amortizacion.total is None
+    assert amortizacion.total_titular is None
+    assert amortizacion.motivo
+
+    # Los importes dependientes de la amortización
+    # tampoco pueden calcularse.
+    filas = {
+        fila.concepto: fila
+        for fila in informe.resumen.filas
+    }
+
+    for concepto in (
+        "Amortización",
+        "Rendimiento neto antes de reducciones",
+        "Reducción por arrendamiento de vivienda",
+        "Rendimiento neto reducido",
+    ):
+        assert filas[concepto].importes == [None]
+        assert filas[concepto].total is None
+
+    # Los ingresos y gastos conocidos siguen
+    # disponibles en el resumen.
+    assert filas["Ingresos íntegros"].total == 0
+    assert filas["Total gastos contabilizados"].total == 0
+
+    # El total general tampoco presenta como cero
+    # un rendimiento que no se ha podido calcular.
+    assert (
+        informe.resumen.rendimiento_neto_reducido
+        is None
+    )
+
+
+def test_irpf_amortizacion_inmueble_desalquilado():
+    """No calcula amortización para períodos desalquilados."""
+
+    inmueble = _crear_inmueble("P")
+
+    # El usuario consulta un inmueble que no ha estado
+    # arrendado durante ningún día del ejercicio.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    amortizacion = informe.amortizacion
+
+    assert amortizacion.importes == []
+    assert amortizacion.importes_titular == []
+
+    assert amortizacion.total == 0
+    assert amortizacion.total_titular == 0
+    assert amortizacion.motivo is None
+
+    # Al no existir arrendamientos, el rendimiento
+    # del capital inmobiliario es cero.
+    assert (
+        informe.resumen.rendimiento_neto_reducido
+        == 0
+    )
+
+
+def test_irpf_amortizacion_redondeo_titularidad():
+    """Conserva la coherencia de los céntimos del resumen."""
+
+    inmueble = _crear_inmueble_amortizable(
+        adquisicion=18000,
+        gastos=250,
+        titularidad=5000,
+    )
+
+    _crear_datos_fiscales(
+        inmueble,
+        2025,
+        valor_catastral=12000,
+    )
+
+    # El inmueble tiene tres contratos consecutivos
+    # de un solo día de duración.
+    for dia in (1, 2, 3):
+        _crear_contrato(
+            inmueble,
+            date(2025, 1, dia),
+            date(2025, 1, dia),
+        )
+
+    # El usuario consulta el informe anual.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    amortizacion = informe.amortizacion
+
+    # La amortización completa asciende a tres céntimos.
+    assert amortizacion.importes == [1, 1, 1]
+    assert amortizacion.total == 3
+
+    # El 50 % del total, redondeado, son dos céntimos.
+    assert amortizacion.importes_titular == [1, 0, 1]
+    assert amortizacion.total_titular == 2
+
+    filas = {
+        fila.concepto: fila
+        for fila in informe.resumen.filas
+    }
+
+    # El resumen conserva los importes calculados,
+    # sin volver a aplicar la titularidad.
+    assert filas["Amortización"].importes == [1, 0, 1]
+    assert filas["Amortización"].total == 2
 
 

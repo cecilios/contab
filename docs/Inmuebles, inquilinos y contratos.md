@@ -172,6 +172,19 @@ amortización aplicada se inicializa a cero.
 
 Esta información se mantiene para inmuebles independientes y para inmuebles subdivididos completos, no para sus locales hijos.
 
+La amortización aplicada se registra por su importe total,
+correspondiente al 100 % del inmueble o del derecho de usufructo,
+independientemente del porcentaje de titularidad del usuario.
+
+Los informes fiscales calculan posteriormente la parte
+correspondiente a dicha titularidad.
+
+El informe anual de IRPF muestra ambos importes para facilitar
+tanto la declaración fiscal como el mantenimiento de estos datos.
+
+La generación del informe no actualiza automáticamente la
+amortización aplicada.
+
 ## Inquilinos
 -------------
 

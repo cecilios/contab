@@ -15,6 +15,10 @@ from contab.fiscalidad import (
     importe_correspondiente_titular,
     porcentaje_imputacion_irpf,
 )
+from contab.informes.amortizacion_irpf import (
+    AmortizacionIRPF,
+    preparar_amortizacion_irpf,
+)
 from contab.informes.gastos_irpf import (
     ImputacionIRPF,
     RepartoIRPF,
@@ -168,11 +172,18 @@ class FilaResumenIRPF:
     """Importes de un concepto fiscal para cada contrato."""
 
     concepto: str
-    importes: list[int]
+    importes: list[int | None]
 
     @property
-    def total(self) -> int:
-        return sum(self.importes)
+    def total(self) -> int | None:
+        if any(importe is None for importe in self.importes):
+            return None
+
+        return sum(
+            importe
+            for importe in self.importes
+            if importe is not None
+        )
 
 
 @dataclass(frozen=True)
@@ -186,7 +197,7 @@ class ResumenIRPF:
     porcentaje_imputacion: int | None
     renta_imputada: int | None
     aviso_renta_imputada: str | None
-    rendimiento_neto_reducido: int
+    rendimiento_neto_reducido: int | None
     retenciones: int
     mostrar_iva: bool
     mostrar_retenciones: bool
@@ -204,11 +215,60 @@ class InformeIRPF:
     anio: int
     datos_fiscales: DatosFiscalesInmueble | None
     amortizacion_anterior_registrada: int | None
+    amortizacion: AmortizacionIRPF
     resumen: ResumenIRPF
     repartos: list[RepartoIRPF]
     detalle: list[DetallePeriodoIRPF]
     ingresos_sin_asignar: list[IngresoComplementarioIRPF]
     rentas_comunidad: list[IngresoComplementarioIRPF]
+
+    @property
+    def importe_adquisicion_titular(self) -> int | None:
+        importe = self.inmueble.importe_adquisicion
+
+        if importe is None:
+            return None
+
+        return importe_correspondiente_titular(
+            importe,
+            self.inmueble.porcentaje_titular,
+        )
+
+    @property
+    def gastos_adquisicion_titular(self) -> int | None:
+        gastos = self.inmueble.gastos_adquisicion
+
+        if gastos is None:
+            return None
+
+        return importe_correspondiente_titular(
+            gastos,
+            self.inmueble.porcentaje_titular,
+        )
+
+    @property
+    def apartado_amortizacion_renta_web(self) -> str | None:
+        """Identifica el apartado de amortización de Renta WEB."""
+
+        amortizacion = self.amortizacion
+
+        if amortizacion.base_amortizable is None:
+            return None
+
+        if (
+            self.inmueble.tipo_derecho == "USUFRUCTO"
+            or self.inmueble.tipo == "T"
+            or amortizacion.porcentaje != 300
+            or (
+                amortizacion.total is not None
+                and amortizacion.amortizacion_por_dias is not None
+                and amortizacion.total
+                    < amortizacion.amortizacion_por_dias
+            )
+        ):
+            return "Amortización en casos especiales"
+
+        return "Amortización del inmueble"
 
     @property
     def rentas_comunidad_titular(self) -> int:
@@ -672,6 +732,7 @@ def _preparar_resumen(
     anio: int,
     datos_fiscales: DatosFiscalesInmueble | None,
     detalle: list[DetallePeriodoIRPF],
+    amortizacion: AmortizacionIRPF,
 ) -> ResumenIRPF:
     """Agrupa los importes necesarios para el resumen fiscal."""
 
@@ -753,11 +814,12 @@ def _preparar_resumen(
         )
     )
 
-    # Amortización simulada.
-    amortizaciones = [
-        importe_titular(d.periodo.dias * 300)
-        for d in arrendados
-    ]
+    # Amortización correspondiente a la titularidad.
+    amortizaciones = (
+        amortizacion.importes_titular
+        if amortizacion.importes_titular is not None
+        else [None] * len(arrendados)
+    )
 
     filas.append(
         FilaResumenIRPF(
@@ -767,8 +829,10 @@ def _preparar_resumen(
     )
 
     rendimientos_netos = [
-        ingreso - gasto - amortizacion
-        for ingreso, gasto, amortizacion in zip(
+        ingreso - gasto - cuota
+        if cuota is not None
+        else None
+        for ingreso, gasto, cuota in zip(
             ingresos,
             gastos,
             amortizaciones,
@@ -784,9 +848,13 @@ def _preparar_resumen(
 
     # Reducción simulada por arrendamiento de vivienda.
     reducciones = [
-        redondear_division(
-            max(0, rendimiento),
-            2,
+        (
+            redondear_division(
+                max(0, rendimiento),
+                2,
+            )
+            if rendimiento is not None
+            else None
         )
         if d.periodo.unidad.tipo == "P"
         else 0
@@ -796,7 +864,10 @@ def _preparar_resumen(
         )
     ]
 
-    if any(reducciones):
+    if any(
+        reduccion is None or reduccion != 0
+        for reduccion in reducciones
+    ):
         filas.append(
             FilaResumenIRPF(
                 "Reducción por arrendamiento de vivienda",
@@ -806,18 +877,20 @@ def _preparar_resumen(
 
     rendimientos_reducidos = [
         rendimiento - reduccion
+        if rendimiento is not None and reduccion is not None
+        else None
         for rendimiento, reduccion in zip(
             rendimientos_netos,
             reducciones,
         )
     ]
 
-    filas.append(
-        FilaResumenIRPF(
-            "Rendimiento neto reducido",
-            rendimientos_reducidos,
-        )
+    fila_rendimiento_reducido = FilaResumenIRPF(
+        "Rendimiento neto reducido",
+        rendimientos_reducidos,
     )
+
+    filas.append(fila_rendimiento_reducido)
 
     # Determinar si existe información de IVA
     # o retenciones en los ingresos.
@@ -875,8 +948,8 @@ def _preparar_resumen(
         porcentaje_imputacion=porcentaje,
         renta_imputada=renta_imputada,
         aviso_renta_imputada=aviso,
-        rendimiento_neto_reducido=sum(
-            rendimientos_reducidos
+        rendimiento_neto_reducido=(
+            fila_rendimiento_reducido.total
         ),
         retenciones=sum(retenciones),
         mostrar_iva=mostrar_iva,
@@ -1022,11 +1095,22 @@ def preparar_informe_irpf(
         ingresos_por_contrato,
     )
 
+    amortizacion = preparar_amortizacion_irpf(
+        inmueble=inmueble,
+        anio=anio,
+        datos_fiscales=datos_fiscales,
+        amortizacion_anterior_registrada=(
+            amortizacion_anterior_registrada
+        ),
+        detalle=detalle,
+    )
+
     resumen = _preparar_resumen(
         inmueble,
         anio,
         datos_fiscales,
         detalle,
+        amortizacion,
     )
 
     return InformeIRPF(
@@ -1036,9 +1120,12 @@ def preparar_informe_irpf(
         amortizacion_anterior_registrada=(
             amortizacion_anterior_registrada
         ),
+        amortizacion=amortizacion,
         resumen=resumen,
         repartos=repartos,
         detalle=detalle,
         ingresos_sin_asignar=ingresos_sin_asignar,
         rentas_comunidad=rentas_comunidad,
     )
+
+

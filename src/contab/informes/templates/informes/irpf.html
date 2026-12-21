@@ -18,6 +18,13 @@
     {%- endif %}
 {%- endmacro %}
 
+{% macro fila_amortizacion(concepto, valor) %}
+    <tr>
+        <th>{{ concepto }}</th>
+        <td class="irpf-importe">{{ importe(valor) }}</td>
+    </tr>
+{% endmacro %}
+
 {% macro intervalo(p) -%}
     {{ fecha(p.desde) }} – {{ fecha(p.hasta) }}
 {%- endmacro %}
@@ -176,6 +183,7 @@
             </h2>
 
             <p class="enlaces-acciones no-imprimir">
+                <a href="#amortizacion-irpf">Amortización</a>
                 <a href="#resumen-irpf">Resumen IRPF</a>
                 <a href="#repartos-irpf">Repartos</a>
                 <a href="#detalle-irpf">Detalle por períodos</a>
@@ -298,6 +306,153 @@
                 </tbody>
             </table>
         {% endif %}
+
+
+        <section id="amortizacion-irpf">
+
+            <h2>Amortización</h2>
+
+            {% set amortizacion = informe.amortizacion %}
+
+            {% if amortizacion.motivo %}
+
+                <p>
+                    <strong>Pendiente de cálculo</strong>
+                    — {{ amortizacion.motivo }}
+                </p>
+
+            {% elif amortizacion.base_amortizable is none %}
+
+                <p>Sin períodos arrendados.</p>
+
+            {% else %}
+
+                <p>
+                    Renta WEB:
+                    {{ informe.apartado_amortizacion_renta_web }}
+                </p>
+
+            {% endif %}
+
+            <table class="irpf-tabla">
+                <tbody>
+
+                    {% if amortizacion.base_amortizable is not none %}
+
+                        {% if
+                            informe.apartado_amortizacion_renta_web
+                                == 'Amortización del inmueble'
+                            and inmueble.porcentaje_titular != 10000
+                        %}
+
+                            {{ fila_amortizacion(
+                                'Importe de adquisición (titularidad)',
+                                informe.importe_adquisicion_titular
+                            ) }}
+
+                            {{ fila_amortizacion(
+                                'Gastos de adquisición (titularidad)',
+                                informe.gastos_adquisicion_titular
+                            ) }}
+
+                        {% endif %}
+
+                        {% if amortizacion.porcentaje_construccion is not none %}
+
+                            <tr>
+                                <th>Porcentaje de construcción</th>
+                                <td class="irpf-importe">
+                                    {{ porcentaje(
+                                        amortizacion.porcentaje_construccion
+                                    ) }}
+                                </td>
+                            </tr>
+
+                            {{ fila_amortizacion(
+                                'Coste de adquisición de la construcción (límite acumulado)',
+                                amortizacion.limite_acumulado
+                            ) }}
+
+                        {% else %}
+
+                            {{ fila_amortizacion(
+                                'Límite acumulado',
+                                amortizacion.limite_acumulado
+                            ) }}
+
+                        {% endif %}
+
+                        {{ fila_amortizacion(
+                            'Base amortizable',
+                            amortizacion.base_amortizable
+                        ) }}
+
+                        <tr>
+                            <th>Porcentaje de amortización</th>
+                            <td class="irpf-importe">
+                                {{ porcentaje(amortizacion.porcentaje) }}
+                            </td>
+                        </tr>
+
+                        {{ fila_amortizacion(
+                            'Amortización anual',
+                            amortizacion.amortizacion_anual
+                        ) }}
+
+                        {{ fila_amortizacion(
+                            'Amortización por días arrendados',
+                            amortizacion.amortizacion_por_dias
+                        ) }}
+
+                        {{ fila_amortizacion(
+                            'Límite restante según registros',
+                            amortizacion.limite_pendiente
+                        ) }}
+
+                        {% if amortizacion.limite_ingresos is not none %}
+
+                            {{ fila_amortizacion(
+                                'Límite por ingresos íntegros',
+                                amortizacion.limite_ingresos
+                            ) }}
+
+                        {% endif %}
+
+                    {% endif %}
+
+                    <tr>
+                        <th>Amortización total</th>
+                        <td class="irpf-importe">
+                            <strong>{{ importe(amortizacion.total) }}</strong>
+                        </td>
+                    </tr>
+
+                    <tr>
+                        <th>
+                            Amortización ajustada a la titularidad
+                            ({{ porcentaje(inmueble.porcentaje_titular) }})
+                        </th>
+
+                        <td class="irpf-importe">
+                            <strong>
+                                {{ importe(amortizacion.total_titular) }}
+                            </strong>
+                        </td>
+                    </tr>
+
+                </tbody>
+            </table>
+
+            {% if amortizacion.base_amortizable is not none %}
+
+                <p>
+                    El límite acumulado se comprueba con las amortizaciones
+                    registradas en Contab; el histórico puede estar incompleto.
+                </p>
+
+            {% endif %}
+
+        </section>
 
 
         <section id="resumen-irpf">

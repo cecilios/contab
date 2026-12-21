@@ -3548,6 +3548,9 @@ def test_irpf_muestra_totales_de_control(
             inmueble_id,
         )
 
+        inmueble.importe_adquisicion = 18000000
+        inmueble.gastos_adquisicion = 300000
+
         inmueble.datos_fiscales.append(
             DatosFiscalesInmueble(
                 ejercicio=2025,
@@ -3651,6 +3654,13 @@ def test_irpf_muestra_totales_de_control(
             "Rendimiento neto reducido del capital inmobiliario"
         ]
         == filas_resumen["Rendimiento neto reducido"][-1]
+    )
+
+    assert (
+        totales[
+            "Rendimiento neto reducido del capital inmobiliario"
+        ]
+        != "—"
     )
 
     # Las retenciones finales coinciden con el
@@ -4521,5 +4531,290 @@ def test_irpf_enlace_inicio_informe(consulta_irpf):
         < html.rindex("Volver a informes")
         < html.index('href="#inicio-irpf"')
     )
+
+
+@pytest.mark.parametrize(
+    (
+        "derecho",
+        "adquisicion",
+        "gastos",
+        "base_esperada",
+        "total_esperado",
+        "titular_esperado",
+        "rendimiento_esperado",
+        "apartado_renta",
+    ),
+    [
+        (
+            "PLENA_PROPIEDAD",
+            12000000,
+            500000,
+            "100.000,00",
+            "3.000,00",
+            "1.500,00",
+            "4.500,00",
+            "Amortización del inmueble",
+        ),
+        (
+            "USUFRUCTO",
+            6000000,
+            300000,
+            "63.000,00",
+            "1.890,00",
+            "945,00",
+            "5.055,00",
+            "Amortización en casos especiales",
+        ),
+    ],
+)
+def test_irpf_muestra_amortizacion_real(
+    consulta_irpf,
+    derecho,
+    adquisicion,
+    gastos,
+    base_esperada,
+    total_esperado,
+    titular_esperado,
+    rendimiento_esperado,
+    apartado_renta,
+):
+    """Justifica la amortización y la incorpora al resumen."""
+
+    client, identificadores = consulta_irpf
+
+    inmueble_id = identificadores["IRPF-PISO"]
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        # El usuario registra los datos completos
+        # de un inmueble cuya titularidad es del 50 %.
+        inmueble.tipo_derecho = derecho
+        inmueble.porcentaje_titular = 5000
+
+        inmueble.porcentaje_derecho = (
+            10000
+            if derecho == "PLENA_PROPIEDAD"
+            else 3000
+        )
+
+        inmueble.importe_adquisicion = adquisicion
+        inmueble.gastos_adquisicion = gastos
+
+        # El inmueble está arrendado todo el ejercicio.
+        inmueble.contratos[0].fecha_inicio = date(
+            2025, 1, 1
+        )
+
+        if derecho == "PLENA_PROPIEDAD":
+            inmueble.datos_fiscales.append(
+                DatosFiscalesInmueble(
+                    ejercicio=2025,
+                    valor_catastral=10000000,
+                    valor_suelo=2000000,
+                    valor_construccion=8000000,
+                    anio_revision_catastral=2018,
+                    amortizacion_aplicada=0,
+                )
+            )
+
+        session.commit()
+
+    # El usuario consulta el informe anual de IRPF.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+        },
+    )
+
+    assert response.status_code == 200
+
+    html = response.text
+
+    # El bloque justificativo aparece antes del resumen.
+    assert (
+        html.index('id="amortizacion-irpf"')
+        < html.index('id="resumen-irpf"')
+    )
+
+    amortizacion_html = html[
+        html.index('id="amortizacion-irpf"'):
+        html.index('id="resumen-irpf"')
+    ]
+
+    filas_amortizacion = _extraer_filas_detalle(
+        amortizacion_html
+    )
+
+    assert [
+        "Base amortizable",
+        base_esperada,
+    ] in filas_amortizacion
+
+    assert [
+        "Porcentaje de amortización",
+        "3 %",
+    ] in filas_amortizacion
+
+    # Se muestran los dos importes que necesita
+    # el usuario para la contabilidad y el IRPF.
+    assert [
+        "Amortización total",
+        total_esperado,
+    ] in filas_amortizacion
+
+    assert [
+        "Amortización ajustada a la titularidad (50 %)",
+        titular_esperado,
+    ] in filas_amortizacion
+
+    # Se identifica el apartado de Renta WEB.
+    assert apartado_renta in amortizacion_html
+
+    if derecho == "PLENA_PROPIEDAD":
+        # Renta WEB necesita los importes de adquisición
+        # correspondientes al porcentaje de titularidad.
+        assert [
+            "Importe de adquisición (titularidad)",
+            "60.000,00",
+        ] in filas_amortizacion
+
+        assert [
+            "Gastos de adquisición (titularidad)",
+            "2.500,00",
+        ] in filas_amortizacion
+
+        assert [
+            "Porcentaje de construcción",
+            "80 %",
+        ] in filas_amortizacion
+
+    else:
+        # El usufructo no utiliza la proporción catastral.
+        assert "Porcentaje de construcción" not in (
+            amortizacion_html
+        )
+
+    resumen_html = html[
+        html.index('id="resumen-irpf"'):
+        html.index('id="repartos-irpf"')
+    ]
+
+    filas_resumen = _extraer_filas_detalle(
+        resumen_html
+    )
+
+    # El resumen utiliza exclusivamente la amortización
+    # correspondiente a la titularidad.
+    assert [
+        "Amortización",
+        titular_esperado,
+        titular_esperado,
+    ] in filas_resumen
+
+    # Los ingresos del titular son de 6.000 euros.
+    assert [
+        "Ingresos íntegros",
+        "6.000,00",
+        "6.000,00",
+    ] in filas_resumen
+
+    assert [
+        "Rendimiento neto antes de reducciones",
+        rendimiento_esperado,
+        rendimiento_esperado,
+    ] in filas_resumen
+
+
+def test_irpf_muestra_amortizacion_pendiente(
+    consulta_irpf,
+):
+    """No presenta como definitivos importes no calculables."""
+
+    client, identificadores = consulta_irpf
+
+    # El usuario consulta el informe de un inmueble
+    # cuyos datos de amortización todavía están incompletos.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": identificadores["IRPF-GARAJE"],
+        },
+    )
+
+    assert response.status_code == 200
+
+    html = response.text
+
+    amortizacion_html = html[
+        html.index('id="amortizacion-irpf"'):
+        html.index('id="resumen-irpf"')
+    ]
+
+    assert "Pendiente de cálculo" in amortizacion_html
+
+    filas_amortizacion = _extraer_filas_detalle(
+        amortizacion_html
+    )
+
+    assert [
+        "Amortización total",
+        "—",
+    ] in filas_amortizacion
+
+    assert [
+        "Amortización ajustada a la titularidad (100 %)",
+        "—",
+    ] in filas_amortizacion
+
+    resumen_html = html[
+        html.index('id="resumen-irpf"'):
+        html.index('id="repartos-irpf"')
+    ]
+
+    filas_resumen = _extraer_filas_detalle(
+        resumen_html
+    )
+
+    # Los ingresos reales siguen disponibles.
+    assert [
+        "Ingresos íntegros",
+        "12.000,00",
+        "12.000,00",
+    ] in filas_resumen
+
+    # No se generan amortizaciones ni rendimientos
+    # ficticios cuando faltan datos.
+    for concepto in (
+        "Amortización",
+        "Rendimiento neto antes de reducciones",
+        "Rendimiento neto reducido",
+    ):
+        assert [
+            concepto,
+            "—",
+            "—",
+        ] in filas_resumen
+
+    totales_html = html[
+        html.index('id="totales-control-irpf"'):
+    ]
+
+    # El total de control conserva la indicación
+    # de que el rendimiento no puede calcularse.
+    assert [
+        "Rendimiento neto reducido del capital inmobiliario",
+        "—",
+    ] in _extraer_filas_detalle(totales_html)
 
 
