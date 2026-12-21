@@ -320,12 +320,80 @@ porcentaje de titularidad.
 No se contemplan todavía las mejoras del inmueble ni la
 amortización de los bienes muebles cedidos con el arrendamiento.
 
+### Reducción por arrendamiento de vivienda
+
+El informe propone el porcentaje ordinario de reducción
+correspondiente a cada contrato de arrendamiento de vivienda.
+
+Para determinar el porcentaje se tienen en cuenta el ejercicio
+fiscal consultado y la fecha de inicio del contrato, considerada
+como fecha de celebración.
+
+Los criterios implementados son:
+
+- Ejercicios hasta 2023: 60 %.
+- Ejercicios desde 2024, para contratos anteriores al
+  26 de mayo de 2023: 60 %.
+- Ejercicios desde 2024, para contratos celebrados a partir
+  del 26 de mayo de 2023: 50 %.
+
+No se aplican reducciones a locales comerciales ni a plazas
+de garaje alquiladas independientemente.
+
+Contab no determina automáticamente los porcentajes derivados
+de circunstancias fiscales especiales.
+
+Para los nuevos contratos sujetos al régimen iniciado en
+diciembre de 2026 se mantiene el 50 % como porcentaje propuesto,
+que el usuario deberá revisar.
+
+La reducción se aplica exclusivamente sobre el rendimiento
+neto positivo correspondiente a cada contrato, una vez
+descontados los gastos y la amortización.
+
+El resumen muestra el porcentaje propuesto, el importe de
+la reducción y el rendimiento neto reducido.
+
+El porcentaje mostrado debe ser revisado por el usuario
+antes de confeccionar la declaración.
+
+
+### Criterios de exportación a Excel
+
+La futura exportación permitirá al usuario revisar y ajustar
+los datos del informe, recalculando automáticamente los
+resultados que dependan de ellos.
+
+Se conservarán como fórmulas de Excel, siempre que resulte
+razonablemente sencillo:
+
+- Los subtotales y totales.
+- La aplicación de porcentajes.
+- Las operaciones aritméticas.
+- Los rendimientos netos y reducidos.
+- Los totales generales de control.
+
+Los cálculos fiscales complejos y los repartos contables
+se exportarán como resultados calculados por Contab.
+
+Los porcentajes se exportarán como valores numéricos
+editables, con formato de porcentaje.
+
+En particular, la modificación del porcentaje de reducción
+por arrendamiento deberá actualizar automáticamente el importe
+de la reducción, el rendimiento neto reducido del contrato
+y los correspondientes totales del informe.
+
+No se duplicará en Excel la complejidad de los servicios
+de cálculo de Contab.
+
+Las modificaciones realizadas en Excel no alterarán los
+datos almacenados en Contab.
+
 
 ### Funcionalidades pendientes
 
-Las reducciones por arrendamiento de vivienda, la clasificación
-fiscal definitiva de los gastos y la exportación a Excel están
-pendientes de implementación.
+La clasificación fiscal definitiva de los gastos y la exportación
+a Excel están pendientes de implementación.
 
 Queda pendiente la validación fiscal definitiva del informe.
-

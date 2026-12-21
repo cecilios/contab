@@ -192,6 +192,7 @@ class ResumenIRPF:
 
     contratos: list[PeriodoIRPF]
     filas: list[FilaResumenIRPF]
+    porcentajes_reduccion: list[int]
     desalquilados: list[PeriodoIRPF]
     dias_equivalentes_desalquilado: Decimal
     porcentaje_imputacion: int | None
@@ -727,6 +728,58 @@ def _preparar_detalle(
     return detalle
 
 
+def porcentaje_reduccion_arrendamiento_irpf(
+    *,
+    tipo_inmueble: str,
+    anio: int,
+    fecha_inicio: date,
+) -> int:
+    """Propone el porcentaje ordinario de reducción.
+
+    Los porcentajes se expresan en centésimas
+    de punto porcentual.
+
+    No se determinan automáticamente los supuestos
+    fiscales especiales.
+    """
+
+    if tipo_inmueble != "P":
+        return 0
+
+    if anio <= 2023:
+        return 6000
+
+    if fecha_inicio < date(2023, 5, 26):
+        return 6000
+
+    # Porcentaje ordinario propuesto.
+    # Para los contratos sujetos al régimen iniciado
+    # en diciembre de 2026 requiere revisión del usuario.
+    return 5000
+
+
+def calcular_reduccion_arrendamiento_irpf(
+    *,
+    rendimiento_neto: int | None,
+    porcentaje: int,
+) -> int | None:
+    """Calcula la reducción sobre el rendimiento positivo."""
+
+    if porcentaje == 0:
+        return 0
+
+    if rendimiento_neto is None:
+        return None
+
+    if rendimiento_neto <= 0:
+        return 0
+
+    return redondear_division(
+        rendimiento_neto * porcentaje,
+        10000,
+    )
+
+
 def _preparar_resumen(
     inmueble: Inmueble,
     anio: int,
@@ -846,28 +899,28 @@ def _preparar_resumen(
         )
     )
 
-    # Reducción simulada por arrendamiento de vivienda.
-    reducciones = [
-        (
-            redondear_division(
-                max(0, rendimiento),
-                2,
-            )
-            if rendimiento is not None
-            else None
+    # Reducción por arrendamiento de vivienda.
+    porcentajes_reduccion = [
+        porcentaje_reduccion_arrendamiento_irpf(
+            tipo_inmueble=d.periodo.unidad.tipo,
+            anio=anio,
+            fecha_inicio=d.periodo.contrato.fecha_inicio,
         )
-        if d.periodo.unidad.tipo == "P"
-        else 0
-        for d, rendimiento in zip(
-            arrendados,
+        for d in arrendados
+    ]
+
+    reducciones = [
+        calcular_reduccion_arrendamiento_irpf(
+            rendimiento_neto=rendimiento,
+            porcentaje=porcentaje,
+        )
+        for rendimiento, porcentaje in zip(
             rendimientos_netos,
+            porcentajes_reduccion,
         )
     ]
 
-    if any(
-        reduccion is None or reduccion != 0
-        for reduccion in reducciones
-    ):
+    if any(porcentajes_reduccion):
         filas.append(
             FilaResumenIRPF(
                 "Reducción por arrendamiento de vivienda",
@@ -941,6 +994,7 @@ def _preparar_resumen(
     return ResumenIRPF(
         contratos=[d.periodo for d in arrendados],
         filas=filas,
+        porcentajes_reduccion=porcentajes_reduccion,
         desalquilados=desalquilados,
         dias_equivalentes_desalquilado=(
             Decimal(dias_ponderados) / 10000

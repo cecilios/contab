@@ -552,6 +552,23 @@
                             {% endif %}
 
                             {% for fila in resumen.filas %}
+
+                                {% if fila.concepto == 'Reducción por arrendamiento de vivienda' %}
+
+                                    <tr>
+                                        <th>Porcentaje de reducción (* Revisar)</th>
+
+                                        {% for valor in resumen.porcentajes_reduccion %}
+                                            <td class="irpf-importe">
+                                                {{ porcentaje(valor) }}
+                                            </td>
+                                        {% endfor %}
+
+                                        <td class="irpf-importe">—</td>
+                                    </tr>
+
+                                {% endif %}
+
                                 <tr>
                                     <th>{{ fila.concepto }}</th>
 
@@ -565,7 +582,9 @@
                                         {{ importe(fila.total) }}
                                     </th>
                                 </tr>
+
                             {% endfor %}
+
                         </tbody>
                     </table>
                 </div>

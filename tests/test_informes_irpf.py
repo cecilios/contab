@@ -10,6 +10,8 @@ from contab.informes.irpf import (
     DetallePeriodoIRPF,
     LineaIRPF,
     PeriodoIRPF,
+    calcular_reduccion_arrendamiento_irpf,
+    porcentaje_reduccion_arrendamiento_irpf,
     preparar_informe_irpf,
 )
 from contab.models import (
@@ -4065,5 +4067,286 @@ def test_irpf_amortizacion_redondeo_titularidad():
     # sin volver a aplicar la titularidad.
     assert filas["Amortización"].importes == [1, 0, 1]
     assert filas["Amortización"].total == 2
+
+
+@pytest.mark.parametrize(
+    ("tipo", "anio", "inicio", "esperado"),
+    [
+        ("P", 2022, date(2022, 1, 1), 6000),
+        ("P", 2023, date(2023, 5, 25), 6000),
+        ("P", 2023, date(2023, 5, 26), 6000),
+        ("P", 2024, date(2023, 5, 25), 6000),
+        ("P", 2024, date(2023, 5, 26), 5000),
+        ("P", 2025, date(2025, 1, 1), 5000),
+        ("P", 2026, date(2022, 1, 1), 6000),
+        ("P", 2026, date(2026, 12, 1), 5000),
+        ("P", 2027, date(2027, 1, 1), 5000),
+        ("G", 2025, date(2022, 1, 1), 0),
+        ("L", 2025, date(2022, 1, 1), 0),
+        ("T", 2025, date(2022, 1, 1), 0),
+    ],
+)
+def test_irpf_porcentaje_reduccion_arrendamiento(
+    tipo,
+    anio,
+    inicio,
+    esperado,
+):
+    """Propone el porcentaje ordinario de reducción."""
+
+    assert (
+        porcentaje_reduccion_arrendamiento_irpf(
+            tipo_inmueble=tipo,
+            anio=anio,
+            fecha_inicio=inicio,
+        )
+        == esperado
+    )
+
+
+@pytest.mark.parametrize(
+    ("rendimiento", "porcentaje", "esperado"),
+    [
+        (100000, 6000, 60000),
+        (100000, 5000, 50000),
+        (100000, 7000, 70000),
+        (-100000, 6000, 0),
+        (0, 5000, 0),
+        (None, 5000, None),
+        (None, 0, 0),
+        (1, 5000, 1),
+    ],
+)
+def test_irpf_calcular_reduccion_arrendamiento(
+    rendimiento,
+    porcentaje,
+    esperado,
+):
+    """Calcula la reducción y redondea al céntimo."""
+
+    assert (
+        calcular_reduccion_arrendamiento_irpf(
+            rendimiento_neto=rendimiento,
+            porcentaje=porcentaje,
+        )
+        == esperado
+    )
+
+
+def test_irpf_reduccion_contratos_sucesivos(
+    categorias_gastos_irpf,
+):
+    """Aplica a cada contrato su porcentaje de reducción."""
+
+    inmueble = _crear_inmueble_amortizable(
+        adquisicion=5475000,
+        gastos=0,
+        titularidad=5000,
+    )
+
+    _crear_datos_fiscales(
+        inmueble,
+        2025,
+        valor_catastral=5475000,
+    )
+
+    # El inmueble tiene un contrato anterior al cambio
+    # normativo de mayo de 2023.
+    _crear_contrato(
+        inmueble,
+        date(2023, 5, 25),
+        date(2025, 6, 30),
+    )
+
+    # El usuario formaliza un nuevo contrato
+    # cuando finaliza el anterior.
+    _crear_contrato(
+        inmueble,
+        date(2025, 7, 1),
+        date(2025, 12, 31),
+    )
+
+    # Contabiliza los ingresos de ambos contratos.
+    _crear_ingreso(
+        inmueble,
+        date(2025, 2, 1),
+        600000,
+    )
+
+    _crear_ingreso(
+        inmueble,
+        date(2025, 8, 1),
+        800000,
+    )
+
+    # Contabiliza los gastos correspondientes
+    # a cada contrato.
+    _crear_gasto(
+        inmueble,
+        date(2025, 3, 1),
+        100000,
+    )
+
+    _crear_gasto(
+        inmueble,
+        date(2025, 9, 1),
+        200000,
+    )
+
+    # El usuario consulta el informe anual.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+        categorias=categorias_gastos_irpf,
+    )
+
+    resumen = informe.resumen
+
+    filas = {
+        fila.concepto: fila
+        for fila in resumen.filas
+    }
+
+    # Cada contrato conserva su porcentaje fiscal.
+    assert resumen.porcentajes_reduccion == [
+        6000,
+        5000,
+    ]
+
+    # Los importes del resumen corresponden
+    # a la titularidad del usuario.
+    assert filas["Ingresos íntegros"].importes == [
+        300000,
+        400000,
+    ]
+
+    assert filas["Total gastos contabilizados"].importes == [
+        50000,
+        100000,
+    ]
+
+    assert filas["Amortización"].importes == [
+        27150,
+        27600,
+    ]
+
+    assert filas[
+        "Rendimiento neto antes de reducciones"
+    ].importes == [
+        222850,
+        272400,
+    ]
+
+    # Se aplica el 60 % al primer contrato
+    # y el 50 % al segundo.
+    fila_reduccion = filas[
+        "Reducción por arrendamiento de vivienda"
+    ]
+
+    assert fila_reduccion.importes == [
+        133710,
+        136200,
+    ]
+
+    assert fila_reduccion.total == 269910
+
+    # Los rendimientos reducidos y el total
+    # general de control deben coincidir.
+    fila_reducido = filas[
+        "Rendimiento neto reducido"
+    ]
+
+    assert fila_reducido.importes == [
+        89140,
+        136200,
+    ]
+
+    assert fila_reducido.total == 225340
+
+    assert (
+        resumen.rendimiento_neto_reducido
+        == 225340
+    )
+
+
+@pytest.mark.parametrize(
+    (
+        "rendimiento",
+        "reduccion",
+        "rendimiento_reducido",
+    ),
+    [
+        (10001, 5001, 5000),
+        (0, 0, 0),
+        (-10000, 0, -10000),
+    ],
+)
+def test_irpf_reduccion_segun_rendimiento(
+    rendimiento,
+    reduccion,
+    rendimiento_reducido,
+):
+    """Solo aplica la reducción a rendimientos positivos."""
+
+    inmueble = _crear_inmueble_amortizable(
+        adquisicion=5475000,
+        gastos=0,
+    )
+
+    _crear_datos_fiscales(
+        inmueble,
+        2025,
+        valor_catastral=5475000,
+    )
+
+    # El inmueble está alquilado todo el ejercicio.
+    _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+    )
+
+    # El usuario contabiliza unos ingresos que,
+    # descontando la amortización, producen el
+    # rendimiento neto de cada caso de prueba.
+    _crear_ingreso(
+        inmueble,
+        date(2025, 2, 1),
+        109500 + rendimiento,
+    )
+
+    # El usuario consulta el informe anual.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+    )
+
+    resumen = informe.resumen
+
+    filas = {
+        fila.concepto: fila
+        for fila in resumen.filas
+    }
+
+    # El porcentaje aplicable no depende de que
+    # el rendimiento sea positivo o negativo.
+    assert resumen.porcentajes_reduccion == [5000]
+
+    assert filas[
+        "Rendimiento neto antes de reducciones"
+    ].importes == [rendimiento]
+
+    # La reducción se muestra también cuando es cero.
+    assert filas[
+        "Reducción por arrendamiento de vivienda"
+    ].importes == [reduccion]
+
+    assert filas[
+        "Rendimiento neto reducido"
+    ].importes == [rendimiento_reducido]
+
+    assert (
+        resumen.rendimiento_neto_reducido
+        == rendimiento_reducido
+    )
 
 

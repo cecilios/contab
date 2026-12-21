@@ -1836,7 +1836,11 @@ allocations are obtained from real data.
 Property and lifetime usufruct depreciation is calculated
 from real data.
 
-Rental income reductions are still simulated.
+Rental income reductions are calculated using the proposed
+ordinary percentages.
+
+Special reduction regimes are not determined automatically.
+
 Fiscal classification of expenses is not yet implemented.
 
 It must not yet be used to prepare tax returns.
@@ -2205,9 +2209,109 @@ Depreciation of improvements and movable assets, alternative
 depreciation rates and reconstruction of historical depreciation
 remain outside the current implementation.
 
+
+#### Rental income reductions
+
+Rental income reduction functions are implemented directly
+in `informes/irpf.py`.
+
+- `porcentaje_reduccion_arrendamiento_irpf()` determines
+  the proposed ordinary reduction percentage.
+- `calcular_reduccion_arrendamiento_irpf()` calculates
+  the monetary reduction.
+
+The current implementation assumes that type-P properties
+are rented as the tenant's permanent residence.
+
+The contract start date is used as the contract
+celebration date.
+
+The proposed percentages are:
+
+- 60 % for fiscal years up to 2023.
+- 60 % from 2024 for contracts signed before May 26, 2023.
+- 50 % from 2024 for contracts signed on or after May 26, 2023.
+- 0 % for non-residential properties.
+
+For contracts subject to the regime introduced in
+December 2026, 50 % remains a proposal requiring user review.
+
+Special reduction percentages and specific extension regimes
+are deliberately not determined automatically.
+
+The reduction is calculated separately for each contract
+and applied only to positive net rental income.
+
+The calculation uses amounts already adjusted to the
+taxpayer's ownership share.
+
+Unknown net income produces an unknown reduction when
+a reduction percentage applies.
+
+`ResumenIRPF.porcentajes_reduccion` stores the proposed
+percentage for each contract, separately from monetary rows.
+
+The percentages are not added together.
+
+The HTML summary displays both the proposed percentage
+and the monetary reduction, including a zero reduction
+when net income is not positive.
+
+The percentage label explicitly indicates that user
+review is required.
+
+Non-residential property reports omit both reduction rows.
+
+Tests are located in `test_informes_irpf.py` and
+`test_informes_routes.py`.
+
+No additional modules, configuration fields, database
+changes or migrations are required.
+
+
+#### XLSX export design
+
+The HTML report and XLSX export must share the same
+prepared report data.
+
+Complex fiscal calculations and accounting allocations
+are performed by Contab.
+
+Export their results as numeric values rather than
+reimplementing those calculations in Excel.
+
+Preserve simple calculations as spreadsheet formulas
+where practical, including:
+
+- Subtotals and totals.
+- Percentage applications.
+- Basic arithmetic.
+- Net and reduced net income.
+- Fiscal control totals.
+
+Percentage inputs must be exported as editable numeric
+cells with percentage formatting.
+
+Rental income reduction formulas must use the editable
+percentage and positive net rental income.
+
+Monetary formulas must preserve cent-level rounding.
+
+Control totals must reference the corresponding calculated
+summary cells instead of duplicating fixed amounts.
+
+Changes to editable cells must propagate automatically
+to dependent formulas.
+
+Preserve the distinction between zero amounts and amounts
+that could not be calculated.
+
+Exporting or editing a spreadsheet must not modify
+persistent accounting or fiscal data.
+
+
 #### Remaining implementation
 
-- Rental income reductions.
 - Independent fiscal classification of accounting entries.
 - Final validation of fiscal expense treatment.
 - Final validation of depreciation data entry in Renta WEB,

@@ -4818,3 +4818,183 @@ def test_irpf_muestra_amortizacion_pendiente(
     ] in _extraer_filas_detalle(totales_html)
 
 
+@pytest.mark.parametrize(
+    (
+        "referencia",
+        "inicio",
+        "porcentaje",
+        "reduccion",
+        "reducido",
+    ),
+    [
+        (
+            "IRPF-PISO",
+            date(2023, 5, 25),
+            "60 %",
+            "6.543,00",
+            "4.362,00",
+        ),
+        (
+            "IRPF-PISO",
+            date(2023, 5, 26),
+            "50 %",
+            "5.452,50",
+            "5.452,50",
+        ),
+        (
+            "IRPF-GARAJE",
+            None,
+            None,
+            None,
+            None,
+        ),
+        (
+            "IRPF-PADRE",
+            None,
+            None,
+            None,
+            None,
+        ),
+    ],
+)
+def test_irpf_muestra_porcentaje_reduccion(
+    consulta_irpf,
+    referencia,
+    inicio,
+    porcentaje,
+    reduccion,
+    reducido,
+):
+    """Muestra la reducción únicamente para viviendas."""
+
+    client, identificadores = consulta_irpf
+
+    inmueble_id = identificadores[referencia]
+
+    if referencia == "IRPF-PISO":
+
+        session_factory = client.application.extensions[
+            "contab_databases"
+        ]["test"]
+
+        with session_factory() as session:
+            inmueble = session.get(
+                Inmueble,
+                inmueble_id,
+            )
+
+            # El usuario tiene registrados los datos
+            # necesarios para calcular la amortización.
+            inmueble.importe_adquisicion = 5475000
+            inmueble.gastos_adquisicion = 0
+
+            inmueble.datos_fiscales.append(
+                DatosFiscalesInmueble(
+                    ejercicio=2025,
+                    valor_catastral=5475000,
+                    valor_suelo=1825000,
+                    valor_construccion=3650000,
+                    anio_revision_catastral=2018,
+                    amortizacion_aplicada=0,
+                )
+            )
+
+            # El contrato se celebró antes o después
+            # del cambio normativo de mayo de 2023.
+            inmueble.contratos[0].fecha_inicio = inicio
+
+            session.commit()
+
+    # El usuario selecciona el inmueble y consulta
+    # su informe anual.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+        },
+    )
+
+    assert response.status_code == 200
+
+    html = response.text
+
+    resumen_html = html[
+        html.index('id="resumen-irpf"'):
+        html.index('id="repartos-irpf"')
+    ]
+
+    filas = {
+        fila[0]: fila
+        for fila in _extraer_filas_detalle(resumen_html)
+        if fila
+    }
+
+    if porcentaje is None:
+
+        # Los garajes y locales no muestran
+        # conceptos relativos a la reducción.
+        assert "Porcentaje de reducción" not in filas
+
+        assert (
+            "Reducción por arrendamiento de vivienda"
+            not in filas
+        )
+
+    else:
+
+        # Se muestra el porcentaje aplicado al contrato,
+        # sin un porcentaje total carente de significado.
+        assert filas["Porcentaje de reducción (* Revisar)"] == [
+            "Porcentaje de reducción (* Revisar)",
+            porcentaje,
+            "—",
+        ]
+
+        assert filas[
+            "Rendimiento neto antes de reducciones"
+        ] == [
+            "Rendimiento neto antes de reducciones",
+            "10.905,00",
+            "10.905,00",
+        ]
+
+        assert filas[
+            "Reducción por arrendamiento de vivienda"
+        ] == [
+            "Reducción por arrendamiento de vivienda",
+            reduccion,
+            reduccion,
+        ]
+
+        assert filas[
+            "Rendimiento neto reducido"
+        ] == [
+            "Rendimiento neto reducido",
+            reducido,
+            reducido,
+        ]
+
+        # El porcentaje aparece inmediatamente antes
+        # del importe de la reducción.
+        conceptos = list(filas)
+
+        assert (
+            conceptos.index("Porcentaje de reducción (* Revisar)") + 1
+            == conceptos.index(
+                "Reducción por arrendamiento de vivienda"
+            )
+        )
+
+        totales_html = html[
+            html.index('id="totales-control-irpf"'):
+        ]
+
+        # El importe final de control coincide
+        # con el rendimiento reducido del resumen.
+        assert [
+            "Rendimiento neto reducido del capital inmobiliario",
+            reducido,
+        ] in _extraer_filas_detalle(totales_html)
+
+
