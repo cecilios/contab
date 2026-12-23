@@ -9,7 +9,7 @@ from contab.conciliacion.services import (
     ContratoNoIdentificableError,
     resolver_contrato_alquiler,
 )
-from contab.config import CategoriaContable
+from contab.config import CategoriaFiscalIRPF
 from contab.fiscalidad import (
     calcular_renta_imputada,
     importe_correspondiente_titular,
@@ -20,6 +20,7 @@ from contab.informes.amortizacion_irpf import (
     preparar_amortizacion_irpf,
 )
 from contab.informes.gastos_irpf import (
+    GastoComplementarioIRPF,
     ImputacionIRPF,
     RepartoIRPF,
     preparar_gastos_irpf,
@@ -114,6 +115,7 @@ class LineaIRPF:
     es_ingreso: bool
     iva_importe: int = 0
     retencion_importe: int = 0
+    codigo_fiscal: str | None = None
 
 
 @dataclass(frozen=True)
@@ -222,6 +224,8 @@ class InformeIRPF:
     detalle: list[DetallePeriodoIRPF]
     ingresos_sin_asignar: list[IngresoComplementarioIRPF]
     rentas_comunidad: list[IngresoComplementarioIRPF]
+    gastos_amortizables: list[GastoComplementarioIRPF]
+    gastos_pendientes_revision: list[GastoComplementarioIRPF]
 
     @property
     def importe_adquisicion_titular(self) -> int | None:
@@ -712,6 +716,7 @@ def _preparar_detalle(
                                 categoria=gasto.categoria,
                                 importe=imputacion.importe,
                                 es_ingreso=False,
+                                codigo_fiscal=gasto.codigo_fiscal,
                             )
                         )
 
@@ -786,6 +791,7 @@ def _preparar_resumen(
     datos_fiscales: DatosFiscalesInmueble | None,
     detalle: list[DetallePeriodoIRPF],
     amortizacion: AmortizacionIRPF,
+    clasificacion_fiscal: dict[str, CategoriaFiscalIRPF],
 ) -> ResumenIRPF:
     """Agrupa los importes necesarios para el resumen fiscal."""
 
@@ -826,14 +832,17 @@ def _preparar_resumen(
         FilaResumenIRPF("Ingresos íntegros", ingresos)
     ]
 
-    categorias_gasto = sorted({
-        linea.categoria
+    categorias_gasto = {
+        linea.codigo_fiscal
         for d in arrendados
         for linea in d.lineas
         if not linea.es_ingreso
-    })
+    }
 
-    for categoria in categorias_gasto:
+    for categoria_fiscal in clasificacion_fiscal.values():
+        if categoria_fiscal.codigo not in categorias_gasto:
+            continue
+
         importes = [
             importe_titular(
                 sum(
@@ -841,7 +850,8 @@ def _preparar_resumen(
                     for linea in d.lineas
                     if (
                         not linea.es_ingreso
-                        and linea.categoria == categoria
+                        and linea.codigo_fiscal
+                            == categoria_fiscal.codigo
                     )
                 )
             )
@@ -849,7 +859,10 @@ def _preparar_resumen(
         ]
 
         filas.append(
-            FilaResumenIRPF(categoria, importes)
+            FilaResumenIRPF(
+                categoria_fiscal.nombre,
+                importes,
+            )
         )
 
         gastos = [
@@ -1092,7 +1105,9 @@ def _preparar_renta_imputada(
 def preparar_informe_irpf(
     inmueble: Inmueble,
     anio: int,
-    categorias: dict[str, CategoriaContable] | None = None,
+    clasificacion_fiscal: (
+        dict[str, CategoriaFiscalIRPF] | None
+    ) = None,
 ) -> InformeIRPF:
     """Prepara el contenido completo del informe anual."""
 
@@ -1129,12 +1144,16 @@ def preparar_informe_irpf(
         periodos,
     )
 
-    gastos = preparar_gastos_irpf(
+    (
+        gastos,
+        gastos_amortizables,
+        gastos_pendientes_revision,
+    ) = preparar_gastos_irpf(
         inmueble=inmueble,
         anio=anio,
         hoy=date.today(),
         periodos=periodos,
-        categorias=categorias or {},
+        clasificacion_fiscal=clasificacion_fiscal or {},
     )
 
     repartos = [
@@ -1165,6 +1184,7 @@ def preparar_informe_irpf(
         datos_fiscales,
         detalle,
         amortizacion,
+        clasificacion_fiscal or {},
     )
 
     return InformeIRPF(
@@ -1180,6 +1200,8 @@ def preparar_informe_irpf(
         detalle=detalle,
         ingresos_sin_asignar=ingresos_sin_asignar,
         rentas_comunidad=rentas_comunidad,
+        gastos_amortizables=gastos_amortizables,
+        gastos_pendientes_revision=gastos_pendientes_revision,
     )
 
 

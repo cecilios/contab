@@ -229,6 +229,8 @@ El informe comprende:
 - Detalle cronológico de ingresos y gastos por contrato.
 - Ingresos pendientes de asignación, cuando existan.
 - Rentas atribuidas por comunidades de propietarios.
+- Gastos amortizables.
+- Gastos pendientes de revisión fiscal.
 - Totales fiscales de control.
 
 ### Período del informe
@@ -282,12 +284,12 @@ Cada categoría fiscal se configura indicando:
 
 Se admiten cuatro tratamientos:
 
-- `DEDUCIR`: incorporar el gasto al cálculo del rendimiento,
-  sujeto a los criterios y límites fiscales correspondientes.
-- `AMORTIZAR`: tratar el gasto mediante amortización.
-- `IGNORAR`: excluir expresamente el gasto del cálculo fiscal.
-- `REVISAR`: identificar gastos cuyo tratamiento fiscal debe
-  determinar el usuario.
+- `DEDUCIR`: incorporar el gasto al cálculo del rendimiento.
+- `AMORTIZAR`: mostrar el gasto en el apartado de gastos
+  amortizables, sin deducirlo directamente del rendimiento.
+- `IGNORAR`: excluir expresamente el gasto del informe.
+- `REVISAR`: mostrar el gasto en el apartado de gastos
+  pendientes de revisión fiscal.
 
 Una categoría fiscal puede agrupar varias categorías o
 subcategorías contables.
@@ -300,27 +302,52 @@ una clasificación fiscal predeterminada, incluidas las
 clasificaciones inactivas utilizadas en apuntes históricos.
 
 Las categorías fiscales pueden carecer de correspondencias
-contables, quedando disponibles para futuras asignaciones
-particulares.
+contables predeterminadas.
 
-El orden de declaración de las categorías fiscales determinará
-su orden de presentación en el resumen del informe.
+El resumen y el detalle del informe utilizan las denominaciones
+de las categorías fiscales en lugar de las categorías contables.
 
-Se prevé permitir que el usuario asigne opcionalmente una
-categoría fiscal particular a cada apunte contable. Esta
-prevalecerá sobre la clasificación predeterminada, sin
-modificar la clasificación contable del apunte.
+El resumen presenta las categorías fiscales en el orden de
+declaración en `contab.ini`.
 
-Hasta implementar la amortización de inversiones, mejoras
-y bienes muebles, los gastos clasificados como amortizables
-se mostrarán a título informativo.
+Contab carga y valida la configuración fiscal cada vez que
+se solicita un informe de IRPF. Si detecta un error, informa
+al usuario y no genera el informe.
+
+Una vez corregida la configuración, puede solicitarse nuevamente
+el informe sin reiniciar Contab.
+
+La configuración fiscal no afecta a los demás informes contables.
 
 Los gastos contabilizados con tratamiento `REPERCUTIR` se
-excluirán antes de aplicar la clasificación fiscal.
+excluyen antes de aplicar la clasificación fiscal.
 
-Actualmente está implementada la lectura y validación de
-la configuración fiscal. Su aplicación al informe y la
-asignación particular a los apuntes están pendientes.
+
+### Gastos amortizables y pendientes de revisión fiscal
+
+El informe presenta separadamente los gastos clasificados
+como `AMORTIZAR` y `REVISAR`.
+
+Estos gastos no se incluyen en el cálculo de los gastos
+deducibles de los contratos.
+
+Cada apartado muestra la fecha, categoría fiscal, concepto
+e importe completo del apunte, así como el total del apartado.
+
+En los inmuebles subdivididos se identifica también la unidad
+a la que pertenece cada apunte.
+
+Los apartados solo se muestran cuando contienen gastos.
+
+Los gastos pendientes de revisión fiscal disponen de un
+enlace **Editar**, que abre el formulario de edición del
+apunte contable en una nueva pestaña, manteniendo abierto
+el informe de IRPF.
+
+Para actualizar el contenido del informe después de modificar
+un apunte, basta con recargar la página del informe.
+
+Los enlaces de edición no se incluyen en la versión impresa.
 
 ### Amortización
 

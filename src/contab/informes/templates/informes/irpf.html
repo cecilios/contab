@@ -113,6 +113,84 @@
 
 {% endmacro %}
 
+{% macro tabla_gastos_complementarios(
+    gastos,
+    mostrar_unidad=false,
+    permitir_edicion=false
+) %}
+
+    <table class="irpf-tabla">
+        <thead>
+            <tr>
+                <th>Fecha</th>
+
+                {% if mostrar_unidad %}
+                    <th>Unidad</th>
+                {% endif %}
+
+                <th>Categoría</th>
+                <th>Concepto</th>
+                <th class="irpf-importe">Importe (€)</th>
+
+                {% if permitir_edicion %}
+                    <th class="no-imprimir">Acción</th>
+                {% endif %}
+            </tr>
+        </thead>
+
+        <tbody>
+            {% for gasto in gastos %}
+                <tr>
+                    <td>{{ fecha(gasto.fecha) }}</td>
+
+                    {% if mostrar_unidad %}
+                        <td>{{ gasto.unidad.referencia }}</td>
+                    {% endif %}
+
+                    <td>{{ gasto.categoria }}</td>
+                    <td>{{ gasto.concepto }}</td>
+
+                    <td class="irpf-importe">
+                        {{ importe(gasto.importe) }}
+                    </td>
+
+                    {% if permitir_edicion %}
+                        <td class="no-imprimir">
+                            {% if gasto.apunte_id is not none %}
+                                <a
+                                    href="{{ url_for(
+                                        'contabilidad.editar_apunte',
+                                        apunte_id=gasto.apunte_id
+                                    ) }}"
+                                    target="_blank"
+                                    rel="noopener"
+                                >Editar</a>
+                            {% endif %}
+                        </td>
+                    {% endif %}
+                </tr>
+            {% endfor %}
+        </tbody>
+
+        <tfoot>
+            <tr>
+                <th colspan="{{ 4 if mostrar_unidad else 3 }}">
+                    Total
+                </th>
+
+                <th class="irpf-importe">
+                    {{ importe(gastos|sum(attribute='importe')) }}
+                </th>
+
+                {% if permitir_edicion %}
+                    <th class="no-imprimir"></th>
+                {% endif %}
+            </tr>
+        </tfoot>
+    </table>
+
+{% endmacro %}
+
 {% block content %}
 
 <section class="irpf" id="inicio-irpf">
@@ -962,6 +1040,49 @@
 
         {% endif %}
 
+
+        {% if informe.gastos_amortizables %}
+
+            <section id="gastos-amortizables-irpf">
+
+                <h2>Gastos amortizables</h2>
+
+                <p>
+                    Importes contables completos,
+                    no incluidos como gastos deducibles.
+                </p>
+
+                {{ tabla_gastos_complementarios(
+                    informe.gastos_amortizables,
+                    mostrar_unidad=(informe.inmueble.tipo == "T")
+                ) }}
+
+            </section>
+
+        {% endif %}
+
+
+        {% if informe.gastos_pendientes_revision %}
+
+            <section id="gastos-pendientes-revision-irpf">
+
+                <h2>Gastos pendientes de revisión fiscal</h2>
+
+                <p>
+                    Gastos cuyo tratamiento fiscal debe
+                    determinar el usuario.
+                    No incluidos en el resumen IRPF.
+                </p>
+
+                {{ tabla_gastos_complementarios(
+                    informe.gastos_pendientes_revision,
+                    mostrar_unidad=(informe.inmueble.tipo == "T"),
+                    permitir_edicion=true
+                ) }}
+
+            </section>
+
+        {% endif %}
 
         <section id="totales-control-irpf">
 

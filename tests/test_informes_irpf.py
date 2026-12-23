@@ -5,7 +5,10 @@ import pytest
 from datetime import date
 from decimal import Decimal
 
-from contab.config import CategoriaContable
+from contab.config import (
+    CategoriaFiscalIRPF,
+    ConfigError,
+)
 from contab.informes.irpf import (
     DetallePeriodoIRPF,
     LineaIRPF,
@@ -220,41 +223,41 @@ def _crear_gasto_anual(
 
 
 @pytest.fixture
-def categorias_gastos_irpf():
-    """Construye un plan contable para probar los gastos."""
+def clasificacion_gastos_irpf():
+    """Construye la clasificación fiscal para probar los gastos."""
 
     return {
-        "GAS_COMUNIDAD": CategoriaContable(
-            codigo="GAS_COMUNIDAD",
-            codigo_contable="02",
-            naturaleza="GASTO",
+        "COMUNIDAD": CategoriaFiscalIRPF(
+            codigo="COMUNIDAD",
             nombre="Comunidad",
-            activa=True,
-            subcategorias=(),
+            tratamiento="DEDUCIR",
+            clasificaciones_contables=(
+                "GAS_COMUNIDAD",
+            ),
         ),
-        "GAS_SERVICIOS_SUMINISTROS": CategoriaContable(
-            codigo="GAS_SERVICIOS_SUMINISTROS",
-            codigo_contable="05",
-            naturaleza="GASTO",
-            nombre="Servicios y suministros",
-            activa=True,
-            subcategorias=(),
-        ),
-        "GAS_SEGUROS": CategoriaContable(
-            codigo="GAS_SEGUROS",
-            codigo_contable="06",
-            naturaleza="GASTO",
+        "SEGUROS": CategoriaFiscalIRPF(
+            codigo="SEGUROS",
             nombre="Primas de seguros",
-            activa=True,
-            subcategorias=(),
+            tratamiento="DEDUCIR",
+            clasificaciones_contables=(
+                "GAS_SEGUROS",
+            ),
         ),
-        "GAS_TRIBUTOS": CategoriaContable(
-            codigo="GAS_TRIBUTOS",
-            codigo_contable="07",
-            naturaleza="GASTO",
+        "SUMINISTROS": CategoriaFiscalIRPF(
+            codigo="SUMINISTROS",
+            nombre="Servicios y suministros",
+            tratamiento="DEDUCIR",
+            clasificaciones_contables=(
+                "GAS_SERVICIOS_SUMINISTROS",
+            ),
+        ),
+        "TRIBUTOS": CategoriaFiscalIRPF(
+            codigo="TRIBUTOS",
             nombre="Tributos y tasas",
-            activa=True,
-            subcategorias=(),
+            tratamiento="DEDUCIR",
+            clasificaciones_contables=(
+                "GAS_TRIBUTOS",
+            ),
         ),
     }
 
@@ -2179,7 +2182,7 @@ def test_irpf_ingresos_ejercicio_en_curso(monkeypatch):
 
 
 def test_irpf_gastos_ordinarios_reales_y_signo(
-    categorias_gastos_irpf,
+    clasificacion_gastos_irpf,
 ):
     """Utiliza los gastos contabilizados con su signo."""
 
@@ -2241,7 +2244,7 @@ def test_irpf_gastos_ordinarios_reales_y_signo(
     informe = preparar_informe_irpf(
         inmueble=inmueble,
         anio=2025,
-        categorias=categorias_gastos_irpf,
+        clasificacion_fiscal=clasificacion_gastos_irpf,
     )
 
     detalle = informe.detalle[0]
@@ -2289,7 +2292,7 @@ def test_irpf_gastos_ordinarios_reales_y_signo(
     ],
 )
 def test_irpf_gasto_asignado_por_periodo(
-    categorias_gastos_irpf,
+    clasificacion_gastos_irpf,
     hasta,
     dia_hasta_incluido,
 ):
@@ -2332,7 +2335,7 @@ def test_irpf_gasto_asignado_por_periodo(
     informe = preparar_informe_irpf(
         inmueble=inmueble,
         anio=2025,
-        categorias=categorias_gastos_irpf,
+        clasificacion_fiscal=clasificacion_gastos_irpf,
     )
 
     assert [
@@ -2367,7 +2370,7 @@ def test_irpf_gasto_asignado_por_periodo(
 
 
 def test_irpf_gasto_facturado_no_duplicado(
-    categorias_gastos_irpf,
+    clasificacion_gastos_irpf,
 ):
     """Conserva el gasto facturado y su ingreso contable."""
 
@@ -2414,7 +2417,7 @@ def test_irpf_gasto_facturado_no_duplicado(
     informe = preparar_informe_irpf(
         inmueble=inmueble,
         anio=2025,
-        categorias=categorias_gastos_irpf,
+        clasificacion_fiscal=clasificacion_gastos_irpf,
     )
 
     detalle = informe.detalle[0]
@@ -2442,7 +2445,7 @@ def test_irpf_gasto_facturado_no_duplicado(
 
 
 def test_irpf_gastos_ordinarios_inmueble_subdividido(
-    categorias_gastos_irpf,
+    clasificacion_gastos_irpf,
 ):
     """Utiliza las distribuciones contables existentes."""
 
@@ -2493,7 +2496,7 @@ def test_irpf_gastos_ordinarios_inmueble_subdividido(
     informe = preparar_informe_irpf(
         inmueble=inmueble,
         anio=2025,
-        categorias=categorias_gastos_irpf,
+        clasificacion_fiscal=clasificacion_gastos_irpf,
     )
 
     assert [
@@ -2524,7 +2527,7 @@ def test_irpf_gastos_ordinarios_inmueble_subdividido(
 
 
 def test_irpf_gastos_ordinarios_titularidad(
-    categorias_gastos_irpf,
+    clasificacion_gastos_irpf,
 ):
     """Aplica la titularidad al total de cada categoría."""
 
@@ -2548,7 +2551,7 @@ def test_irpf_gastos_ordinarios_titularidad(
     informe = preparar_informe_irpf(
         inmueble=inmueble,
         anio=2025,
-        categorias=categorias_gastos_irpf,
+        clasificacion_fiscal=clasificacion_gastos_irpf,
     )
 
     detalle = informe.detalle[0]
@@ -2596,7 +2599,7 @@ def test_irpf_contrato_sin_gastos_ordinarios():
 
 
 def test_irpf_gasto_ordinario_periodo_desalquilado(
-    categorias_gastos_irpf,
+    clasificacion_gastos_irpf,
 ):
     """Excluye del detalle los gastos de períodos desalquilados."""
 
@@ -2634,7 +2637,7 @@ def test_irpf_gasto_ordinario_periodo_desalquilado(
     informe = preparar_informe_irpf(
         inmueble=inmueble,
         anio=2025,
-        categorias=categorias_gastos_irpf,
+        clasificacion_fiscal=clasificacion_gastos_irpf,
     )
 
     desalquilado, arrendado = informe.detalle
@@ -2659,7 +2662,7 @@ def test_irpf_gasto_ordinario_periodo_desalquilado(
 
 def test_irpf_gastos_ordinarios_ejercicio_en_curso(
     monkeypatch,
-    categorias_gastos_irpf,
+    clasificacion_gastos_irpf,
 ):
     """Incluye todos los gastos contabilizados del ejercicio."""
 
@@ -2709,7 +2712,7 @@ def test_irpf_gastos_ordinarios_ejercicio_en_curso(
     informe = preparar_informe_irpf(
         inmueble=inmueble,
         anio=2025,
-        categorias=categorias_gastos_irpf,
+        clasificacion_fiscal=clasificacion_gastos_irpf,
     )
 
     assert [
@@ -2726,7 +2729,7 @@ def test_irpf_gastos_ordinarios_ejercicio_en_curso(
 
 
 def test_irpf_reparto_anual_un_contrato(
-    categorias_gastos_irpf,
+    clasificacion_gastos_irpf,
 ):
     """Incluye el importe real de un gasto anual."""
 
@@ -2749,7 +2752,7 @@ def test_irpf_reparto_anual_un_contrato(
     informe = preparar_informe_irpf(
         inmueble=inmueble,
         anio=2025,
-        categorias=categorias_gastos_irpf,
+        clasificacion_fiscal=clasificacion_gastos_irpf,
     )
 
     assert len(informe.repartos) == 1
@@ -2785,7 +2788,7 @@ def test_irpf_reparto_anual_un_contrato(
 
 
 def test_irpf_reparto_anual_varios_periodos(
-    categorias_gastos_irpf,
+    clasificacion_gastos_irpf,
 ):
     """Distribuye el gasto anual entre todos los períodos."""
 
@@ -2817,7 +2820,7 @@ def test_irpf_reparto_anual_varios_periodos(
     informe = preparar_informe_irpf(
         inmueble=inmueble,
         anio=2025,
-        categorias=categorias_gastos_irpf,
+        clasificacion_fiscal=clasificacion_gastos_irpf,
     )
 
     assert len(informe.repartos) == 1
@@ -2875,7 +2878,7 @@ def test_irpf_reparto_anual_varios_periodos(
     [False, True],
 )
 def test_irpf_reparto_gasto_ordinario(
-    categorias_gastos_irpf,
+    clasificacion_gastos_irpf,
     negativo,
 ):
     """Reparte un gasto ordinario por sus días efectivos."""
@@ -2910,7 +2913,7 @@ def test_irpf_reparto_gasto_ordinario(
     informe = preparar_informe_irpf(
         inmueble=inmueble,
         anio=2025,
-        categorias=categorias_gastos_irpf,
+        clasificacion_fiscal=clasificacion_gastos_irpf,
     )
 
     signo = -1 if negativo else 1
@@ -2971,7 +2974,7 @@ def test_irpf_reparto_gasto_ordinario(
 
 
 def test_irpf_reparto_anual_inmueble_subdividido(
-    categorias_gastos_irpf,
+    clasificacion_gastos_irpf,
 ):
     """Respeta las distribuciones históricas del inmueble."""
 
@@ -3018,7 +3021,7 @@ def test_irpf_reparto_anual_inmueble_subdividido(
     informe = preparar_informe_irpf(
         inmueble=inmueble,
         anio=2025,
-        categorias=categorias_gastos_irpf,
+        clasificacion_fiscal=clasificacion_gastos_irpf,
     )
 
     assert len(informe.repartos) == 1
@@ -3060,7 +3063,7 @@ def test_irpf_reparto_anual_inmueble_subdividido(
 
 
 def test_irpf_reparto_imputaciones_persistidas(
-    categorias_gastos_irpf,
+    clasificacion_gastos_irpf,
 ):
     """Utiliza las imputaciones ya guardadas en Contab."""
 
@@ -3109,7 +3112,7 @@ def test_irpf_reparto_imputaciones_persistidas(
     informe = preparar_informe_irpf(
         inmueble=inmueble,
         anio=2025,
-        categorias=categorias_gastos_irpf,
+        clasificacion_fiscal=clasificacion_gastos_irpf,
     )
 
     assert len(informe.repartos) == 1
@@ -3132,7 +3135,7 @@ def test_irpf_reparto_imputaciones_persistidas(
 
 
 def test_irpf_reparto_conserva_centimos(
-    categorias_gastos_irpf,
+    clasificacion_gastos_irpf,
 ):
     """No genera diferencias ni importes de signo incorrecto."""
 
@@ -3160,7 +3163,7 @@ def test_irpf_reparto_conserva_centimos(
     informe = preparar_informe_irpf(
         inmueble=inmueble,
         anio=2025,
-        categorias=categorias_gastos_irpf,
+        clasificacion_fiscal=clasificacion_gastos_irpf,
     )
 
     assert len(informe.repartos) == 1
@@ -3187,7 +3190,7 @@ def test_irpf_reparto_conserva_centimos(
 
 def test_irpf_reparto_anual_ejercicio_en_curso(
     monkeypatch,
-    categorias_gastos_irpf,
+    clasificacion_gastos_irpf,
 ):
     """Reparte los gastos anuales sobre el ejercicio completo."""
 
@@ -3222,7 +3225,7 @@ def test_irpf_reparto_anual_ejercicio_en_curso(
     informe = preparar_informe_irpf(
         inmueble=inmueble,
         anio=2025,
-        categorias=categorias_gastos_irpf,
+        clasificacion_fiscal=clasificacion_gastos_irpf,
     )
 
     assert len(informe.repartos) == 1
@@ -3260,7 +3263,7 @@ def test_irpf_reparto_anual_ejercicio_en_curso(
 )
 def test_irpf_gasto_entre_ejercicios(
     fecha_irpf_2027,
-    categorias_gastos_irpf,
+    clasificacion_gastos_irpf,
     cambio_contrato,
 ):
     """Mantiene el ejercicio contable de la factura."""
@@ -3303,7 +3306,7 @@ def test_irpf_gasto_entre_ejercicios(
     informe_anterior = preparar_informe_irpf(
         inmueble=inmueble,
         anio=2025,
-        categorias=categorias_gastos_irpf,
+        clasificacion_fiscal=clasificacion_gastos_irpf,
     )
 
     assert sum(
@@ -3317,7 +3320,7 @@ def test_irpf_gasto_entre_ejercicios(
     informe = preparar_informe_irpf(
         inmueble=inmueble,
         anio=2026,
-        categorias=categorias_gastos_irpf,
+        clasificacion_fiscal=clasificacion_gastos_irpf,
     )
 
     assert informe.detalle[0].periodo.contrato is segundo
@@ -3340,7 +3343,7 @@ def test_irpf_gasto_entre_ejercicios(
 
 
 def test_irpf_sin_gastos_incorporables(
-    categorias_gastos_irpf,
+    clasificacion_gastos_irpf,
 ):
     """No genera gastos ni repartos ficticios."""
 
@@ -3367,7 +3370,7 @@ def test_irpf_sin_gastos_incorporables(
     informe = preparar_informe_irpf(
         inmueble=inmueble,
         anio=2025,
-        categorias=categorias_gastos_irpf,
+        clasificacion_fiscal=clasificacion_gastos_irpf,
     )
 
     assert informe.repartos == []
@@ -3444,7 +3447,7 @@ def test_irpf_renta_imputada_ejercicio_en_curso(
 
 def test_irpf_gasto_periodo_ejercicio_siguiente(
     monkeypatch,
-    categorias_gastos_irpf,
+    clasificacion_gastos_irpf,
 ):
     """Excluye la parte del gasto posterior al ejercicio."""
 
@@ -3483,7 +3486,7 @@ def test_irpf_gasto_periodo_ejercicio_siguiente(
     informe = preparar_informe_irpf(
         inmueble=inmueble,
         anio=2025,
-        categorias=categorias_gastos_irpf,
+        clasificacion_fiscal=clasificacion_gastos_irpf,
     )
 
     assert len(informe.repartos) == 1
@@ -4134,7 +4137,7 @@ def test_irpf_calcular_reduccion_arrendamiento(
 
 
 def test_irpf_reduccion_contratos_sucesivos(
-    categorias_gastos_irpf,
+    clasificacion_gastos_irpf,
 ):
     """Aplica a cada contrato su porcentaje de reducción."""
 
@@ -4197,7 +4200,7 @@ def test_irpf_reduccion_contratos_sucesivos(
     informe = preparar_informe_irpf(
         inmueble=inmueble,
         anio=2025,
-        categorias=categorias_gastos_irpf,
+        clasificacion_fiscal=clasificacion_gastos_irpf,
     )
 
     resumen = informe.resumen
@@ -4348,5 +4351,393 @@ def test_irpf_reduccion_segun_rendimiento(
         resumen.rendimiento_neto_reducido
         == rendimiento_reducido
     )
+
+
+def test_irpf_agrupacion_y_orden_categorias_fiscales():
+    """Agrupa los gastos según su clasificación fiscal."""
+
+    inmueble = _crear_inmueble("P")
+    inmueble.porcentaje_titular = 5000
+
+    _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+    )
+
+    clasificacion = {
+        "TRIBUTOS": CategoriaFiscalIRPF(
+            codigo="TRIBUTOS",
+            nombre="Tributos fiscales",
+            tratamiento="DEDUCIR",
+            clasificaciones_contables=(
+                "GAS_TRIBUTOS",
+            ),
+        ),
+        "COMUNES": CategoriaFiscalIRPF(
+            codigo="COMUNES",
+            nombre="Gastos comunes",
+            tratamiento="DEDUCIR",
+            clasificaciones_contables=(
+                "GAS_COMUNIDAD",
+                "GAS_SEGUROS",
+                "GAS_SERVICIOS_SUMINISTROS",
+            ),
+        ),
+        "REPARACIONES": CategoriaFiscalIRPF(
+            codigo="REPARACIONES",
+            nombre="Reparación y conservación",
+            tratamiento="DEDUCIR",
+            clasificaciones_contables=(
+                "GAS_SERVICIOS_SUMINISTROS.REPARACIONES",
+            ),
+        ),
+    }
+
+    # El usuario contabiliza gastos de distintas categorías.
+    _crear_gasto(
+        inmueble,
+        date(2025, 1, 5),
+        9000,
+        categoria="GAS_TRIBUTOS",
+        concepto="Tributo",
+    )
+
+    _crear_gasto(
+        inmueble,
+        date(2025, 2, 5),
+        12000,
+        categoria="GAS_COMUNIDAD",
+        concepto="Cuota comunidad",
+    )
+
+    _crear_gasto_anual(
+        inmueble,
+        date(2025, 4, 5),
+        18000,
+        categoria="GAS_SEGUROS",
+        concepto="Seguro anual",
+    )
+
+    _crear_gasto(
+        inmueble,
+        date(2025, 5, 5),
+        4000,
+        categoria="GAS_SERVICIOS_SUMINISTROS",
+        subcategoria="REPARACIONES",
+        concepto="Reparación",
+    )
+
+    _crear_gasto(
+        inmueble,
+        date(2025, 6, 5),
+        5000,
+        categoria="GAS_SERVICIOS_SUMINISTROS",
+        concepto="Suministro",
+    )
+
+    # El usuario solicita el informe de IRPF.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+        clasificacion_fiscal=clasificacion,
+    )
+
+    # El detalle utiliza las categorías fiscales y
+    # conserva los importes completos contabilizados.
+    assert [
+        (linea.concepto, linea.categoria, linea.importe)
+        for linea in _gastos_detalle(informe.detalle[0])
+    ] == [
+        ("Tributo", "Tributos fiscales", 9000),
+        ("Cuota comunidad", "Gastos comunes", 12000),
+        ("Seguro anual", "Gastos comunes", 18000),
+        ("Reparación", "Reparación y conservación", 4000),
+        ("Suministro", "Gastos comunes", 5000),
+    ]
+
+    assert informe.detalle[0].gastos == 48000
+
+    # El resumen conserva el orden de la configuración
+    # fiscal y aplica el porcentaje de titularidad.
+    assert [
+        (fila.concepto, fila.total)
+        for fila in informe.resumen.filas[1:5]
+    ] == [
+        ("Tributos fiscales", 4500),
+        ("Gastos comunes", 17500),
+        ("Reparación y conservación", 2000),
+        ("Total gastos contabilizados", 24000),
+    ]
+
+    # El reparto utiliza también la denominación fiscal,
+    # sin alterar los importes originales.
+    assert len(informe.repartos) == 1
+
+    reparto = informe.repartos[0]
+
+    assert reparto.categoria == "Gastos comunes"
+    assert reparto.importe_original == 18000
+    assert reparto.total_repartido == 18000
+
+
+def test_irpf_tratamientos_fiscales_de_gastos():
+    """Aplica el tratamiento fiscal de cada gasto."""
+
+    inmueble = _crear_inmueble("P")
+    inmueble.porcentaje_titular = 5000
+
+    _crear_contrato(
+        inmueble,
+        date(2025, 2, 1),
+    )
+
+    clasificacion = {
+        "COMUNIDAD": CategoriaFiscalIRPF(
+            codigo="COMUNIDAD",
+            nombre="Gastos de comunidad",
+            tratamiento="DEDUCIR",
+            clasificaciones_contables=(
+                "GAS_COMUNIDAD",
+            ),
+        ),
+        "MEJORAS": CategoriaFiscalIRPF(
+            codigo="MEJORAS",
+            nombre="Inversiones y mejoras",
+            tratamiento="AMORTIZAR",
+            clasificaciones_contables=(
+                "GAS_INVERSIONES",
+            ),
+        ),
+        "REVISION": CategoriaFiscalIRPF(
+            codigo="REVISION",
+            nombre="Gastos pendientes de revisión",
+            tratamiento="REVISAR",
+            clasificaciones_contables=(
+                "GAS_SERVICIOS",
+            ),
+        ),
+        "NO_COMPUTAR": CategoriaFiscalIRPF(
+            codigo="NO_COMPUTAR",
+            nombre="Gastos no computables",
+            tratamiento="IGNORAR",
+            clasificaciones_contables=(
+                "GAS_OTROS",
+            ),
+        ),
+    }
+
+    # El usuario contabiliza un gasto deducible.
+    _crear_gasto(
+        inmueble,
+        date(2025, 3, 5),
+        12000,
+        concepto="Cuota comunidad",
+    )
+
+    # Contabiliza una inversión y una devolución parcial.
+    _crear_gasto(
+        inmueble,
+        date(2025, 4, 5),
+        150000,
+        categoria="GAS_INVERSIONES",
+        concepto="Mejora del inmueble",
+    )
+
+    _crear_gasto(
+        inmueble,
+        date(2025, 4, 15),
+        10000,
+        categoria="GAS_INVERSIONES",
+        concepto="Devolución parcial",
+        negativo=True,
+    )
+
+    # Existe un gasto pendiente de revisión registrado
+    # mientras el inmueble estaba desalquilado.
+    _crear_gasto(
+        inmueble,
+        date(2025, 1, 15),
+        48000,
+        categoria="GAS_SERVICIOS",
+        concepto="Informe técnico",
+    )
+
+    # Existe un gasto expresamente excluido.
+    _crear_gasto_anual(
+        inmueble,
+        date(2025, 5, 5),
+        30000,
+        categoria="GAS_OTROS",
+        concepto="Gasto no computable",
+    )
+
+    # Los gastos repercutidos se excluyen incluso antes
+    # de resolver su clasificación fiscal.
+    _crear_gasto(
+        inmueble,
+        date(2025, 6, 5),
+        8000,
+        categoria="GAS_SUMINISTROS",
+        concepto="Recibo repercutido",
+        tratamiento="REPERCUTIR",
+    )
+
+    # El usuario solicita el informe.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+        clasificacion_fiscal=clasificacion,
+    )
+
+    gastos_detalle = [
+        linea
+        for detalle in informe.detalle
+        for linea in _gastos_detalle(detalle)
+    ]
+
+    # Solo se incorpora directamente el gasto deducible.
+    assert [
+        (linea.concepto, linea.importe)
+        for linea in gastos_detalle
+    ] == [
+        ("Cuota comunidad", 12000),
+    ]
+
+    filas = {
+        fila.concepto: fila
+        for fila in informe.resumen.filas
+    }
+
+    assert filas["Total gastos contabilizados"].total == 6000
+
+    assert "Inversiones y mejoras" not in filas
+    assert "Gastos pendientes de revisión" not in filas
+    assert "Gastos no computables" not in filas
+
+    # Los gastos amortizables conservan sus importes
+    # originales, sin aplicar la titularidad.
+    assert [
+        (gasto.concepto, gasto.categoria, gasto.importe)
+        for gasto in informe.gastos_amortizables
+    ] == [
+        ("Mejora del inmueble", "Inversiones y mejoras", 150000),
+        ("Devolución parcial", "Inversiones y mejoras", -10000),
+    ]
+
+    # El gasto pendiente de revisión no se pierde por
+    # corresponder a un período desalquilado.
+    assert [
+        (gasto.concepto, gasto.categoria, gasto.importe)
+        for gasto in informe.gastos_pendientes_revision
+    ] == [
+        (
+            "Informe técnico",
+            "Gastos pendientes de revisión",
+            48000,
+        ),
+    ]
+
+    assert informe.repartos == []
+
+
+def test_irpf_gastos_amortizables_inmueble_subdividido():
+    """Conserva una sola vez cada gasto amortizable."""
+
+    inmueble = _crear_inmueble("T")
+    local1, local2 = inmueble.locales
+
+    _crear_contrato(
+        local1,
+        date(2025, 1, 1),
+    )
+
+    _crear_contrato(
+        local2,
+        date(2025, 1, 1),
+    )
+
+    clasificacion = {
+        "MEJORAS": CategoriaFiscalIRPF(
+            codigo="MEJORAS",
+            nombre="Inversiones y mejoras",
+            tratamiento="AMORTIZAR",
+            clasificaciones_contables=(
+                "GAS_INVERSIONES",
+            ),
+        ),
+    }
+
+    # El usuario realiza una inversión en el inmueble
+    # completo y otra en uno de los locales.
+    _crear_gasto(
+        inmueble,
+        date(2025, 3, 5),
+        300000,
+        categoria="GAS_INVERSIONES",
+        concepto="Mejora común",
+    )
+
+    _crear_gasto(
+        local1,
+        date(2025, 4, 5),
+        125000,
+        categoria="GAS_INVERSIONES",
+        concepto="Mejora del local",
+    )
+
+    # El usuario consulta el informe del inmueble padre.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+        clasificacion_fiscal=clasificacion,
+    )
+
+    assert [
+        (gasto.unidad, gasto.concepto, gasto.importe)
+        for gasto in informe.gastos_amortizables
+    ] == [
+        (inmueble, "Mejora común", 300000),
+        (local1, "Mejora del local", 125000),
+    ]
+
+    # No se han generado deducciones directas ni
+    # repartos fiscales de las inversiones.
+    assert informe.repartos == []
+
+    assert all(
+        detalle.gastos == 0
+        for detalle in informe.detalle
+    )
+
+
+def test_irpf_gasto_sin_clasificacion_fiscal():
+    """No omite silenciosamente un gasto sin clasificación."""
+
+    inmueble = _crear_inmueble("P")
+
+    _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+    )
+
+    _crear_gasto(
+        inmueble,
+        date(2025, 3, 5),
+        15000,
+        categoria="GAS_DESCONOCIDO",
+        concepto="Gasto histórico",
+    )
+
+    # Existe un apunte histórico cuya clasificación
+    # contable ya no figura en la configuración.
+    with pytest.raises(
+        ConfigError,
+        match="GAS_DESCONOCIDO",
+    ):
+        preparar_informe_irpf(
+            inmueble=inmueble,
+            anio=2025,
+            clasificacion_fiscal={},
+        )
 
 

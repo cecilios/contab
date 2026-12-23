@@ -2140,9 +2140,57 @@ reports at this stage.
 Expenses with accounting treatment `REPERCUTIR` remain
 excluded before fiscal classification.
 
-Configuration loading and validation are implemented.
-Report integration and individual fiscal assignment
-remain pending.
+Fiscal configuration is loaded and validated when the
+user requests an annual IRPF report.
+
+Configuration errors prevent report generation but do
+not affect application startup or other accounting reports.
+
+Fiscal classification is resolved in `preparar_gastos_irpf()`
+before calculating expense allocations.
+
+Only expenses classified as `DEDUCIR` are passed to
+the existing expense allocation functionality.
+
+Fiscal category identifiers are used for aggregation,
+while fiscal category names are used for report presentation.
+
+The fiscal summary preserves the declaration order of
+the configured fiscal categories.
+
+Expenses classified as `IGNORAR` are excluded from
+the report.
+
+Expenses classified as `AMORTIZAR` or `REVISAR` are
+preserved as `GastoComplementarioIRPF` elements,
+defined in `informes/gastos_irpf.py`.
+
+Each element preserves the original accounting entry
+identifier, property or unit, date, concept, fiscal
+category name and signed accounting base.
+
+These expenses are not allocated to contracts and do
+not contribute to deductible rental expenses.
+
+`InformeIRPF` exposes two separate collections:
+
+- `gastos_amortizables`
+- `gastos_pendientes_revision`
+
+Both collections are presented using the same Jinja macro,
+`tabla_gastos_complementarios`, in `informes/irpf.html`.
+
+The corresponding sections are hidden when empty.
+
+Expenses requiring fiscal review include an edit link
+to the existing accounting entry editing route.
+
+The edit form opens in a new browser tab, preserving
+the report in the original tab.
+
+Edit links are excluded from the printed report.
+
+Individual fiscal assignment remains pending.
 
 #### Expense allocation data
 
@@ -2371,9 +2419,9 @@ persistent accounting or fiscal data.
 
 #### Remaining implementation
 
-- Integration of fiscal expense classification into the report.
-- Presentation of depreciable expenses and expenses requiring review.
-- Individual fiscal classification overrides on accounting entries.- Final validation of fiscal expense treatment.
+- Individual fiscal classification overrides on accounting entries.
+- Depreciation of investments, improvements and movable assets.
+- Final validation of fiscal expense treatment.
 - Final validation of depreciation data entry in Renta WEB,
   particularly for simultaneous property uses.
 - XLSX export.

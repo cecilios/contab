@@ -20,7 +20,11 @@ from contab.calculos import (
     convertir_importe,
     tipo_cambio_inverso,
 )
-from contab.config import cargar_categorias_contables
+from contab.config import (
+    ConfigError,
+    cargar_categorias_contables,
+    cargar_clasificacion_fiscal_irpf,
+)
 from contab.context import (
     get_database_name,
     get_session_factory,
@@ -637,16 +641,18 @@ def irpf():
                     400,
                 )
 
-            categorias = cargar_categorias_contables()
-
             try:
+                clasificacion_fiscal = (
+                    cargar_clasificacion_fiscal_irpf()
+                )
+
                 informe = preparar_informe_irpf(
                     inmueble=inmueble,
                     anio=anio,
-                    categorias=categorias,
+                    clasificacion_fiscal=clasificacion_fiscal,
                 )
 
-            except ValueError as exc:
+            except (ConfigError, ValueError) as exc:
                 return (
                     str(exc),
                     400,

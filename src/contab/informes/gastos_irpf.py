@@ -5,7 +5,10 @@ from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
 from contab.calculos import repartir_importe_por_pesos
-from contab.config import CategoriaContable
+from contab.config import (
+    CategoriaFiscalIRPF,
+    resolver_clasificacion_fiscal_irpf,
+)
 from contab.informes.services import (
     _importe_firmado,
     destinos_apunte,
@@ -21,6 +24,19 @@ from contab.periodos import intervalos_contratos
 
 if TYPE_CHECKING:
     from contab.informes.irpf import PeriodoIRPF
+
+
+
+@dataclass(frozen=True)
+class GastoComplementarioIRPF:
+    """Gasto presentado fuera del detalle de los contratos."""
+
+    unidad: Inmueble
+    fecha: date
+    concepto: str
+    categoria: str
+    importe: int
+    apunte_id: int | None
 
 
 @dataclass(frozen=True)
@@ -45,6 +61,7 @@ class RepartoIRPF:
     fecha: date
     concepto: str
     categoria: str
+    codigo_fiscal: str
     desde: date
     hasta: date
     importe_original: int
@@ -366,7 +383,7 @@ def _preparar_gasto(
     apunte: ApunteContable,
     anio: int,
     periodos: list["PeriodoIRPF"],
-    categorias: dict[str, CategoriaContable],
+    categoria_fiscal: CategoriaFiscalIRPF,
 ) -> RepartoIRPF | None:
     """Prepara todas las imputaciones de un apunte contable."""
 
@@ -433,25 +450,11 @@ def _preparar_gasto(
     if not existe_arrendamiento and not mostrar:
         return None
 
-    categoria = categorias.get(apunte.categoria)
-
-    if categoria is None:
-        raise ValueError(
-            f"La categoría contable {apunte.categoria} "
-            f"del gasto '{apunte.concepto}' "
-            "no está definida en el plan contable."
-        )
-
-    if categoria.naturaleza != "GASTO":
-        raise ValueError(
-            f"La categoría contable {apunte.categoria} "
-            "no corresponde a un gasto."
-        )
-
     return RepartoIRPF(
         fecha=apunte.fecha,
         concepto=apunte.concepto,
-        categoria=categoria.nombre,
+        categoria=categoria_fiscal.nombre,
+        codigo_fiscal=categoria_fiscal.codigo,
         desde=desde,
         hasta=hasta,
         importe_original=_importe_firmado(
@@ -470,12 +473,16 @@ def preparar_gastos_irpf(
     anio: int,
     hoy: date,
     periodos: list["PeriodoIRPF"],
-    categorias: dict[str, CategoriaContable],
-) -> list[RepartoIRPF]:
-    """Selecciona y prepara los gastos contables del ejercicio."""
+    clasificacion_fiscal: dict[str, CategoriaFiscalIRPF],
+) -> tuple[
+    list[RepartoIRPF],
+    list[GastoComplementarioIRPF],
+    list[GastoComplementarioIRPF],
+]:
+    """Selecciona y prepara los gastos fiscales del ejercicio."""
 
     if anio > hoy.year:
-        return []
+        return [], [], []
 
     unidades = (
         [inmueble, *inmueble.locales]
@@ -502,17 +509,62 @@ def preparar_gastos_irpf(
     )
 
     gastos = []
+    gastos_amortizables = []
+    gastos_pendientes_revision = []
 
     for apunte in apuntes:
+        categoria_fiscal = (
+            resolver_clasificacion_fiscal_irpf(
+                clasificacion_fiscal,
+                apunte.categoria,
+                apunte.subcategoria or "",
+            )
+        )
+
+        if categoria_fiscal.tratamiento == "IGNORAR":
+            continue
+
+        if categoria_fiscal.tratamiento in (
+            "AMORTIZAR",
+            "REVISAR",
+        ):
+            gasto_complementario = GastoComplementarioIRPF(
+                unidad=apunte.inmueble,
+                fecha=apunte.fecha,
+                concepto=apunte.concepto,
+                categoria=categoria_fiscal.nombre,
+                importe=_importe_firmado(
+                    apunte,
+                    apunte.base,
+                ),
+                apunte_id=apunte.id,
+            )
+
+            if categoria_fiscal.tratamiento == "AMORTIZAR":
+                gastos_amortizables.append(
+                    gasto_complementario,
+                )
+            else:
+                gastos_pendientes_revision.append(
+                    gasto_complementario,
+                )
+
+            continue
+
         gasto = _preparar_gasto(
             inmueble=inmueble,
             apunte=apunte,
             anio=anio,
             periodos=periodos,
-            categorias=categorias,
+            categoria_fiscal=categoria_fiscal,
         )
 
         if gasto is not None:
             gastos.append(gasto)
 
-    return gastos
+    return (
+        gastos,
+        gastos_amortizables,
+        gastos_pendientes_revision,
+    )
+

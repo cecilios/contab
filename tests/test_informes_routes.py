@@ -461,12 +461,38 @@ def _crear_contrato_prueba_irpf(
 
 
 @pytest.fixture
-def consulta_irpf(monkeypatch):
+def consulta_irpf(monkeypatch, tmp_path):
     """Prepara inmuebles independientes y subdivididos."""
 
-    monkeypatch.setattr(
-        "contab.informes.routes.cargar_categorias_contables",
-        _crear_categorias_detalle,
+    ruta_config = tmp_path / "contab.ini"
+
+    ruta_config.write_text(
+        """
+[categorias_contables]
+ING_INGRESOS = INGRESO | 00 | Ingresos
+GAS_COMUNIDAD = GASTO | 02 | Comunidad
+GAS_TRIBUTOS = GASTO | 07 | Tributos y tasas
+GAS_SERVICIOS = GASTO | 05 | Servicios
+GAS_INVERSIONES = GASTO | 08 | Inversiones
+
+[subcategorias_contables]
+ING_INGRESOS.ALQUILERES = 01 | Alquileres
+ING_INGRESOS.RENTAS_COMUNIDAD = 02 | Rentas de la comunidad
+GAS_TRIBUTOS.IBI = 01 | Impuesto sobre Bienes Inmuebles
+GAS_TRIBUTOS.TRU = 02 | Tasa de residuos
+
+[clasificacion_fiscal_irpf]
+COMUNIDAD = Comunidad | DEDUCIR | GAS_COMUNIDAD
+TRIBUTOS = Tributos y tasas | DEDUCIR | GAS_TRIBUTOS
+MEJORAS = Inversiones y mejoras | AMORTIZAR | GAS_INVERSIONES
+REVISION = Gastos pendientes de revisión | REVISAR | GAS_SERVICIOS
+""".strip(),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setenv(
+        "CONTAB_CONFIG",
+        str(ruta_config),
     )
 
     app = _crear_app_test()
@@ -4213,13 +4239,40 @@ def test_irpf_oculta_secciones_complementarias_vacias(
         not in response.text
     )
 
+    assert (
+        'id="gastos-amortizables-irpf"'
+        not in response.text
+    )
+
+    assert (
+        'id="gastos-pendientes-revision-irpf"'
+        not in response.text
+    )
+
 
 def test_irpf_muestra_gastos_ordinarios_reales(
     consulta_irpf,
+    tmp_path,
 ):
     """Presenta los gastos contables y fiscales reales."""
 
     client, identificadores = consulta_irpf
+
+    # El usuario utiliza una denominación fiscal
+    # distinta de la denominación contable.
+    ruta_config = tmp_path / "contab.ini"
+
+    contenido = ruta_config.read_text(
+        encoding="utf-8",
+    )
+
+    ruta_config.write_text(
+        contenido.replace(
+            "COMUNIDAD = Comunidad | DEDUCIR | GAS_COMUNIDAD",
+            "COMUNIDAD = Gastos de comunidad | DEDUCIR | GAS_COMUNIDAD",
+        ),
+        encoding="utf-8",
+    )
 
     inmueble_id = identificadores["IRPF-PISO"]
 
@@ -4282,7 +4335,7 @@ def test_irpf_muestra_gastos_ordinarios_reales(
     # El resumen presenta el gasto correspondiente
     # al 50 % de titularidad.
     assert [
-        "Comunidad",
+        "Gastos de comunidad",
         "60,00",
         "60,00",
     ] in filas_resumen
@@ -4300,7 +4353,7 @@ def test_irpf_muestra_gastos_ordinarios_reales(
     # registrado en la contabilidad.
     assert any(
         len(fila) >= 5
-        and fila[1] == "Comunidad"
+        and fila[1] == "Gastos de comunidad"
         and fila[2] == "Comunidad marzo de prueba"
         and fila[4] == "120,00"
         for fila in filas_detalle
@@ -4996,5 +5049,347 @@ def test_irpf_muestra_porcentaje_reduccion(
             "Rendimiento neto reducido del capital inmobiliario",
             reducido,
         ] in _extraer_filas_detalle(totales_html)
+
+
+@pytest.mark.parametrize(
+    ("original", "sustitucion", "identificador"),
+    [
+        (
+            "[clasificacion_fiscal_irpf]",
+            "[otra_clasificacion]",
+            "clasificacion_fiscal_irpf",
+        ),
+        (
+            "COMUNIDAD = Comunidad | DEDUCIR | GAS_COMUNIDAD",
+            "",
+            "GAS_COMUNIDAD",
+        ),
+    ],
+)
+def test_irpf_informa_error_configuracion_fiscal(
+    consulta_irpf,
+    tmp_path,
+    original,
+    sustitucion,
+    identificador,
+):
+    """Detecta errores fiscales solamente al solicitar el informe."""
+
+    client, identificadores = consulta_irpf
+
+    parametros = {
+        "anio": 2025,
+        "inmueble_id": identificadores["IRPF-PISO"],
+    }
+
+    ruta_config = tmp_path / "contab.ini"
+
+    contenido = ruta_config.read_text(
+        encoding="utf-8",
+    )
+
+    # El usuario obtiene correctamente el informe.
+    response = client.get(
+        "/informes/irpf",
+        query_string=parametros,
+    )
+
+    assert response.status_code == 200
+    assert 'id="resumen-irpf"' in response.text
+
+    # El usuario introduce un error en la configuración fiscal.
+    ruta_config.write_text(
+        contenido.replace(original, sustitucion, 1),
+        encoding="utf-8",
+    )
+
+    # El índice de informes continúa disponible.
+    response = client.get("/informes/")
+
+    assert response.status_code == 200
+
+    # El formulario de consulta de IRPF también está disponible.
+    response = client.get("/informes/irpf")
+
+    assert response.status_code == 200
+
+    # Al solicitar el informe, Contab detecta el error fiscal.
+    response = client.get(
+        "/informes/irpf",
+        query_string=parametros,
+    )
+
+    assert response.status_code == 400
+    assert identificador in response.text
+    assert 'id="resumen-irpf"' not in response.text
+
+    # El usuario corrige el archivo de configuración.
+    ruta_config.write_text(
+        contenido,
+        encoding="utf-8",
+    )
+
+    # Puede obtener nuevamente el informe sin reiniciar Contab.
+    response = client.get(
+        "/informes/irpf",
+        query_string=parametros,
+    )
+
+    assert response.status_code == 200
+    assert 'id="resumen-irpf"' in response.text
+
+
+@pytest.mark.parametrize(
+    (
+        "referencia",
+        "incluir_amortizables",
+        "incluir_revision",
+    ),
+    [
+        ("IRPF-PISO", True, True),
+        ("IRPF-PADRE", True, True),
+        ("IRPF-PISO", True, False),
+        ("IRPF-PISO", False, True),
+    ],
+)
+def test_irpf_muestra_gastos_complementarios(
+    consulta_irpf,
+    referencia,
+    incluir_amortizables,
+    incluir_revision,
+):
+    """Muestra los gastos excluidos de la deducción directa."""
+
+    client, identificadores = consulta_irpf
+
+    inmueble_id = identificadores[referencia]
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    subdividido = referencia == "IRPF-PADRE"
+
+    with session_factory() as session:
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        inmueble.porcentaje_titular = 5000
+
+        unidad = (
+            session.get(
+                Inmueble,
+                identificadores["IRPF-HIJO-1"],
+            )
+            if subdividido
+            else inmueble
+        )
+
+        if incluir_amortizables:
+            # El usuario contabiliza una inversión
+            # y una devolución parcial de su importe.
+            for fecha, concepto, base, negativo in (
+                (
+                    date(2025, 3, 15),
+                    "Mejora de prueba",
+                    150000,
+                    False,
+                ),
+                (
+                    date(2025, 3, 20),
+                    "Devolución de mejora",
+                    10000,
+                    True,
+                ),
+            ):
+                session.add(
+                    ApunteContable(
+                        inmueble=unidad,
+                        fecha=fecha,
+                        naturaleza="GASTO",
+                        categoria="GAS_INVERSIONES",
+                        concepto=concepto,
+                        base=base,
+                        iva_importe=0,
+                        retencion_importe=0,
+                        total=base,
+                        importe_negativo=negativo,
+                        tratamiento="CONTABILIZAR",
+                    )
+                )
+
+        if incluir_revision:
+            # El usuario contabiliza un gasto cuyo
+            # tratamiento fiscal debe revisar.
+            apunte_revision = ApunteContable(
+                inmueble=inmueble,
+                fecha=date(2025, 1, 15),
+                naturaleza="GASTO",
+                categoria="GAS_SERVICIOS",
+                concepto="Informe técnico de prueba",
+                base=48000,
+                iva_importe=0,
+                retencion_importe=0,
+                total=48000,
+                tratamiento="CONTABILIZAR",
+            )
+
+            session.add(apunte_revision)
+
+        referencia_unidad = unidad.referencia
+
+        session.commit()
+
+        apunte_revision_id = (
+            apunte_revision.id
+            if incluir_revision
+            else None
+        )
+
+    # El usuario obtiene el informe anual.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+        },
+    )
+
+    assert response.status_code == 200
+
+    html = response.text
+
+    resumen_html = html[
+        html.index('id="resumen-irpf"'):
+        html.index('id="repartos-irpf"')
+    ]
+
+    filas_resumen = _extraer_filas_detalle(
+        resumen_html,
+    )
+
+    # Ninguno de estos gastos se ha deducido
+    # directamente en el resumen fiscal.
+    fila_gastos = next(
+        fila
+        for fila in filas_resumen
+        if fila[0] == "Total gastos contabilizados"
+    )
+
+    assert all(
+        importe == "0,00"
+        for importe in fila_gastos[1:]
+    )
+
+    # La identificación de la unidad solo es necesaria
+    # en los inmuebles subdivididos.
+    cabecera = ["Fecha"]
+
+    if subdividido:
+        cabecera.append("Unidad")
+
+    cabecera.extend([
+        "Categoría",
+        "Concepto",
+        "Importe (€)",
+    ])
+
+    id_amortizables = 'id="gastos-amortizables-irpf"'
+    id_revision = 'id="gastos-pendientes-revision-irpf"'
+
+    if incluir_amortizables:
+        assert id_amortizables in html
+
+        inicio = html.index(id_amortizables)
+
+        fin = html.index("</section>", inicio)
+
+        filas_amortizables = _extraer_filas_detalle(
+            html[inicio:fin],
+        )
+
+        datos_unidad = (
+            [referencia_unidad]
+            if subdividido
+            else []
+        )
+
+        # Los importes son los originales, sin aplicar
+        # el 50 % de titularidad.
+        assert filas_amortizables == [
+            cabecera,
+            [
+                "15/03/2025",
+                *datos_unidad,
+                "Inversiones y mejoras",
+                "Mejora de prueba",
+                "1.500,00",
+            ],
+            [
+                "20/03/2025",
+                *datos_unidad,
+                "Inversiones y mejoras",
+                "Devolución de mejora",
+                "-100,00",
+            ],
+            ["Total", "1.400,00"],
+        ]
+
+    else:
+        assert id_amortizables not in html
+
+    if incluir_revision:
+        assert id_revision in html
+
+        inicio = html.index(id_revision)
+
+        fin = html.index("</section>", inicio)
+
+        filas_revision = _extraer_filas_detalle(
+            html[inicio:fin],
+        )
+
+        datos_unidad = (
+            [referencia]
+            if subdividido
+            else []
+        )
+
+        # El gasto pendiente de revisión aparece por
+        # su importe íntegro, aunque no sea deducible.
+        assert filas_revision == [
+            [*cabecera, "Acción"],
+            [
+                "15/01/2025",
+                *datos_unidad,
+                "Gastos pendientes de revisión",
+                "Informe técnico de prueba",
+                "480,00",
+                "Editar",
+            ],
+            ["Total", "480,00", ""],
+        ]
+
+        # El usuario dispone de un enlace para editar
+        # directamente el apunte pendiente de revisión.
+        enlace = re.search(
+            r"<a\b[^>]*>\s*Editar\s*</a>",
+            html[inicio:fin],
+        )
+
+        assert enlace is not None
+
+        assert (
+            f'href="/contabilidad/{apunte_revision_id}/editar"'
+            in enlace.group(0)
+        )
+
+        # La edición se abre en una pestaña independiente.
+        assert 'target="_blank"' in enlace.group(0)
+
+    else:
+        assert id_revision not in html
 
 
