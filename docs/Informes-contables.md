@@ -224,6 +224,7 @@ El informe comprende:
 - Datos identificativos, de titularidad y fiscales del inmueble.
 - Cálculo y justificación de la amortización del inmueble.
 - Resumen fiscal por contrato.
+- Desglose de gastos por proveedores para el Anexo D.
 - Períodos desalquilados y renta inmobiliaria imputada.
 - Justificación de los repartos de gastos.
 - Detalle cronológico de ingresos y gastos por contrato.
@@ -321,6 +322,46 @@ La configuración fiscal no afecta a los demás informes contables.
 
 Los gastos contabilizados con tratamiento `REPERCUTIR` se
 excluyen antes de aplicar la clasificación fiscal.
+
+### Desglose de gastos por proveedores (Anexo D)
+
+El informe incluye el desglose de proveedores necesario
+para facilitar la cumplimentación del Anexo D del IRPF.
+
+Los gastos se agrupan por contrato, categoría fiscal y NIF
+del proveedor.
+
+Se presentan los importes correspondientes a la titularidad
+del usuario, respetando los repartos espaciales y temporales
+de los gastos.
+
+Los proveedores se ordenan por importe acumulado descendente.
+
+El informe presenta individualmente hasta:
+
+- Cinco proveedores de reparación y conservación.
+- Dos proveedores de formalización de contratos.
+- Dos proveedores de defensa jurídica.
+- Dos proveedores de servicios personales de terceros.
+
+Los gastos restantes se agrupan en el concepto Resto gastos.
+
+Se muestra también el detalle individual de los apuntes que
+componen ese importe, distinguiendo entre proveedores
+identificados que exceden el límite y gastos sin NIF.
+
+Cada apunte individualizado dispone de un enlace Editar,
+que permite acceder al formulario de edición en una nueva
+pestaña.
+
+Una vez modificado el apunte, al actualizar el informe se
+recalculan automáticamente los importes y la agrupación
+de proveedores.
+
+Los totales del desglose coinciden con los importes
+correspondientes del resumen fiscal.
+
+Los apartados vacíos se omiten.
 
 
 ### Gastos amortizables y pendientes de revisión fiscal

@@ -116,6 +116,9 @@ class LineaIRPF:
     iva_importe: int = 0
     retencion_importe: int = 0
     codigo_fiscal: str | None = None
+    apunte_id: int | None = None
+    tercero_nif: str = ""
+    tercero_nombre: str = ""
 
 
 @dataclass(frozen=True)
@@ -166,6 +169,70 @@ class DetallePeriodoIRPF:
             linea.retencion_importe
             for linea in self.lineas
             if linea.es_ingreso
+        )
+
+
+@dataclass(frozen=True)
+class ProveedorIRPF:
+    """Importe acumulado de un proveedor."""
+
+    nif: str
+    nombre: str
+    importe: int
+
+
+@dataclass(frozen=True)
+class GastoProveedorIRPF:
+    """Gasto individual incluido en el resto de proveedores."""
+
+    apunte_id: int | None
+    fecha: date
+    concepto: str
+    nif: str
+    nombre: str
+    importe: int
+
+
+@dataclass(frozen=True)
+class DesgloseProveedoresIRPF:
+    """Desglose de proveedores de una categoría y contrato."""
+
+    periodo: PeriodoIRPF
+    codigo_fiscal: str
+    categoria: str
+    proveedores: list[ProveedorIRPF]
+    resto_identificados: list[GastoProveedorIRPF]
+    sin_nif: list[GastoProveedorIRPF]
+
+    @property
+    def total_resto_identificados(self) -> int:
+        return sum(
+            gasto.importe
+            for gasto in self.resto_identificados
+        )
+
+    @property
+    def total_sin_nif(self) -> int:
+        return sum(
+            gasto.importe
+            for gasto in self.sin_nif
+        )
+
+    @property
+    def total_resto(self) -> int:
+        return (
+            self.total_resto_identificados
+            + self.total_sin_nif
+        )
+
+    @property
+    def total(self) -> int:
+        return (
+            sum(
+                proveedor.importe
+                for proveedor in self.proveedores
+            )
+            + self.total_resto
         )
 
 
@@ -226,6 +293,7 @@ class InformeIRPF:
     rentas_comunidad: list[IngresoComplementarioIRPF]
     gastos_amortizables: list[GastoComplementarioIRPF]
     gastos_pendientes_revision: list[GastoComplementarioIRPF]
+    desglose_proveedores: list[DesgloseProveedoresIRPF]
 
     @property
     def importe_adquisicion_titular(self) -> int | None:
@@ -717,6 +785,9 @@ def _preparar_detalle(
                                 importe=imputacion.importe,
                                 es_ingreso=False,
                                 codigo_fiscal=gasto.codigo_fiscal,
+                                apunte_id=gasto.apunte_id,
+                                tercero_nif=gasto.tercero_nif,
+                                tercero_nombre=gasto.tercero_nombre,
                             )
                         )
 
@@ -731,6 +802,192 @@ def _preparar_detalle(
         )
 
     return detalle
+
+
+def _desglosar_proveedores_categoria(
+    periodo: PeriodoIRPF,
+    categoria_fiscal: CategoriaFiscalIRPF,
+    lineas: list[LineaIRPF],
+    porcentaje_titular: int,
+    limite: int,
+) -> DesgloseProveedoresIRPF:
+    """Agrupa los gastos de una categoría fiscal por proveedor."""
+
+    lineas_por_nif: dict[str, list[LineaIRPF]] = {}
+
+    for linea in lineas:
+        nif = linea.tercero_nif.strip().upper()
+
+        lineas_por_nif.setdefault(
+            nif,
+            [],
+        ).append(linea)
+
+    lineas_sin_nif = lineas_por_nif.pop("", [])
+
+    # Ordenar los proveedores por importe acumulado
+    # y, en caso de igualdad, por NIF.
+    grupos = sorted(
+        lineas_por_nif.items(),
+        key=lambda grupo: (
+            -sum(
+                linea.importe
+                for linea in grupo[1]
+            ),
+            grupo[0],
+        ),
+    )
+
+    proveedores = []
+    resto_identificados = []
+
+    acumulado_contable = 0
+    acumulado_fiscal = 0
+
+    def gastos_titular(
+        nif: str,
+        lineas_grupo: list[LineaIRPF],
+    ) -> list[GastoProveedorIRPF]:
+        """Aplica la titularidad conservando los céntimos."""
+
+        nonlocal acumulado_contable, acumulado_fiscal
+
+        gastos = []
+
+        for linea in lineas_grupo:
+            acumulado_contable += linea.importe
+
+            nuevo_acumulado = (
+                importe_correspondiente_titular(
+                    acumulado_contable,
+                    porcentaje_titular,
+                )
+            )
+
+            importe = (
+                nuevo_acumulado - acumulado_fiscal
+            )
+
+            acumulado_fiscal = nuevo_acumulado
+
+            gastos.append(
+                GastoProveedorIRPF(
+                    apunte_id=linea.apunte_id,
+                    fecha=linea.fecha,
+                    concepto=linea.concepto,
+                    nif=nif,
+                    nombre=linea.tercero_nombre,
+                    importe=importe,
+                )
+            )
+
+        return gastos
+
+    # Identificar los proveedores que caben en Renta WEB
+    # y conservar los apuntes de los restantes.
+    for indice, (nif, lineas_grupo) in enumerate(grupos):
+        gastos = gastos_titular(
+            nif,
+            lineas_grupo,
+        )
+
+        if indice < limite:
+            nombre = next(
+                (
+                    gasto.nombre
+                    for gasto in gastos
+                    if gasto.nombre.strip()
+                ),
+                "",
+            )
+
+            proveedores.append(
+                ProveedorIRPF(
+                    nif=nif,
+                    nombre=nombre,
+                    importe=sum(
+                        gasto.importe
+                        for gasto in gastos
+                    ),
+                )
+            )
+
+        else:
+            resto_identificados.extend(gastos)
+
+    # Los apuntes sin NIF se conservan individualizados.
+    sin_nif = gastos_titular(
+        "",
+        lineas_sin_nif,
+    )
+
+    resto_identificados.sort(
+        key=lambda gasto: (
+            gasto.fecha,
+            gasto.apunte_id or 0,
+        )
+    )
+
+    return DesgloseProveedoresIRPF(
+        periodo=periodo,
+        codigo_fiscal=categoria_fiscal.codigo,
+        categoria=categoria_fiscal.nombre,
+        proveedores=proveedores,
+        resto_identificados=resto_identificados,
+        sin_nif=sin_nif,
+    )
+
+
+def _preparar_desglose_proveedores(
+    inmueble: Inmueble,
+    detalle: list[DetallePeriodoIRPF],
+    clasificacion_fiscal: dict[str, CategoriaFiscalIRPF],
+) -> list[DesgloseProveedoresIRPF]:
+    """Prepara los desgloses de proveedores del Anexo D."""
+
+    limites = {
+        "REPARACIONES": 5,
+        "FORMALIZACION": 2,
+        "DEFENSA_JURIDICA": 2,
+        "SERVICIOS_PERSONALES": 2,
+    }
+
+    desgloses = []
+
+    for detalle_periodo in detalle:
+        if detalle_periodo.periodo.desalquilado:
+            continue
+
+        for categoria_fiscal in clasificacion_fiscal.values():
+            limite = limites.get(categoria_fiscal.codigo)
+
+            if limite is None:
+                continue
+
+            lineas = [
+                linea
+                for linea in detalle_periodo.lineas
+                if (
+                    not linea.es_ingreso
+                    and linea.codigo_fiscal
+                        == categoria_fiscal.codigo
+                )
+            ]
+
+            if not lineas:
+                continue
+
+            desgloses.append(
+                _desglosar_proveedores_categoria(
+                    periodo=detalle_periodo.periodo,
+                    categoria_fiscal=categoria_fiscal,
+                    lineas=lineas,
+                    porcentaje_titular=inmueble.porcentaje_titular,
+                    limite=limite,
+                )
+            )
+
+    return desgloses
 
 
 def porcentaje_reduccion_arrendamiento_irpf(
@@ -1187,6 +1444,12 @@ def preparar_informe_irpf(
         clasificacion_fiscal or {},
     )
 
+    desglose_proveedores = _preparar_desglose_proveedores(
+        inmueble=inmueble,
+        detalle=detalle,
+        clasificacion_fiscal=clasificacion_fiscal or {},
+    )
+
     return InformeIRPF(
         inmueble=inmueble,
         anio=anio,
@@ -1202,6 +1465,7 @@ def preparar_informe_irpf(
         rentas_comunidad=rentas_comunidad,
         gastos_amortizables=gastos_amortizables,
         gastos_pendientes_revision=gastos_pendientes_revision,
+        desglose_proveedores=desglose_proveedores,
     )
 
 

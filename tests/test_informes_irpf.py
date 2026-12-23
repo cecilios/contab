@@ -344,6 +344,66 @@ def _crear_inmueble_amortizable(
     return inmueble
 
 
+@pytest.fixture
+def clasificacion_proveedores_irpf():
+    """Construye las categorías fiscales para el Anexo D."""
+
+    categorias = (
+        (
+            "REPARACIONES",
+            "Reparación y conservación",
+            "DEDUCIR",
+        ),
+        (
+            "FORMALIZACION",
+            "Formalización del contrato",
+            "DEDUCIR",
+        ),
+        (
+            "DEFENSA_JURIDICA",
+            "Gastos de defensa jurídica",
+            "DEDUCIR",
+        ),
+        (
+            "SERVICIOS_PERSONALES",
+            "Servicios personales de terceros",
+            "DEDUCIR",
+        ),
+        (
+            "SUMINISTROS",
+            "Servicios y suministros",
+            "DEDUCIR",
+        ),
+        (
+            "MEJORAS",
+            "Inversiones y mejoras",
+            "AMORTIZAR",
+        ),
+        (
+            "REVISION",
+            "Gastos pendientes de revisión",
+            "REVISAR",
+        ),
+        (
+            "NO_COMPUTAR",
+            "Gastos no computables",
+            "IGNORAR",
+        ),
+    )
+
+    return {
+        codigo: CategoriaFiscalIRPF(
+            codigo=codigo,
+            nombre=nombre,
+            tratamiento=tratamiento,
+            clasificaciones_contables=(
+                f"GAS_{codigo}",
+            ),
+        )
+        for codigo, nombre, tratamiento in categorias
+    }
+
+
 
 
 
@@ -4739,5 +4799,542 @@ def test_irpf_gasto_sin_clasificacion_fiscal():
             anio=2025,
             clasificacion_fiscal={},
         )
+
+
+@pytest.mark.parametrize(
+    ("codigo_fiscal", "limite"),
+    [
+        ("REPARACIONES", 5),
+        ("FORMALIZACION", 2),
+        ("DEFENSA_JURIDICA", 2),
+        ("SERVICIOS_PERSONALES", 2),
+    ],
+)
+def test_irpf_agrupacion_proveedores(
+    clasificacion_proveedores_irpf,
+    codigo_fiscal,
+    limite,
+):
+    """Agrupa proveedores y conserva el detalle del resto."""
+
+    inmueble = _crear_inmueble("P")
+    inmueble.porcentaje_titular = 5000
+
+    contrato = _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+    )
+
+    categoria = f"GAS_{codigo_fiscal}"
+
+    # El usuario contabiliza gastos de más proveedores
+    # de los que pueden identificarse individualmente.
+    for numero in range(1, limite + 2):
+        _crear_gasto(
+            inmueble,
+            date(2025, 3, numero),
+            (limite + 2 - numero) * 10000,
+            categoria=categoria,
+            concepto=f"Factura {numero}",
+            tercero_nif=f"NIF-{numero:02}",
+            tercero_nombre=f"Proveedor {numero}",
+            id=numero,
+        )
+
+    # Contabiliza otra factura del primer proveedor
+    # y posteriormente una devolución parcial.
+    _crear_gasto(
+        inmueble,
+        date(2025, 3, 15),
+        3000,
+        categoria=categoria,
+        concepto="Segunda factura",
+        tercero_nif=" nif-01 ",
+        tercero_nombre="Proveedor 1",
+        id=101,
+    )
+
+    _crear_gasto(
+        inmueble,
+        date(2025, 3, 16),
+        1000,
+        categoria=categoria,
+        concepto="Devolución parcial",
+        tercero_nif="NIF-01",
+        tercero_nombre="Proveedor 1",
+        negativo=True,
+        id=102,
+    )
+
+    # El proveedor de menor importe tiene también
+    # una devolución que debe conservarse en el detalle.
+    ultimo_nif = f"NIF-{limite + 1:02}"
+
+    _crear_gasto(
+        inmueble,
+        date(2025, 3, 17),
+        2000,
+        categoria=categoria,
+        concepto="Devolución proveedor restante",
+        tercero_nif=ultimo_nif,
+        tercero_nombre=f"Proveedor {limite + 1}",
+        negativo=True,
+        id=103,
+    )
+
+    # Existen dos apuntes cuyo NIF no se ha registrado.
+    for numero, importe in (
+        (1, 4000),
+        (2, 5000),
+    ):
+        _crear_gasto(
+            inmueble,
+            date(2025, 3, 17 + numero),
+            importe,
+            categoria=categoria,
+            concepto=f"Gasto sin NIF {numero}",
+            tercero_nif="",
+            tercero_nombre="Proveedor sin identificar",
+            id=103 + numero,
+        )
+
+    # El usuario obtiene el informe de IRPF.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+        clasificacion_fiscal=clasificacion_proveedores_irpf,
+    )
+
+    assert len(informe.desglose_proveedores) == 1
+
+    desglose = informe.desglose_proveedores[0]
+
+    assert desglose.periodo.contrato is contrato
+    assert desglose.codigo_fiscal == codigo_fiscal
+
+    assert (
+        desglose.categoria
+        == clasificacion_proveedores_irpf[codigo_fiscal].nombre
+    )
+
+    # Los proveedores se ordenan por importe acumulado,
+    # respetando el límite de la categoría fiscal.
+    assert [
+        (proveedor.nif, proveedor.nombre, proveedor.importe)
+        for proveedor in desglose.proveedores
+    ] == [
+        (
+            f"NIF-{numero:02}",
+            f"Proveedor {numero}",
+            (limite + 2 - numero) * 5000
+            + (1000 if numero == 1 else 0),
+        )
+        for numero in range(1, limite + 1)
+    ]
+
+    # Se conservan individualizados los apuntes
+    # del proveedor que excede el límite.
+    assert [
+        (gasto.apunte_id, gasto.nif, gasto.concepto, gasto.importe)
+        for gasto in desglose.resto_identificados
+    ] == [
+        (
+            limite + 1,
+            ultimo_nif,
+            f"Factura {limite + 1}",
+            5000,
+        ),
+        (
+            103,
+            ultimo_nif,
+            "Devolución proveedor restante",
+            -1000,
+        ),
+    ]
+
+    # Los gastos sin NIF no se agrupan entre sí,
+    # aunque tengan el mismo nombre de proveedor.
+    assert [
+        (gasto.apunte_id, gasto.concepto, gasto.importe)
+        for gasto in desglose.sin_nif
+    ] == [
+        (104, "Gasto sin NIF 1", 2000),
+        (105, "Gasto sin NIF 2", 2500),
+    ]
+
+    assert desglose.total_resto_identificados == 4000
+    assert desglose.total_sin_nif == 4500
+    assert desglose.total_resto == 8500
+
+    # El importe coincide con el resumen fiscal
+    # correspondiente al contrato.
+    fila = next(
+        fila
+        for fila in informe.resumen.filas
+        if fila.concepto == desglose.categoria
+    )
+
+    assert desglose.total == fila.importes[0]
+
+
+def test_irpf_proveedores_por_contrato(
+    clasificacion_proveedores_irpf,
+):
+    """Selecciona los proveedores de cada contrato."""
+
+    inmueble = _crear_inmueble("P")
+
+    contrato1 = _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+        date(2025, 6, 30),
+    )
+
+    contrato2 = _crear_contrato(
+        inmueble,
+        date(2025, 8, 1),
+        date(2025, 12, 31),
+    )
+
+    categoria = "GAS_SERVICIOS_PERSONALES"
+
+    # Existe un servicio anual que debe repartirse
+    # entre ambos contratos y el período desalquilado.
+    _crear_gasto_anual(
+        inmueble,
+        date(2025, 3, 5),
+        36500,
+        categoria=categoria,
+        concepto="Servicio anual",
+        tercero_nif="NIF-COMUN",
+        tercero_nombre="Proveedor común",
+        id=99,
+    )
+
+    # El usuario contabiliza otros servicios durante
+    # el primer contrato.
+    for nif, importe in (
+        ("NIF-A", 20000),
+        ("NIF-B", 19000),
+    ):
+        _crear_gasto(
+            inmueble,
+            date(2025, 4, 5),
+            importe,
+            categoria=categoria,
+            tercero_nif=nif,
+        )
+
+    # Durante el segundo contrato se contabilizan
+    # gastos de otros proveedores.
+    for nif, importe in (
+        ("NIF-C", 10000),
+        ("NIF-D", 5000),
+    ):
+        _crear_gasto(
+            inmueble,
+            date(2025, 9, 5),
+            importe,
+            categoria=categoria,
+            tercero_nif=nif,
+        )
+
+    # El usuario consulta el informe anual.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+        clasificacion_fiscal=clasificacion_proveedores_irpf,
+    )
+
+    assert len(informe.desglose_proveedores) == 2
+
+    desglose1, desglose2 = informe.desglose_proveedores
+
+    assert desglose1.periodo.contrato is contrato1
+    assert desglose2.periodo.contrato is contrato2
+
+    # En el primer contrato se identifican A y B.
+    assert [
+        (proveedor.nif, proveedor.importe)
+        for proveedor in desglose1.proveedores
+    ] == [
+        ("NIF-A", 20000),
+        ("NIF-B", 19000),
+    ]
+
+    # El servicio común queda incluido en el resto
+    # únicamente por la parte de este contrato.
+    assert [
+        (gasto.apunte_id, gasto.nif, gasto.importe)
+        for gasto in desglose1.resto_identificados
+    ] == [
+        (99, "NIF-COMUN", 18100),
+    ]
+
+    assert desglose1.total_resto == 18100
+    assert desglose1.total == 57100
+
+    # En el segundo contrato, el proveedor común
+    # sí figura entre los de mayor importe.
+    assert [
+        (proveedor.nif, proveedor.importe)
+        for proveedor in desglose2.proveedores
+    ] == [
+        ("NIF-COMUN", 15300),
+        ("NIF-C", 10000),
+    ]
+
+    assert [
+        (gasto.nif, gasto.importe)
+        for gasto in desglose2.resto_identificados
+    ] == [
+        ("NIF-D", 5000),
+    ]
+
+    assert desglose2.total_resto == 5000
+    assert desglose2.total == 30300
+
+    # Los 31 días de julio, durante los cuales no
+    # estuvo alquilado, no se incorporan al desglose.
+    fila = next(
+        fila
+        for fila in informe.resumen.filas
+        if fila.concepto == "Servicios personales de terceros"
+    )
+
+    assert fila.importes == [57100, 30300]
+
+
+def test_irpf_proveedores_inmueble_subdividido(
+    clasificacion_proveedores_irpf,
+):
+    """Respeta la distribución espacial del gasto."""
+
+    inmueble = _crear_inmueble("T")
+    inmueble.porcentaje_titular = 5000
+
+    local1, local2 = inmueble.locales
+
+    contrato1 = _crear_contrato(
+        local1,
+        date(2025, 1, 1),
+    )
+
+    contrato2 = _crear_contrato(
+        local2,
+        date(2025, 1, 1),
+    )
+
+    # El usuario contabiliza una reparación común
+    # a ambos locales.
+    apunte = _crear_gasto(
+        inmueble,
+        date(2025, 3, 10),
+        10000,
+        categoria="GAS_REPARACIONES",
+        concepto="Reparación común",
+        tercero_nif="NIF-COMUN",
+        tercero_nombre="Empresa de mantenimiento",
+    )
+
+    # El reparto espacial ya está contabilizado.
+    _distribuir_apunte(
+        apunte,
+        local1,
+        4000,
+        4000,
+    )
+
+    _distribuir_apunte(
+        apunte,
+        local2,
+        6000,
+        6000,
+    )
+
+    # El usuario solicita el informe del inmueble padre.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+        clasificacion_fiscal=clasificacion_proveedores_irpf,
+    )
+
+    assert len(informe.desglose_proveedores) == 2
+
+    desgloses = {
+        desglose.periodo.unidad.referencia: desglose
+        for desglose in informe.desglose_proveedores
+    }
+
+    desglose1 = desgloses["LOCAL-1"]
+    desglose2 = desgloses["LOCAL-2"]
+
+    assert desglose1.periodo.contrato is contrato1
+    assert desglose2.periodo.contrato is contrato2
+
+    # Se respeta tanto la distribución contabilizada
+    # como el 50 % de titularidad.
+    assert [
+        (proveedor.nif, proveedor.importe)
+        for proveedor in desglose1.proveedores
+    ] == [
+        ("NIF-COMUN", 2000),
+    ]
+
+    assert [
+        (proveedor.nif, proveedor.importe)
+        for proveedor in desglose2.proveedores
+    ] == [
+        ("NIF-COMUN", 3000),
+    ]
+
+    assert desglose1.total == 2000
+    assert desglose2.total == 3000
+
+    assert desglose1.total_resto == 0
+    assert desglose2.total_resto == 0
+
+
+def test_irpf_proveedores_redondeo_titularidad(
+    clasificacion_proveedores_irpf,
+):
+    """El desglose conserva el total fiscal redondeado."""
+
+    inmueble = _crear_inmueble("P")
+    inmueble.porcentaje_titular = 5000
+
+    _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+    )
+
+    # Se registran pequeños gastos que provocan
+    # diferencias si se redondean independientemente.
+    for nif in (
+        "NIF-C",
+        "NIF-A",
+        "NIF-B",
+        "",
+        "",
+    ):
+        _crear_gasto(
+            inmueble,
+            date(2025, 3, 5),
+            1,
+            categoria="GAS_SERVICIOS_PERSONALES",
+            tercero_nif=nif,
+        )
+
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+        clasificacion_fiscal=clasificacion_proveedores_irpf,
+    )
+
+    desglose = informe.desglose_proveedores[0]
+
+    # En caso de igualdad de importe, se ordenan
+    # los proveedores por NIF.
+    assert [
+        proveedor.nif
+        for proveedor in desglose.proveedores
+    ] == [
+        "NIF-A",
+        "NIF-B",
+    ]
+
+    assert len(desglose.resto_identificados) == 1
+    assert len(desglose.sin_nif) == 2
+
+    assert desglose.resto_identificados[0].nif == "NIF-C"
+
+    # Se conservan todos los céntimos del resumen,
+    # aunque algunos importes individuales se redondeen.
+    fila = next(
+        fila
+        for fila in informe.resumen.filas
+        if fila.concepto == "Servicios personales de terceros"
+    )
+
+    assert fila.total == 3
+    assert desglose.total == 3
+
+    assert (
+        sum(
+            proveedor.importe
+            for proveedor in desglose.proveedores
+        )
+        + desglose.total_resto
+        == 3
+    )
+
+    assert (
+        sum(
+            gasto.importe
+            for gasto in desglose.resto_identificados
+        )
+        + sum(
+            gasto.importe
+            for gasto in desglose.sin_nif
+        )
+        == desglose.total_resto
+    )
+
+
+def test_irpf_proveedores_solo_gastos_anexo_d(
+    clasificacion_proveedores_irpf,
+):
+    """No genera desgloses que no corresponden al Anexo D."""
+
+    inmueble = _crear_inmueble("P")
+
+    _crear_contrato(
+        inmueble,
+        date(2025, 2, 1),
+    )
+
+    # El usuario registra gastos de categorías
+    # que no requieren desglose de proveedores.
+    for categoria in (
+        "GAS_SUMINISTROS",
+        "GAS_MEJORAS",
+        "GAS_REVISION",
+        "GAS_NO_COMPUTAR",
+    ):
+        _crear_gasto(
+            inmueble,
+            date(2025, 3, 5),
+            10000,
+            categoria=categoria,
+            tercero_nif="NIF-A",
+        )
+
+    # Existe una reparación realizada mientras
+    # el inmueble estaba desalquilado.
+    _crear_gasto(
+        inmueble,
+        date(2025, 1, 15),
+        20000,
+        categoria="GAS_REPARACIONES",
+        tercero_nif="NIF-B",
+    )
+
+    # Existe también un gasto repercutido.
+    _crear_gasto(
+        inmueble,
+        date(2025, 4, 5),
+        3000,
+        categoria="GAS_REPARACIONES",
+        tercero_nif="NIF-C",
+        tratamiento="REPERCUTIR",
+    )
+
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+        clasificacion_fiscal=clasificacion_proveedores_irpf,
+    )
+
+    assert informe.desglose_proveedores == []
 
 

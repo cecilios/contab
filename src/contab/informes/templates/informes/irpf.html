@@ -113,6 +113,19 @@
 
 {% endmacro %}
 
+{% macro enlace_editar_apunte(apunte_id) %}
+    {% if apunte_id is not none %}
+        <a
+            href="{{ url_for(
+                'contabilidad.editar_apunte',
+                apunte_id=apunte_id
+            ) }}"
+            target="_blank"
+            rel="noopener"
+        >Editar</a>
+    {% endif %}
+{% endmacro %}
+
 {% macro tabla_gastos_complementarios(
     gastos,
     mostrar_unidad=false,
@@ -156,16 +169,7 @@
 
                     {% if permitir_edicion %}
                         <td class="no-imprimir">
-                            {% if gasto.apunte_id is not none %}
-                                <a
-                                    href="{{ url_for(
-                                        'contabilidad.editar_apunte',
-                                        apunte_id=gasto.apunte_id
-                                    ) }}"
-                                    target="_blank"
-                                    rel="noopener"
-                                >Editar</a>
-                            {% endif %}
+                            {{ enlace_editar_apunte(gasto.apunte_id) }}
                         </td>
                     {% endif %}
                 </tr>
@@ -188,6 +192,144 @@
             </tr>
         </tfoot>
     </table>
+
+{% endmacro %}
+
+{% macro tabla_proveedores(desglose) %}
+
+    <table class="irpf-tabla">
+        <thead>
+            <tr>
+                <th>NIF</th>
+                <th>Proveedor</th>
+                <th class="irpf-importe">Importe (€)</th>
+            </tr>
+        </thead>
+
+        <tbody>
+            {% for proveedor in desglose.proveedores %}
+                <tr>
+                    <td>{{ proveedor.nif }}</td>
+                    <td>{{ proveedor.nombre }}</td>
+
+                    <td class="irpf-importe">
+                        {{ importe(proveedor.importe) }}
+                    </td>
+                </tr>
+            {% endfor %}
+
+            {% if desglose.resto_identificados or desglose.sin_nif %}
+                <tr>
+                    <td></td>
+                    <td>Resto gastos</td>
+
+                    <td class="irpf-importe">
+                        {{ importe(desglose.total_resto) }}
+                    </td>
+                </tr>
+            {% endif %}
+        </tbody>
+
+        <tfoot>
+            <tr>
+                <th colspan="2">Total</th>
+
+                <th class="irpf-importe">
+                    {{ importe(desglose.total) }}
+                </th>
+            </tr>
+        </tfoot>
+    </table>
+
+{% endmacro %}
+
+{% macro filas_resto_proveedores(gastos, concepto_subtotal, subtotal) %}
+
+    {% for gasto in gastos %}
+        <tr>
+            <td>{{ fecha(gasto.fecha) }}</td>
+
+            <td>{{ gasto.nif or "Sin NIF" }}</td>
+
+            <td>
+                {% if gasto.nombre %}
+                    <div>{{ gasto.nombre }}</div>
+                {% endif %}
+
+                <div>{{ gasto.concepto }}</div>
+            </td>
+
+            <td class="irpf-importe">
+                {{ importe(gasto.importe) }}
+            </td>
+
+            <td class="no-imprimir">
+                {{ enlace_editar_apunte(gasto.apunte_id) }}
+            </td>
+        </tr>
+    {% endfor %}
+
+    <tr>
+        <th colspan="3">{{ concepto_subtotal }}</th>
+
+        <th class="irpf-importe">
+            {{ importe(subtotal) }}
+        </th>
+
+        <th class="no-imprimir"></th>
+    </tr>
+
+{% endmacro %}
+
+{% macro tabla_resto_proveedores(desglose) %}
+
+    {% if desglose.resto_identificados or desglose.sin_nif %}
+
+        <p><strong>Detalle del resto de gastos</strong></p>
+
+        <table class="irpf-tabla">
+            <thead>
+                <tr>
+                    <th>Fecha</th>
+                    <th>NIF</th>
+                    <th>Proveedor / Concepto</th>
+                    <th class="irpf-importe">Importe (€)</th>
+                    <th class="no-imprimir">Acción</th>
+                </tr>
+            </thead>
+
+            <tbody>
+                {% if desglose.resto_identificados %}
+                    {{ filas_resto_proveedores(
+                        desglose.resto_identificados,
+                        "Subtotal proveedores restantes",
+                        desglose.total_resto_identificados
+                    ) }}
+                {% endif %}
+
+                {% if desglose.sin_nif %}
+                    {{ filas_resto_proveedores(
+                        desglose.sin_nif,
+                        "Subtotal gastos sin NIF",
+                        desglose.total_sin_nif
+                    ) }}
+                {% endif %}
+            </tbody>
+
+            <tfoot>
+                <tr>
+                    <th colspan="3">Total resto gastos</th>
+
+                    <th class="irpf-importe">
+                        {{ importe(desglose.total_resto) }}
+                    </th>
+
+                    <th class="no-imprimir"></th>
+                </tr>
+            </tfoot>
+        </table>
+
+    {% endif %}
 
 {% endmacro %}
 
@@ -739,6 +881,49 @@
 
         </section>
 
+        {% if informe.desglose_proveedores %}
+
+            <section id="desglose-proveedores-irpf">
+
+                <h2>
+                    Desglose de gastos por proveedores (Anexo D)
+                </h2>
+
+                <p>
+                    Importes correspondientes a la titularidad.
+                </p>
+
+                {% for periodo in informe.resumen.contratos %}
+
+                    {% set desgloses = informe.desglose_proveedores
+                        |selectattr("periodo", "equalto", periodo)
+                        |list %}
+
+                    {% if desgloses %}
+
+                        <article class="irpf-periodo">
+
+                            <h3>{{ periodo.etiqueta }}</h3>
+
+                            {% for desglose in desgloses %}
+
+                                <h4>{{ desglose.categoria }}</h4>
+
+                                {{ tabla_proveedores(desglose) }}
+
+                                {{ tabla_resto_proveedores(desglose) }}
+
+                            {% endfor %}
+
+                        </article>
+
+                    {% endif %}
+
+                {% endfor %}
+
+            </section>
+
+        {% endif %}
 
         <section id="repartos-irpf">
 

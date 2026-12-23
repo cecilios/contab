@@ -2376,6 +2376,61 @@ No additional modules, configuration fields, database
 changes or migrations are required.
 
 
+#### Annex D supplier breakdown
+
+The annual IRPF report includes a supplier breakdown
+for the relevant fiscal expense categories.
+
+Supplier identification and accounting entry identifiers
+are preserved in `RepartoIRPF` and `LineaIRPF`.
+
+The breakdown is prepared from the existing contract
+expense detail, without recalculating accounting allocations.
+
+The supported fiscal category identifiers and individual
+supplier limits are:
+
+- `REPARACIONES`: five suppliers.
+- `FORMALIZACION`: two suppliers.
+- `DEFENSA_JURIDICA`: two suppliers.
+- `SERVICIOS_PERSONALES`: two suppliers.
+
+These limits correspond to the 2025 official Annex D model.
+
+Expenses are grouped independently for each contract and
+fiscal category, using normalized supplier tax identifiers.
+
+Suppliers are ordered by accumulated expense amount,
+with their tax identifier as a deterministic secondary key.
+
+Expenses exceeding the individual supplier limit and expenses
+without a supplier tax identifier remain individually available.
+
+Ownership adjustments use cumulative monetary rounding
+to preserve consistency with the fiscal summary.
+
+The data structures are:
+
+- `ProveedorIRPF`
+- `GastoProveedorIRPF`
+- `DesgloseProveedoresIRPF`
+
+`InformeIRPF.desglose_proveedores` exposes the prepared data.
+
+The HTML report presents individual supplier totals and,
+where applicable, the detail and subtotals of remaining
+expenses.
+
+Individual expense rows include edit links opening the
+existing accounting entry form in a new browser tab.
+
+The edit link macro is shared with the expenses requiring
+fiscal review section.
+
+The supplier breakdown does not modify accounting entries
+or require database schema changes.
+
+
 #### XLSX export design
 
 The HTML report and XLSX export must share the same

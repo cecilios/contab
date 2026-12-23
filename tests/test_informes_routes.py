@@ -474,6 +474,7 @@ GAS_COMUNIDAD = GASTO | 02 | Comunidad
 GAS_TRIBUTOS = GASTO | 07 | Tributos y tasas
 GAS_SERVICIOS = GASTO | 05 | Servicios
 GAS_INVERSIONES = GASTO | 08 | Inversiones
+GAS_SERVICIOS_PERSONALES = GASTO | 09 | Servicios personales
 
 [subcategorias_contables]
 ING_INGRESOS.ALQUILERES = 01 | Alquileres
@@ -486,6 +487,7 @@ COMUNIDAD = Comunidad | DEDUCIR | GAS_COMUNIDAD
 TRIBUTOS = Tributos y tasas | DEDUCIR | GAS_TRIBUTOS
 MEJORAS = Inversiones y mejoras | AMORTIZAR | GAS_INVERSIONES
 REVISION = Gastos pendientes de revisión | REVISAR | GAS_SERVICIOS
+SERVICIOS_PERSONALES = Servicios personales de terceros | DEDUCIR | GAS_SERVICIOS_PERSONALES
 """.strip(),
         encoding="utf-8",
     )
@@ -4249,6 +4251,11 @@ def test_irpf_oculta_secciones_complementarias_vacias(
         not in response.text
     )
 
+    assert (
+        'id="desglose-proveedores-irpf"'
+        not in response.text
+    )
+
 
 def test_irpf_muestra_gastos_ordinarios_reales(
     consulta_irpf,
@@ -5391,5 +5398,346 @@ def test_irpf_muestra_gastos_complementarios(
 
     else:
         assert id_revision not in html
+
+
+@pytest.mark.parametrize(
+    ("incluir_restantes", "incluir_sin_nif"),
+    [
+        (False, False),
+        (True, False),
+        (False, True),
+        (True, True),
+    ],
+)
+def test_irpf_muestra_desglose_proveedores(
+    consulta_irpf,
+    incluir_restantes,
+    incluir_sin_nif,
+):
+    """Presenta los datos de proveedores para Renta WEB."""
+
+    client, identificadores = consulta_irpf
+
+    inmueble_id = identificadores["IRPF-PISO"]
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        inmueble.porcentaje_titular = 5000
+
+        # El usuario contabiliza gastos de dos proveedores
+        # que podrán identificarse individualmente.
+        apuntes = [
+            ("NIF-A", "Empresa A", "Limpieza", 40000),
+            ("NIF-B", "Empresa B", "Vigilancia", 30000),
+        ]
+
+        if incluir_restantes:
+            # Existe otro proveedor que no cabe
+            # individualmente en Renta WEB.
+            apuntes.append(
+                (
+                    "NIF-C",
+                    "Empresa C",
+                    "Desinfección",
+                    9000,
+                )
+            )
+
+        if incluir_sin_nif:
+            # El usuario ha registrado gastos cuyo NIF
+            # todavía no ha cumplimentado.
+            apuntes.extend([
+                (
+                    "",
+                    "Empresa D",
+                    "Limpieza adicional",
+                    6000,
+                ),
+                (
+                    "",
+                    "Empresa E",
+                    "Otro servicio",
+                    4000,
+                ),
+            ])
+
+        apuntes_resto = []
+
+        for numero, datos in enumerate(
+            apuntes,
+            start=1,
+        ):
+            nif, nombre, concepto, base = datos
+
+            apunte = ApunteContable(
+                inmueble=inmueble,
+                fecha=date(2025, 3, numero),
+                naturaleza="GASTO",
+                categoria="GAS_SERVICIOS_PERSONALES",
+                concepto=concepto,
+                tercero_nif=nif,
+                tercero_nombre=nombre,
+                base=base,
+                iva_importe=0,
+                retencion_importe=0,
+                total=base,
+                tratamiento="CONTABILIZAR",
+            )
+
+            session.add(apunte)
+
+            if numero > 2:
+                apuntes_resto.append(apunte)
+
+        session.flush()
+
+        identificadores_resto = [
+            apunte.id
+            for apunte in apuntes_resto
+        ]
+
+        session.commit()
+
+    # El usuario obtiene el informe anual de IRPF.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+        },
+    )
+
+    assert response.status_code == 200
+
+    html = response.text
+
+    inicio = html.index(
+        'id="desglose-proveedores-irpf"'
+    )
+
+    fin = html.index("</section>", inicio)
+
+    apartado = html[inicio:fin]
+
+    # El desglose aparece inmediatamente después
+    # del resumen y antes de los repartos.
+    assert (
+        html.index('id="resumen-irpf"')
+        < inicio
+        < html.index('id="repartos-irpf"')
+    )
+
+    assert "Desglose de gastos por proveedores" in apartado
+    assert "IRPF-PISO — Contrato 1" in apartado
+    assert "Servicios personales de terceros" in apartado
+
+    # Los importes mostrados corresponden
+    # al 50 % de titularidad.
+    filas_esperadas = [
+        ["NIF", "Proveedor", "Importe (€)"],
+        ["NIF-A", "Empresa A", "200,00"],
+        ["NIF-B", "Empresa B", "150,00"],
+    ]
+
+    resto = (
+        (45 if incluir_restantes else 0)
+        + (50 if incluir_sin_nif else 0)
+    )
+
+    if resto:
+        filas_esperadas.append(
+            ["", "Resto gastos", f"{resto},00"]
+        )
+
+    filas_esperadas.append(
+        ["Total", f"{350 + resto},00"]
+    )
+
+    # El detalle del resto se presenta solamente
+    # cuando existen apuntes que lo justifican.
+    if resto:
+        filas_esperadas.append([
+            "Fecha",
+            "NIF",
+            "Proveedor / Concepto",
+            "Importe (€)",
+            "Acción",
+        ])
+
+        if incluir_restantes:
+            filas_esperadas.extend([
+                [
+                    "03/03/2025",
+                    "NIF-C",
+                    "Empresa C Desinfección",
+                    "45,00",
+                    "Editar",
+                ],
+                [
+                    "Subtotal proveedores restantes",
+                    "45,00",
+                    "",
+                ],
+            ])
+
+        if incluir_sin_nif:
+            dia = 4 if incluir_restantes else 3
+
+            filas_esperadas.extend([
+                [
+                    f"{dia:02}/03/2025",
+                    "Sin NIF",
+                    "Empresa D Limpieza adicional",
+                    "30,00",
+                    "Editar",
+                ],
+                [
+                    f"{dia + 1:02}/03/2025",
+                    "Sin NIF",
+                    "Empresa E Otro servicio",
+                    "20,00",
+                    "Editar",
+                ],
+                [
+                    "Subtotal gastos sin NIF",
+                    "50,00",
+                    "",
+                ],
+            ])
+
+        filas_esperadas.append(
+            ["Total resto gastos", f"{resto},00", ""]
+        )
+
+    assert (
+        _extraer_filas_detalle(apartado)
+        == filas_esperadas
+    )
+
+    # Todos los apuntes incluidos en el resto tienen
+    # un enlace de edición al apunte correspondiente.
+    enlaces = re.findall(
+        r"<a\b[^>]*>\s*Editar\s*</a>",
+        apartado,
+    )
+
+    assert len(enlaces) == len(identificadores_resto)
+
+    for enlace, apunte_id in zip(
+        enlaces,
+        identificadores_resto,
+    ):
+        assert (
+            f'href="/contabilidad/{apunte_id}/editar"'
+            in enlace
+        )
+
+        assert 'target="_blank"' in enlace
+
+
+def test_irpf_muestra_proveedores_por_contrato(
+    consulta_irpf,
+):
+    """Presenta separadamente los proveedores de cada contrato."""
+
+    client, identificadores = consulta_irpf
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        # El usuario contabiliza gastos registrados
+        # en los dos locales de un inmueble subdividido.
+        for numero, importe in (
+            (1, 15000),
+            (2, 25000),
+        ):
+            unidad = session.get(
+                Inmueble,
+                identificadores[f"IRPF-HIJO-{numero}"],
+            )
+
+            session.add(
+                ApunteContable(
+                    inmueble=unidad,
+                    fecha=date(2025, 3, 5),
+                    naturaleza="GASTO",
+                    categoria="GAS_SERVICIOS_PERSONALES",
+                    concepto=f"Servicio local {numero}",
+                    tercero_nif=f"NIF-{numero}",
+                    tercero_nombre=f"Proveedor {numero}",
+                    base=importe,
+                    iva_importe=0,
+                    retencion_importe=0,
+                    total=importe,
+                    tratamiento="CONTABILIZAR",
+                )
+            )
+
+        session.commit()
+
+    # El usuario consulta el informe del inmueble padre.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": identificadores["IRPF-PADRE"],
+        },
+    )
+
+    assert response.status_code == 200
+
+    html = response.text
+
+    inicio = html.index(
+        'id="desglose-proveedores-irpf"'
+    )
+
+    fin = html.index("</section>", inicio)
+
+    apartado = html[inicio:fin]
+
+    # Los contratos aparecen separadamente y
+    # en el orden establecido en el informe.
+    inicio1 = apartado.index(
+        "IRPF-HIJO-1 — Contrato 1"
+    )
+
+    inicio2 = apartado.index(
+        "IRPF-HIJO-2 — Contrato 1"
+    )
+
+    assert inicio1 < inicio2
+
+    filas1 = _extraer_filas_detalle(
+        apartado[inicio1:inicio2],
+    )
+
+    filas2 = _extraer_filas_detalle(
+        apartado[inicio2:],
+    )
+
+    assert filas1 == [
+        ["NIF", "Proveedor", "Importe (€)"],
+        ["NIF-1", "Proveedor 1", "150,00"],
+        ["Total", "150,00"],
+    ]
+
+    assert filas2 == [
+        ["NIF", "Proveedor", "Importe (€)"],
+        ["NIF-2", "Proveedor 2", "250,00"],
+        ["Total", "250,00"],
+    ]
+
+    assert "Detalle del resto de gastos" not in apartado
 
 

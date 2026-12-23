@@ -68,6 +68,9 @@ class RepartoIRPF:
     imputaciones: list[ImputacionIRPF]
     importe_fuera_periodos: int = 0
     mostrar: bool = True
+    apunte_id: int | None = None
+    tercero_nif: str = ""
+    tercero_nombre: str = ""
 
     @property
     def total_repartido(self) -> int:
@@ -464,6 +467,9 @@ def _preparar_gasto(
         imputaciones=imputaciones,
         importe_fuera_periodos=importe_fuera,
         mostrar=mostrar,
+        apunte_id=apunte.id,
+        tercero_nif=apunte.tercero_nif or "",
+        tercero_nombre=apunte.tercero_nombre or "",
     )
 
 
