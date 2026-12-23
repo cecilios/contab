@@ -2,8 +2,8 @@ import os
 import re
 
 from configparser import ConfigParser
-from pathlib import Path
 from dataclasses import dataclass
+from pathlib import Path
 
 
 class ConfigError(Exception):
@@ -30,6 +30,16 @@ class CategoriaContable:
     activa: bool
     subcategorias: tuple[SubcategoriaContable, ...]
     codigo_contable: str = ""
+
+
+@dataclass(frozen=True)
+class CategoriaFiscalIRPF:
+    """Categoría fiscal definida para el informe de IRPF."""
+
+    codigo: str
+    nombre: str
+    tratamiento: str
+    clasificaciones_contables: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -479,6 +489,171 @@ def cargar_categorias_contables(
         )
         for codigo, datos in datos_categorias.items()
     }
+
+
+def cargar_clasificacion_fiscal_irpf(
+    ruta: str | Path | None = None,
+) -> dict[str, CategoriaFiscalIRPF]:
+    """Carga y valida la clasificación fiscal de los gastos."""
+
+    if ruta is None:
+        ruta = ruta_configuracion()
+
+    ruta = Path(ruta)
+
+    categorias = cargar_categorias_contables(ruta)
+
+    config = ConfigParser(interpolation=None)
+
+    if not config.read(ruta, encoding="utf-8"):
+        raise ConfigError(
+            f"No se pudo leer el archivo de configuración: {ruta}"
+        )
+
+    if "clasificacion_fiscal_irpf" not in config:
+        raise ConfigError(
+            "El archivo de configuración no contiene "
+            "la sección [clasificacion_fiscal_irpf]."
+        )
+
+    tratamientos_validos = {
+        "DEDUCIR",
+        "AMORTIZAR",
+        "IGNORAR",
+        "REVISAR",
+    }
+
+    # Identificadores contables de gastos, incluidos
+    # los correspondientes a clasificaciones inactivas.
+    claves_contables: set[str] = set()
+
+    for categoria in categorias.values():
+        if categoria.naturaleza != "GASTO":
+            continue
+
+        claves_contables.add(categoria.codigo)
+
+        for subcategoria in categoria.subcategorias:
+            claves_contables.add(
+                f"{categoria.codigo}.{subcategoria.codigo}"
+            )
+
+    clasificacion: dict[str, CategoriaFiscalIRPF] = {}
+    asignaciones: dict[str, str] = {}
+
+    for codigo_texto, valor in config[
+        "clasificacion_fiscal_irpf"
+    ].items():
+        codigo = codigo_texto.strip().upper()
+
+        partes = [
+            parte.strip()
+            for parte in valor.split("|")
+        ]
+
+        if len(partes) != 3:
+            raise ConfigError(
+                f"La categoría fiscal {codigo} debe indicar "
+                "nombre, tratamiento y correspondencias contables."
+            )
+
+        nombre, tratamiento, correspondencias = partes
+
+        tratamiento = tratamiento.upper()
+
+        if not nombre:
+            raise ConfigError(
+                f"La categoría fiscal {codigo} no tiene nombre."
+            )
+
+        if tratamiento not in tratamientos_validos:
+            raise ConfigError(
+                f"La categoría fiscal {codigo} tiene un "
+                f"tratamiento no válido: {tratamiento}."
+            )
+
+        clasificaciones_contables = (
+            tuple(
+                clave.strip().upper()
+                for clave in correspondencias.split(",")
+            )
+            if correspondencias
+            else ()
+        )
+
+        for clave in clasificaciones_contables:
+            if clave not in claves_contables:
+                raise ConfigError(
+                    f"La clasificación contable {clave!r}, "
+                    f"asignada a la categoría fiscal {codigo}, "
+                    "no corresponde a una categoría o "
+                    "subcategoría contable de gastos."
+                )
+
+            if clave in asignaciones:
+                anterior = asignaciones[clave]
+
+                raise ConfigError(
+                    f"Clasificación fiscal duplicada para "
+                    f"{clave}: {anterior} y {codigo}."
+                )
+
+            asignaciones[clave] = codigo
+
+        clasificacion[codigo] = CategoriaFiscalIRPF(
+            codigo=codigo,
+            nombre=nombre,
+            tratamiento=tratamiento,
+            clasificaciones_contables=clasificaciones_contables,
+        )
+
+    # Comprobar que todos los gastos tienen asignada
+    # una clasificación fiscal predeterminada.
+    for categoria in categorias.values():
+        if categoria.naturaleza != "GASTO":
+            continue
+
+        if categoria.subcategorias:
+            for subcategoria in categoria.subcategorias:
+                resolver_clasificacion_fiscal_irpf(
+                    clasificacion,
+                    categoria.codigo,
+                    subcategoria.codigo,
+                )
+        else:
+            resolver_clasificacion_fiscal_irpf(
+                clasificacion,
+                categoria.codigo,
+            )
+
+    return clasificacion
+
+
+def resolver_clasificacion_fiscal_irpf(
+    clasificacion: dict[str, CategoriaFiscalIRPF],
+    categoria: str,
+    subcategoria: str = "",
+) -> CategoriaFiscalIRPF:
+    """Determina la clasificación fiscal de un gasto."""
+
+    categoria = categoria.strip().upper()
+    subcategoria = subcategoria.strip().upper()
+
+    claves = (
+        (f"{categoria}.{subcategoria}", categoria)
+        if subcategoria
+        else (categoria,)
+    )
+
+    for clave in claves:
+        for categoria_fiscal in clasificacion.values():
+            if clave in categoria_fiscal.clasificaciones_contables:
+                return categoria_fiscal
+
+    raise ConfigError(
+        f"La clasificación contable {claves[0]} "
+        "no tiene asignada una clasificación fiscal."
+    )
 
 
 def categorias_contables_activas(

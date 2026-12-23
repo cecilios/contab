@@ -268,6 +268,60 @@ El detalle conserva los importes completos registrados en
 la contabilidad. El resumen presenta los importes correspondientes
 a la titularidad del usuario.
 
+### Clasificación fiscal de los gastos
+
+La clasificación fiscal es independiente del plan contable y se
+define en la sección `[clasificacion_fiscal_irpf]` de `contab.ini`.
+
+Cada categoría fiscal se configura indicando:
+
+- Identificador estable.
+- Nombre utilizado en el informe.
+- Tratamiento fiscal.
+- Categorías y subcategorías contables asociadas.
+
+Se admiten cuatro tratamientos:
+
+- `DEDUCIR`: incorporar el gasto al cálculo del rendimiento,
+  sujeto a los criterios y límites fiscales correspondientes.
+- `AMORTIZAR`: tratar el gasto mediante amortización.
+- `IGNORAR`: excluir expresamente el gasto del cálculo fiscal.
+- `REVISAR`: identificar gastos cuyo tratamiento fiscal debe
+  determinar el usuario.
+
+Una categoría fiscal puede agrupar varias categorías o
+subcategorías contables.
+
+La correspondencia específica de una subcategoría prevalece
+sobre la correspondencia general de su categoría.
+
+Todas las categorías contables de gastos deben disponer de
+una clasificación fiscal predeterminada, incluidas las
+clasificaciones inactivas utilizadas en apuntes históricos.
+
+Las categorías fiscales pueden carecer de correspondencias
+contables, quedando disponibles para futuras asignaciones
+particulares.
+
+El orden de declaración de las categorías fiscales determinará
+su orden de presentación en el resumen del informe.
+
+Se prevé permitir que el usuario asigne opcionalmente una
+categoría fiscal particular a cada apunte contable. Esta
+prevalecerá sobre la clasificación predeterminada, sin
+modificar la clasificación contable del apunte.
+
+Hasta implementar la amortización de inversiones, mejoras
+y bienes muebles, los gastos clasificados como amortizables
+se mostrarán a título informativo.
+
+Los gastos contabilizados con tratamiento `REPERCUTIR` se
+excluirán antes de aplicar la clasificación fiscal.
+
+Actualmente está implementada la lectura y validación de
+la configuración fiscal. Su aplicación al informe y la
+asignación particular a los apuntes están pendientes.
+
 ### Amortización
 
 El informe calcula la amortización correspondiente al ejercicio,
@@ -389,11 +443,3 @@ de cálculo de Contab.
 
 Las modificaciones realizadas en Excel no alterarán los
 datos almacenados en Contab.
-
-
-### Funcionalidades pendientes
-
-La clasificación fiscal definitiva de los gastos y la exportación
-a Excel están pendientes de implementación.
-
-Queda pendiente la validación fiscal definitiva del informe.

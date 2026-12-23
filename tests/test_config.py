@@ -4,7 +4,6 @@ from pathlib import Path
 from flask import session
 
 from contab.app import create_app
-
 from contab.config import (
     CategoriaContable,
     ConfigError,
@@ -14,9 +13,11 @@ from contab.config import (
     cargar_bancos,
     cargar_bases_datos,
     cargar_categorias_contables,
+    cargar_clasificacion_fiscal_irpf,
     cargar_debug_conciliacion,
     cargar_secret_key,
     categorias_contables_activas,
+    resolver_clasificacion_fiscal_irpf,
     ruta_configuracion,
     validar_clasificacion_contable,
 )
@@ -1324,5 +1325,366 @@ def test_cargar_apuntes_automaticos_convierte_importes(
 
     assert len(apuntes) == 1
     assert apuntes[0].base == centimos
+
+
+@pytest.fixture
+def ruta_clasificacion_fiscal_irpf(
+    tmp_path: Path,
+) -> Path:
+    ruta = tmp_path / "contab.ini"
+
+    ruta.write_text(
+        """
+[categorias_contables]
+ING_INGRESOS = INGRESO | 00 | Ingresos
+GAS_COMUNIDAD = GASTO | 01 | Comunidad
+GAS_SERVICIOS = GASTO | 02 | Servicios
+GAS_MANTENIMIENTO = GASTO | 03 | Mantenimiento
+GAS_INVERSIONES = GASTO | 04 | Inversiones
+GAS_ANTIGUO = GASTO | 99 | Gastos anteriores | inactiva
+
+[subcategorias_contables]
+GAS_SERVICIOS.LIMPIEZA = 01 | Limpieza
+GAS_SERVICIOS.FORMALIZACION = 02 | Formalización
+GAS_SERVICIOS.TECNICOS = 03 | Servicios técnicos
+GAS_SERVICIOS.ANTIGUO = 99 | Servicio antiguo | inactiva
+GAS_MANTENIMIENTO.REPARACIONES = 01 | Reparaciones
+GAS_MANTENIMIENTO.MOBILIARIO = 02 | Reposición de muebles
+GAS_INVERSIONES.MOBILIARIO = 01 | Mobiliario
+
+[clasificacion_fiscal_irpf]
+REPARACIONES = Reparación y conservación | DEDUCIR |
+    GAS_MANTENIMIENTO
+
+COMUNIDAD = Gastos de comunidad | DEDUCIR |
+    GAS_COMUNIDAD
+
+SERVICIOS = Servicios personales | DEDUCIR |
+    GAS_SERVICIOS.LIMPIEZA,
+    GAS_SERVICIOS.ANTIGUO,
+    GAS_ANTIGUO
+
+FORMALIZACION = Formalización de contratos | DEDUCIR |
+    GAS_SERVICIOS.FORMALIZACION
+
+BIENES_MUEBLES = Bienes muebles amortizables | AMORTIZAR |
+    GAS_MANTENIMIENTO.MOBILIARIO,
+    GAS_INVERSIONES
+
+REVISION = Gastos pendientes de revisión | REVISAR |
+    GAS_SERVICIOS.TECNICOS
+
+NO_COMPUTAR = Gastos no computables fiscalmente | IGNORAR |
+""".strip(),
+        encoding="utf-8",
+    )
+
+    return ruta
+
+
+def test_cargar_clasificacion_fiscal_irpf(
+    ruta_clasificacion_fiscal_irpf: Path,
+) -> None:
+    clasificacion = (
+        cargar_clasificacion_fiscal_irpf(
+            ruta_clasificacion_fiscal_irpf,
+        )
+    )
+
+    # Se conserva el orden de presentación configurado.
+    assert list(clasificacion) == [
+        "REPARACIONES",
+        "COMUNIDAD",
+        "SERVICIOS",
+        "FORMALIZACION",
+        "BIENES_MUEBLES",
+        "REVISION",
+        "NO_COMPUTAR",
+    ]
+
+    reparaciones = clasificacion["REPARACIONES"]
+
+    assert reparaciones.codigo == "REPARACIONES"
+    assert reparaciones.nombre == "Reparación y conservación"
+    assert reparaciones.tratamiento == "DEDUCIR"
+
+    assert (
+        clasificacion["BIENES_MUEBLES"].tratamiento
+        == "AMORTIZAR"
+    )
+
+    assert (
+        clasificacion["REVISION"].tratamiento
+        == "REVISAR"
+    )
+
+    # Una categoría fiscal puede reservarse para la
+    # futura asignación particular de apuntes.
+    assert (
+        clasificacion["NO_COMPUTAR"].tratamiento
+        == "IGNORAR"
+    )
+
+
+@pytest.mark.parametrize(
+    ("categoria", "subcategoria", "codigo_fiscal"),
+    [
+        (
+            "GAS_COMUNIDAD",
+            "",
+            "COMUNIDAD",
+        ),
+        (
+            "GAS_MANTENIMIENTO",
+            "REPARACIONES",
+            "REPARACIONES",
+        ),
+        (
+            "GAS_MANTENIMIENTO",
+            "MOBILIARIO",
+            "BIENES_MUEBLES",
+        ),
+        (
+            "GAS_INVERSIONES",
+            "MOBILIARIO",
+            "BIENES_MUEBLES",
+        ),
+        (
+            "GAS_SERVICIOS",
+            "LIMPIEZA",
+            "SERVICIOS",
+        ),
+        (
+            "GAS_SERVICIOS",
+            "FORMALIZACION",
+            "FORMALIZACION",
+        ),
+        (
+            "GAS_SERVICIOS",
+            "TECNICOS",
+            "REVISION",
+        ),
+        (
+            "GAS_SERVICIOS",
+            "ANTIGUO",
+            "SERVICIOS",
+        ),
+        (
+            "GAS_ANTIGUO",
+            "",
+            "SERVICIOS",
+        ),
+    ],
+)
+def test_resolver_clasificacion_fiscal_irpf(
+    ruta_clasificacion_fiscal_irpf: Path,
+    categoria: str,
+    subcategoria: str,
+    codigo_fiscal: str,
+) -> None:
+    clasificacion = (
+        cargar_clasificacion_fiscal_irpf(
+            ruta_clasificacion_fiscal_irpf,
+        )
+    )
+
+    resultado = (
+        resolver_clasificacion_fiscal_irpf(
+            clasificacion,
+            categoria,
+            subcategoria,
+        )
+    )
+
+    assert resultado == clasificacion[codigo_fiscal]
+
+
+def test_clasificacion_fiscal_irpf_prioridad_subcategoria(
+    ruta_clasificacion_fiscal_irpf: Path,
+) -> None:
+    clasificacion = (
+        cargar_clasificacion_fiscal_irpf(
+            ruta_clasificacion_fiscal_irpf,
+        )
+    )
+
+    # El usuario modifica el orden de presentación fiscal.
+    clasificacion_invertida = dict(
+        reversed(list(clasificacion.items()))
+    )
+
+    # La clasificación específica sigue prevaleciendo
+    # independientemente del orden de declaración.
+    resultado = (
+        resolver_clasificacion_fiscal_irpf(
+            clasificacion_invertida,
+            "GAS_MANTENIMIENTO",
+            "MOBILIARIO",
+        )
+    )
+
+    assert resultado.codigo == "BIENES_MUEBLES"
+
+
+@pytest.mark.parametrize(
+    ("original", "sustitucion", "identificador"),
+    [
+        # Sección fiscal inexistente.
+        (
+            "[clasificacion_fiscal_irpf]",
+            "[otra_clasificacion]",
+            "clasificacion_fiscal_irpf",
+        ),
+        # Categoría fiscal sin nombre.
+        (
+            "REPARACIONES = Reparación y conservación |",
+            "REPARACIONES = |",
+            "REPARACIONES",
+        ),
+        # Tratamiento fiscal desconocido.
+        (
+            "COMUNIDAD = Gastos de comunidad | DEDUCIR |",
+            "COMUNIDAD = Gastos de comunidad | DESCONOCIDO |",
+            "COMUNIDAD",
+        ),
+        # Formato incorrecto de una categoría fiscal.
+        (
+            "COMUNIDAD = Gastos de comunidad | DEDUCIR |",
+            "COMUNIDAD = Gastos de comunidad",
+            "COMUNIDAD",
+        ),
+        # Categoría contable inexistente.
+        (
+            "    GAS_COMUNIDAD\n",
+            "    GAS_DESCONOCIDO\n",
+            "GAS_DESCONOCIDO",
+        ),
+        # Subcategoría contable inexistente.
+        (
+            "    GAS_SERVICIOS.LIMPIEZA,",
+            "    GAS_SERVICIOS.DESCONOCIDA,",
+            "GAS_SERVICIOS.DESCONOCIDA",
+        ),
+        # Referencia a una categoría de ingresos.
+        (
+            "    GAS_COMUNIDAD\n",
+            "    ING_INGRESOS\n",
+            "ING_INGRESOS",
+        ),
+        # Categoría contable asignada a dos categorías fiscales.
+        (
+            "    GAS_COMUNIDAD\n",
+            "    GAS_COMUNIDAD,\n"
+            "    GAS_MANTENIMIENTO\n",
+            "GAS_MANTENIMIENTO",
+        ),
+        # Correspondencia duplicada en una categoría fiscal.
+        (
+            "    GAS_COMUNIDAD\n",
+            "    GAS_COMUNIDAD,\n"
+            "    GAS_COMUNIDAD\n",
+            "GAS_COMUNIDAD",
+        ),
+        # Categoría contable sin clasificación fiscal.
+        (
+            "    GAS_COMUNIDAD\n",
+            "",
+            "GAS_COMUNIDAD",
+        ),
+        # Subcategoría contable sin clasificación fiscal.
+        (
+            "    GAS_SERVICIOS.FORMALIZACION\n",
+            "",
+            "GAS_SERVICIOS.FORMALIZACION",
+        ),
+        # Categoría contable histórica sin clasificación fiscal.
+        (
+            "    GAS_SERVICIOS.ANTIGUO,\n"
+            "    GAS_ANTIGUO\n",
+            "    GAS_SERVICIOS.ANTIGUO\n",
+            "GAS_ANTIGUO",
+        ),
+        # Subcategoría histórica sin clasificación fiscal.
+        (
+            "    GAS_SERVICIOS.ANTIGUO,\n",
+            "",
+            "GAS_SERVICIOS.ANTIGUO",
+        ),
+    ],
+)
+def test_cargar_clasificacion_fiscal_irpf_rechaza_errores(
+    ruta_clasificacion_fiscal_irpf: Path,
+    original: str,
+    sustitucion: str,
+    identificador: str,
+) -> None:
+    ruta = ruta_clasificacion_fiscal_irpf
+
+    contenido = ruta.read_text(encoding="utf-8")
+
+    assert original in contenido
+
+    # El usuario introduce un error en la configuración.
+    ruta.write_text(
+        contenido.replace(original, sustitucion, 1),
+        encoding="utf-8",
+    )
+
+    # Contab detecta el error e identifica su origen.
+    with pytest.raises(ConfigError) as error:
+        cargar_clasificacion_fiscal_irpf(
+            ruta,
+        )
+
+    assert identificador in str(error.value)
+
+
+def test_resolver_clasificacion_fiscal_irpf_sin_asignacion(
+    ruta_clasificacion_fiscal_irpf: Path,
+) -> None:
+    clasificacion = (
+        cargar_clasificacion_fiscal_irpf(
+            ruta_clasificacion_fiscal_irpf,
+        )
+    )
+
+    with pytest.raises(
+        ConfigError,
+        match="GAS_DESCONOCIDO",
+    ):
+        resolver_clasificacion_fiscal_irpf(
+            clasificacion,
+            "GAS_DESCONOCIDO",
+            "",
+        )
+
+
+def test_clasificacion_fiscal_irpf_independiente_del_plan_contable(
+    ruta_clasificacion_fiscal_irpf: Path,
+) -> None:
+    ruta = ruta_clasificacion_fiscal_irpf
+
+    contenido = ruta.read_text(
+        encoding="utf-8",
+    )
+
+    # El usuario dispone de una configuración contable
+    # que todavía no contiene la sección fiscal.
+    contenido = contenido.split(
+        "[clasificacion_fiscal_irpf]",
+        1,
+    )[0]
+
+    ruta.write_text(
+        contenido,
+        encoding="utf-8",
+    )
+
+    # Las funcionalidades contables siguen disponibles.
+    categorias = cargar_categorias_contables(ruta)
+
+    assert "ING_INGRESOS" in categorias
+    assert "GAS_COMUNIDAD" in categorias
+    assert "GAS_MANTENIMIENTO" in categorias
 
 

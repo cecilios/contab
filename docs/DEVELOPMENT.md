@@ -2085,6 +2085,65 @@ They are not included in the fiscal summary.
 
 No expense is automatically transferred to another fiscal year.
 
+#### Fiscal expense classification
+
+Fiscal classification is independent of the accounting plan.
+
+The `[clasificacion_fiscal_irpf]` section of `contab.ini`
+defines fiscal categories using the following structure:
+
+    CODE = Name | Treatment | Accounting classifications
+
+Supported treatments:
+
+- `DEDUCIR`: deductible expenses, subject to fiscal rules.
+- `AMORTIZAR`: expenses subject to depreciation.
+- `IGNORAR`: expenses explicitly excluded from fiscal calculations.
+- `REVISAR`: expenses requiring a fiscal classification decision.
+
+Multiple accounting categories and subcategories may map
+to the same fiscal category.
+
+An explicit subcategory mapping takes precedence over
+its parent category mapping, regardless of declaration order.
+
+Fiscal categories without default accounting mappings are
+allowed for future individual assignment.
+
+All accounting expense classifications must have a default
+fiscal mapping, including inactive historical classifications.
+
+The configuration loader rejects invalid treatments,
+unknown accounting references, income references,
+duplicate mappings and missing expense mappings.
+
+Fiscal categories preserve their declaration order for
+subsequent report presentation.
+
+The configuration functionality is implemented in
+`config.py`:
+
+- `CategoriaFiscalIRPF`
+- `cargar_clasificacion_fiscal_irpf()`
+- `resolver_clasificacion_fiscal_irpf()`
+
+The accounting configuration loader remains independent
+of fiscal configuration.
+
+A future optional fiscal category on `ApunteContable`
+will override its default fiscal classification without
+changing its accounting category.
+
+Fiscal classification must not affect other accounting
+reports at this stage.
+
+Expenses with accounting treatment `REPERCUTIR` remain
+excluded before fiscal classification.
+
+Configuration loading and validation are implemented.
+Report integration and individual fiscal assignment
+remain pending.
+
 #### Expense allocation data
 
 `gastos_irpf.py` defines:
@@ -2312,8 +2371,9 @@ persistent accounting or fiscal data.
 
 #### Remaining implementation
 
-- Independent fiscal classification of accounting entries.
-- Final validation of fiscal expense treatment.
+- Integration of fiscal expense classification into the report.
+- Presentation of depreciable expenses and expenses requiring review.
+- Individual fiscal classification overrides on accounting entries.- Final validation of fiscal expense treatment.
 - Final validation of depreciation data entry in Renta WEB,
   particularly for simultaneous property uses.
 - XLSX export.

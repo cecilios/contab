@@ -45,3 +45,51 @@ GAS_SERVICIOS_SUMINISTROS.REPARACIONES_MANTENIMIENTO = 04 | Reparaciones y mante
 GAS_TRIBUTOS.IBI = 01 | Impuesto sobre Bienes Inmuebles
 GAS_TRIBUTOS.TRU = 02 | Tasa de Residuos Urbanos
 GAS_TRIBUTOS.OTROS = 03 | Otros tributos, tasas y recargos
+
+
+[clasificacion_fiscal_irpf]
+
+# Identificador = Nombre | Tratamiento | Correspondencias contables
+#
+# Tratamientos admitidos:
+# DEDUCIR, AMORTIZAR, IGNORAR y REVISAR.
+#
+# La correspondencia de una subcategoría prevalece
+# sobre la de su categoría.
+
+REPARACIONES = Reparación y conservación | DEDUCIR |
+    GAS_SERVICIOS_SUMINISTROS.REPARACIONES_MANTENIMIENTO
+
+COMUNIDAD = Gastos de comunidad | DEDUCIR |
+    GAS_COMUNIDAD
+
+FORMALIZACION = Gastos de formalización del contrato | DEDUCIR |
+    GAS_FORMALIZACION_CONTRATO
+
+DEFENSA_JURIDICA = Gastos de defensa jurídica | DEDUCIR |
+    GAS_DEFENSA_JURIDICA
+
+SUMINISTROS = Servicios y suministros | DEDUCIR |
+    GAS_SERVICIOS_SUMINISTROS
+
+SEGUROS = Primas de seguros | DEDUCIR |
+    GAS_SEGUROS
+
+TRIBUTOS = Tributos, recargos y tasas | DEDUCIR |
+    GAS_TRIBUTOS
+
+DUDOSO_COBRO = Saldos de dudoso cobro | DEDUCIR |
+    GAS_DUDOSO_COBRO
+
+OTROS = Otros gastos fiscalmente deducibles | DEDUCIR |
+    GAS_OTROS_DEDUCIBLES
+
+BIENES_MUEBLES = Bienes muebles amortizables | AMORTIZAR |
+
+MEJORAS = Inversiones y mejoras | AMORTIZAR |
+
+REVISION = Gastos pendientes de revisión fiscal | REVISAR |
+
+NO_COMPUTAR = Gastos no computables fiscalmente | IGNORAR |
+
+
