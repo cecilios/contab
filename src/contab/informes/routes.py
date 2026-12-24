@@ -1,5 +1,7 @@
 """Define las rutas web para informes y exportaciones."""
 
+import re
+
 from datetime import date
 from decimal import (
     Decimal,
@@ -16,6 +18,7 @@ from flask import (
 )
 from io import BytesIO
 from sqlalchemy import select
+from werkzeug.datastructures import MultiDict
 from werkzeug.utils import secure_filename
 
 from contab.calculos import (
@@ -35,6 +38,7 @@ from contab.formato import (
     fecha_a_texto,
     importe_a_texto,
     porcentaje_a_texto_entrada,
+    texto_a_porcentaje,
     texto_a_tipo_cambio,
 )
 from contab.informes.detalle_ingresos_gastos import (
@@ -89,6 +93,56 @@ def _porcentaje_a_entero(valor: str) -> int:
             rounding=ROUND_HALF_UP,
         )
     )
+
+
+def _leer_porcentajes_reduccion_irpf(
+    parametros: MultiDict[str, str],
+) -> dict[int, int]:
+    """Obtiene los porcentajes personalizados del informe."""
+
+    porcentajes = {}
+
+    for nombre, valores in parametros.lists():
+
+        if not nombre.startswith("reduccion_"):
+            continue
+
+        contrato_texto = nombre.removeprefix(
+            "reduccion_"
+        )
+
+        if not re.fullmatch(
+            r"[1-9][0-9]*",
+            contrato_texto,
+        ):
+            raise ValueError(
+                "Identificador de contrato no válido."
+            )
+
+        if len(valores) != 1:
+            raise ValueError(
+                "Se ha indicado más de un porcentaje "
+                "para el mismo contrato."
+            )
+
+        valor = valores[0].strip()
+
+        if not re.fullmatch(
+            r"[0-9]{1,3}(?:[,.][0-9]{1,2})?",
+            valor,
+        ):
+            raise ValueError(
+                "El porcentaje de reducción debe ser "
+                "un número entre 0 y 100 con un máximo "
+                "de dos decimales."
+            )
+
+        porcentajes[int(contrato_texto)] = (
+            texto_a_porcentaje(valor)
+        )
+
+    return porcentajes
+
 
 
 
@@ -626,6 +680,32 @@ def irpf():
         except ValueError:
             return "Debe seleccionar un inmueble válido.", 400
 
+    try:
+        porcentajes_reduccion = (
+            _leer_porcentajes_reduccion_irpf(
+                request.args
+            )
+        )
+
+        if porcentajes_reduccion and inmueble_id is None:
+            raise ValueError(
+                "Debe seleccionar un inmueble."
+            )
+
+    except ValueError as exc:
+        return (
+            str(exc),
+            400,
+            {"Content-Type": "text/plain; charset=utf-8"},
+        )
+
+    parametros_reduccion = {
+        f"reduccion_{contrato_id}":
+            porcentaje_a_texto_entrada(valor)
+        for contrato_id, valor in
+            porcentajes_reduccion.items()
+    }
+
     session_factory = get_session_factory()
 
     with session_factory() as session:
@@ -661,6 +741,7 @@ def irpf():
                     inmueble=inmueble,
                     anio=anio,
                     clasificacion_fiscal=clasificacion_fiscal,
+                    porcentajes_reduccion=porcentajes_reduccion,
                 )
 
             except (ConfigError, ValueError) as exc:
@@ -707,6 +788,7 @@ def irpf():
                         inmueble_id=inmueble_id,
                         anio=anio,
                         _anchor="amortizacion-irpf",
+                        **parametros_reduccion,
                     )
                 )
 
@@ -720,6 +802,7 @@ def irpf():
             ),
             anio=anio,
             informe=informe,
+            parametros_reduccion=parametros_reduccion,
             importe_a_texto=importe_a_texto,
             fecha_a_texto=fecha_a_texto,
             porcentaje_a_texto_entrada=porcentaje_a_texto_entrada,

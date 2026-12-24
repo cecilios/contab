@@ -6220,3 +6220,348 @@ def test_irpf_rechaza_registro_amortizacion(
         )
 
 
+@pytest.mark.parametrize(
+    (
+        "entrada",
+        "porcentaje",
+        "reduccion",
+        "reducido",
+    ),
+    [
+        ("70", "70", "3.150,00", "1.350,00"),
+        ("0", "0", "0,00", "4.500,00"),
+        (
+            "72,5", "72,50",
+            "3.262,50", "1.237,50",
+        ),
+    ],
+)
+def test_irpf_recalcula_reduccion(
+    consulta_registro_amortizacion,
+    entrada,
+    porcentaje,
+    reduccion,
+    reducido,
+):
+    """Recalcula el informe con el porcentaje indicado."""
+
+    client, inmueble_id = consulta_registro_amortizacion
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        contrato_id = inmueble.contratos[0].id
+
+    campo = f"reduccion_{contrato_id}"
+
+    parametros = {
+        "anio": "2025",
+        "inmueble_id": inmueble_id,
+    }
+
+    # El usuario consulta el informe por primera vez.
+    response = client.get(
+        "/informes/irpf",
+        query_string=parametros,
+    )
+
+    assert response.status_code == 200
+
+    html = response.text
+
+    formulario = re.search(
+        r'<form\b[^>]*id="reducciones-irpf"'
+        r'[^>]*>.*?</form>',
+        html,
+        flags=re.DOTALL,
+    )
+
+    assert formulario is not None
+    assert "no-imprimir" in formulario.group()
+    assert 'method="get"' in formulario.group()
+
+    assert (
+        formulario.start()
+        < html.index("<h3>Datos del inmueble</h3>")
+    )
+
+    control = re.search(
+        rf'<input\b[^>]*name="{campo}"[^>]*>',
+        formulario.group(),
+    )
+
+    assert control is not None
+    assert 'value="50"' in control.group()
+
+    # El usuario modifica el porcentaje y recalcula.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            **parametros,
+            campo: entrada,
+        },
+    )
+
+    assert response.status_code == 200
+
+    html = response.text
+
+    control = re.search(
+        rf'<input\b[^>]*name="{campo}"[^>]*>',
+        html,
+    )
+
+    assert control is not None
+
+    assert f'value="{porcentaje}"' in control.group()
+
+    resumen_html = html[
+        html.index('id="resumen-irpf"'):
+        html.index('id="repartos-irpf"')
+    ]
+
+    filas = _extraer_filas_detalle(resumen_html)
+
+    # El resumen imprimible refleja el nuevo porcentaje.
+    assert [
+        "Porcentaje de reducción (* Revisar)",
+        f"{porcentaje} %",
+        "—",
+    ] in filas
+
+    assert [
+        "Rendimiento neto antes de reducciones",
+        "4.500,00",
+        "4.500,00",
+    ] in filas
+
+    assert [
+        "Reducción por arrendamiento de vivienda",
+        reduccion,
+        reduccion,
+    ] in filas
+
+    assert [
+        "Rendimiento neto reducido",
+        reducido,
+        reducido,
+    ] in filas
+
+    # También se actualiza el total general de control.
+    totales_html = html[
+        html.index('id="totales-control-irpf"'):
+    ]
+
+    assert [
+        "Rendimiento neto reducido del capital inmobiliario",
+        reducido,
+    ] in _extraer_filas_detalle(totales_html)
+
+    # El usuario pulsa Consultar y recupera
+    # el porcentaje ordinario.
+    response = client.get(
+        "/informes/irpf",
+        query_string=parametros,
+    )
+
+    assert response.status_code == 200
+
+    control = re.search(
+        rf'<input\b[^>]*name="{campo}"[^>]*>',
+        response.text,
+    )
+
+    assert control is not None
+    assert 'value="50"' in control.group()
+
+
+@pytest.mark.parametrize(
+    "porcentaje",
+    ["-1", "101", "NaN", "abc", "50,001"],
+)
+def test_irpf_rechaza_porcentaje_reduccion_invalido(
+    consulta_registro_amortizacion,
+    porcentaje,
+):
+    """Rechaza porcentajes no válidos."""
+
+    client, inmueble_id = consulta_registro_amortizacion
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        contrato_id = inmueble.contratos[0].id
+
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+            f"reduccion_{contrato_id}": porcentaje,
+        },
+    )
+
+    assert response.status_code == 400
+
+
+@pytest.mark.parametrize(
+    ("referencia", "referencia_contrato"),
+    [
+        ("IRPF-GARAJE", "IRPF-GARAJE"),
+        ("IRPF-PADRE", "IRPF-HIJO-1"),
+        ("IRPF-PISO", "IRPF-GARAJE"),
+    ],
+)
+def test_irpf_rechaza_reduccion_contrato_no_aplicable(
+    consulta_irpf,
+    referencia,
+    referencia_contrato,
+):
+    """Solo admite reducciones de contratos de vivienda propios."""
+
+    client, identificadores = consulta_irpf
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        inmueble = session.get(
+            Inmueble,
+            identificadores[referencia_contrato],
+        )
+
+        contrato_id = inmueble.contratos[0].id
+
+    parametros = {
+        "anio": "2025",
+        "inmueble_id": identificadores[referencia],
+    }
+
+    # Los inmuebles que no son viviendas
+    # no muestran controles de reducción.
+    if referencia != "IRPF-PISO":
+        response = client.get(
+            "/informes/irpf",
+            query_string=parametros,
+        )
+
+        assert response.status_code == 200
+
+        assert (
+            'id="reducciones-irpf"'
+            not in response.text
+        )
+
+    # Se intenta aplicar una reducción a un contrato
+    # no admisible o perteneciente a otro inmueble.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            **parametros,
+            f"reduccion_{contrato_id}": "70",
+        },
+    )
+
+    assert response.status_code == 400
+
+
+def test_irpf_registro_amortizacion_conserva_reduccion(
+    consulta_registro_amortizacion,
+):
+    """Conserva la reducción indicada al registrar la amortización."""
+
+    client, inmueble_id = consulta_registro_amortizacion
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        contrato_id = inmueble.contratos[0].id
+
+    campo = f"reduccion_{contrato_id}"
+
+    # El usuario consulta el informe con una reducción
+    # personalizada del 70 %.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+            campo: "70",
+        },
+    )
+
+    assert response.status_code == 200
+
+    # Se localiza el formulario de registro
+    # tal como aparece en el informe.
+    formulario = re.search(
+        r'<form\b[^>]*id="registro-amortizacion-irpf"'
+        r'[^>]*action="([^"]+)"',
+        response.text,
+        flags=re.DOTALL,
+    )
+
+    assert formulario is not None
+
+    accion = unescape(formulario.group(1))
+
+    parametros = parse_qs(
+        urlsplit(accion).query
+    )
+
+    assert parametros[campo] == ["70"]
+
+    # El usuario registra la amortización.
+    response = client.post(
+        accion,
+        data={
+            "accion": "registrar_amortizacion",
+            "amortizacion_esperada": "300000",
+        },
+    )
+
+    assert response.status_code in (302, 303)
+
+    destino = response.headers["Location"]
+
+    parametros = parse_qs(
+        urlsplit(destino).query
+    )
+
+    assert parametros[campo] == ["70"]
+
+    # El informe conserva el porcentaje indicado
+    # después de registrar la amortización.
+    response = client.get(destino)
+
+    assert response.status_code == 200
+
+    assert [
+        "Porcentaje de reducción (* Revisar)",
+        "70 %",
+        "—",
+    ] in _extraer_filas_detalle(response.text)
+
+

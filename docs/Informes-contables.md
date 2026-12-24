@@ -174,11 +174,13 @@ de la calculada, debe introducirse manualmente en
 ### Reducción por arrendamiento de vivienda
 
 Contab propone el porcentaje ordinario de reducción
-correspondiente a cada contrato de arrendamiento de vivienda,
-según el ejercicio fiscal y la fecha de inicio del contrato.
+correspondiente a cada contrato de arrendamiento de vivienda.
 
-El usuario debe comprobar que el porcentaje propuesto
-es fiscalmente aplicable.
+El usuario puede modificar los porcentajes y pulsar
+**Recalcular** para actualizar el informe. Pulsando
+**Consultar** se recuperan los porcentajes ordinarios.
 
-No se determinan automáticamente los porcentajes derivados
-de circunstancias fiscales especiales.
+Los cambios no se almacenan en Contab.
+
+El usuario debe comprobar que los porcentajes aplicados
+son fiscalmente correctos.

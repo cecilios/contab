@@ -1075,6 +1075,47 @@ def _calcular_limite_gastos(
     )
 
 
+def _preparar_porcentajes_reduccion(
+    contratos: list[PeriodoIRPF],
+    anio: int,
+    personalizados: dict[int, int],
+) -> list[int]:
+    """Determina los porcentajes efectivos de reducción."""
+
+    contratos_vivienda = {
+        periodo.contrato.id
+        for periodo in contratos
+        if periodo.unidad.tipo == "P"
+    }
+
+    if set(personalizados) - contratos_vivienda:
+        raise ValueError(
+            "Solo pueden modificarse los porcentajes "
+            "de los contratos de vivienda del informe."
+        )
+
+    if any(
+        not 0 <= valor <= 10000
+        for valor in personalizados.values()
+    ):
+        raise ValueError(
+            "El porcentaje de reducción debe estar "
+            "comprendido entre 0 y 100."
+        )
+
+    return [
+        personalizados.get(
+            periodo.contrato.id,
+            porcentaje_reduccion_arrendamiento_irpf(
+                tipo_inmueble=periodo.unidad.tipo,
+                anio=anio,
+                fecha_inicio=periodo.contrato.fecha_inicio,
+            ),
+        )
+        for periodo in contratos
+    ]
+
+
 def _preparar_resumen(
     inmueble: Inmueble,
     anio: int,
@@ -1082,6 +1123,7 @@ def _preparar_resumen(
     detalle: list[DetallePeriodoIRPF],
     amortizacion: AmortizacionIRPF,
     clasificacion_fiscal: dict[str, CategoriaFiscalIRPF],
+    porcentajes_personalizados: dict[int, int],
 ) -> ResumenIRPF:
     """Agrupa los importes necesarios para el resumen fiscal."""
 
@@ -1226,14 +1268,13 @@ def _preparar_resumen(
     )
 
     # Reducción por arrendamiento de vivienda.
-    porcentajes_reduccion = [
-        porcentaje_reduccion_arrendamiento_irpf(
-            tipo_inmueble=d.periodo.unidad.tipo,
+    porcentajes_reduccion = (
+        _preparar_porcentajes_reduccion(
+            contratos=[d.periodo for d in arrendados],
             anio=anio,
-            fecha_inicio=d.periodo.contrato.fecha_inicio,
+            personalizados=porcentajes_personalizados,
         )
-        for d in arrendados
-    ]
+    )
 
     reducciones = [
         calcular_reduccion_arrendamiento_irpf(
@@ -1246,7 +1287,10 @@ def _preparar_resumen(
         )
     ]
 
-    if any(porcentajes_reduccion):
+    if any(
+        d.periodo.unidad.tipo == "P"
+        for d in arrendados
+    ):
         filas.append(
             FilaResumenIRPF(
                 "Reducción por arrendamiento de vivienda",
@@ -1422,6 +1466,8 @@ def preparar_informe_irpf(
     clasificacion_fiscal: (
         dict[str, CategoriaFiscalIRPF] | None
     ) = None,
+    *,
+    porcentajes_reduccion: dict[int, int] | None = None,
 ) -> InformeIRPF:
     """Prepara el contenido completo del informe anual."""
 
@@ -1499,6 +1545,7 @@ def preparar_informe_irpf(
         detalle,
         amortizacion,
         clasificacion_fiscal or {},
+        porcentajes_reduccion or {},
     )
 
     desglose_proveedores = _preparar_desglose_proveedores(

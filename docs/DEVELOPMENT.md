@@ -2395,19 +2395,43 @@ taxpayer's ownership share.
 Unknown net income produces an unknown reduction when
 a reduction percentage applies.
 
-`ResumenIRPF.porcentajes_reduccion` stores the proposed
+`ResumenIRPF.porcentajes_reduccion` stores the effective
 percentage for each contract, separately from monetary rows.
 
 The percentages are not added together.
 
-The HTML summary displays both the proposed percentage
-and the monetary reduction, including a zero reduction
-when net income is not positive.
+The HTML summary displays both the effective percentage
+and the monetary reduction. Residential contracts retain
+these rows even when the effective percentage is zero.
 
 The percentage label explicitly indicates that user
 review is required.
 
 Non-residential property reports omit both reduction rows.
+
+Users may override the proposed percentages independently
+for each residential rental contract.
+
+`preparar_informe_irpf()` accepts an optional
+`porcentajes_reduccion` dictionary indexed by contract ID.
+Percentages are expressed in hundredths of a percentage point.
+
+`_preparar_porcentajes_reduccion()` validates the overrides
+and determines the effective percentages.
+
+The web route accepts `reduccion_<contract_id>` query
+parameters, parsed by `_leer_porcentajes_reduccion_irpf()`.
+
+The compact, non-printable form accepts percentages
+between 0 and 100 with up to two decimal places.
+
+Recalculating the report preserves the selected percentages.
+A new ordinary consultation restores the default percentages.
+
+The depreciation registration action preserves the
+customized report parameters through submission and redirect.
+
+Percentage overrides are not persisted.
 
 Tests are located in `test_informes_irpf.py` and
 `test_informes_routes.py`.

@@ -395,6 +395,67 @@
         {% set fiscal = informe.datos_fiscales %}
         {% set resumen = informe.resumen %}
 
+        {% if inmueble.tipo == 'P' and resumen.contratos %}
+
+            <form
+                id="reducciones-irpf"
+                method="get"
+                class="formulario-compacto no-imprimir"
+                action="{{ url_for('informes.irpf') }}"
+            >
+
+                <input
+                    type="hidden"
+                    name="inmueble_id"
+                    value="{{ inmueble.id }}"
+                >
+
+                <input
+                    type="hidden"
+                    name="anio"
+                    value="{{ anio }}"
+                >
+
+                <div class="form-fila">
+
+                    {% for p in resumen.contratos %}
+
+                        <div class="form-field">
+
+                            <label for="reduccion_{{ p.contrato.id }}">
+                                {% if resumen.contratos|length == 1 %}
+                                    Reducción por vivienda:
+                                {% else %}
+                                    Reducción contrato {{ p.numero_contrato }}:
+                                {% endif %}
+                            </label>
+
+                            <input
+                                type="text"
+                                inputmode="decimal"
+                                id="reduccion_{{ p.contrato.id }}"
+                                name="reduccion_{{ p.contrato.id }}"
+                                class="campo-porcentaje"
+                                value="{{ porcentaje_a_texto_entrada(
+                                    resumen.porcentajes_reduccion[loop.index0]
+                                ) }}"
+                                required
+                            >
+
+                            %
+
+                        </div>
+
+                    {% endfor %}
+
+                    <button type="submit">Recalcular</button>
+
+                </div>
+
+            </form>
+
+        {% endif %}
+
         <header>
             <h2>
                 {{ inmueble.referencia }}
@@ -663,7 +724,8 @@
                                     action="{{ url_for(
                                         'informes.irpf',
                                         inmueble_id=inmueble.id,
-                                        anio=anio
+                                        anio=anio,
+                                        **parametros_reduccion
                                     ) }}"
                                     onsubmit="return confirm('¿Registrar {{ importe(amortizacion.total) }} € como amortización total del ejercicio {{ anio }}?')"
                                 >
