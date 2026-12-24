@@ -642,9 +642,53 @@
 
                     <tr>
                         <th>Amortización total</th>
+
                         <td class="irpf-importe">
                             <strong>{{ importe(amortizacion.total) }}</strong>
                         </td>
+
+                        {% if
+                            fiscal is not none
+                            and amortizacion.total is not none
+                            and amortizacion.total
+                                != fiscal.amortizacion_aplicada
+                        %}
+
+                            <td class="irpf-accion no-imprimir">
+
+                                <form
+                                    id="registro-amortizacion-irpf"
+                                    class="accion-inline no-imprimir"
+                                    method="post"
+                                    action="{{ url_for(
+                                        'informes.irpf',
+                                        inmueble_id=inmueble.id,
+                                        anio=anio
+                                    ) }}"
+                                    onsubmit="return confirm('¿Registrar {{ importe(amortizacion.total) }} € como amortización total del ejercicio {{ anio }}?')"
+                                >
+                                    <input
+                                        type="hidden"
+                                        name="accion"
+                                        value="registrar_amortizacion"
+                                    >
+
+                                    <input
+                                        type="hidden"
+                                        name="amortizacion_esperada"
+                                        value="{{ amortizacion.total }}"
+                                    >
+
+                                    <button
+                                        type="submit"
+                                        class="enlace-accion"
+                                    >Registrar</button>
+                                </form>
+
+                            </td>
+
+                        {% endif %}
+
                     </tr>
 
                     <tr>
@@ -659,6 +703,7 @@
                             </strong>
                         </td>
                     </tr>
+
 
                 </tbody>
             </table>

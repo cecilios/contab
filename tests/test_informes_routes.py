@@ -4729,10 +4729,13 @@ def test_irpf_muestra_amortizacion_real(
 
     # Se muestran los dos importes que necesita
     # el usuario para la contabilidad y el IRPF.
-    assert [
-        "Amortización total",
-        total_esperado,
-    ] in filas_amortizacion
+    assert any(
+        fila[:2] == [
+            "Amortización total",
+            total_esperado,
+        ]
+        for fila in filas_amortizacion
+    )
 
     assert [
         "Amortización ajustada a la titularidad (50 %)",
@@ -5845,5 +5848,375 @@ def test_irpf_muestra_limite_gastos(
         "Ejercicios en los que podrán deducirse",
         "2026–2029",
     ] in filas
+
+
+@pytest.fixture
+def consulta_registro_amortizacion(consulta_irpf):
+    """Prepara un inmueble con amortización calculable."""
+
+    client, identificadores = consulta_irpf
+
+    inmueble_id = identificadores["IRPF-PISO"]
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        inmueble.porcentaje_titular = 5000
+        inmueble.importe_adquisicion = 12000000
+        inmueble.gastos_adquisicion = 500000
+
+        inmueble.contratos[0].fecha_inicio = date(
+            2025, 1, 1
+        )
+
+        inmueble.datos_fiscales = [
+            DatosFiscalesInmueble(
+                ejercicio=ejercicio,
+                valor_catastral=10000000,
+                valor_suelo=2000000,
+                valor_construccion=8000000,
+                anio_revision_catastral=2018,
+                amortizacion_aplicada=amortizacion,
+            )
+            for ejercicio, amortizacion in (
+                (2024, 250000),
+                (2025, 0),
+                (2026, 170000),
+            )
+        ]
+
+        session.commit()
+
+    return client, inmueble_id
+
+
+@pytest.mark.parametrize(
+    (
+        "registrada",
+        "anterior",
+        "calculada",
+        "texto_calculada",
+    ),
+    [
+        (0, 250000, 300000, "3.000,00"),
+        (120000, 250000, 300000, "3.000,00"),
+        (300000, 250000, 300000, "3.000,00"),
+        (120000, 10000000, 0, "0,00"),
+    ],
+)
+def test_irpf_registra_amortizacion(
+    consulta_registro_amortizacion,
+    registrada,
+    anterior,
+    calculada,
+    texto_calculada,
+):
+    """Registra exclusivamente la amortización del ejercicio."""
+
+    client, inmueble_id = consulta_registro_amortizacion
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        datos = {
+            dato.ejercicio: dato
+            for dato in inmueble.datos_fiscales
+        }
+
+        datos[2024].amortizacion_aplicada = anterior
+        datos[2025].amortizacion_aplicada = registrada
+
+        session.commit()
+
+    parametros = {
+        "anio": "2025",
+        "inmueble_id": inmueble_id,
+    }
+
+    # El usuario consulta el informe de IRPF.
+    response = client.get(
+        "/informes/irpf",
+        query_string=parametros,
+    )
+
+    assert response.status_code == 200
+
+    html = response.text
+
+    apartado = html[
+        html.index('id="amortizacion-irpf"'):
+        html.index('id="resumen-irpf"')
+    ]
+
+    filas = _extraer_filas_detalle(apartado)
+
+    # La acción Registrar aparece en la misma fila
+    # que la amortización total, cuando es necesaria.
+    fila_amortizacion = [
+        "Amortización total",
+        texto_calculada,
+    ]
+
+    if registrada != calculada:
+        fila_amortizacion.append("Registrar")
+
+    assert fila_amortizacion in filas
+
+    # Consultar el informe no modifica los datos fiscales.
+    with session_factory() as session:
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        datos = {
+            dato.ejercicio: dato
+            for dato in inmueble.datos_fiscales
+        }
+
+        assert (
+            datos[2025].amortizacion_aplicada
+            == registrada
+        )
+
+    if registrada == calculada:
+        # No es necesario registrar nuevamente
+        # una amortización que ya coincide.
+        assert (
+            'id="registro-amortizacion-irpf"'
+            not in apartado
+        )
+        return
+
+    formulario = re.search(
+        r'<form\b[^>]*id="registro-amortizacion-irpf"'
+        r'[^>]*>.*?</form>',
+        apartado,
+        flags=re.DOTALL,
+    )
+
+    assert formulario is not None
+
+    assert 'method="post"' in formulario.group()
+    assert "no-imprimir" in formulario.group()
+    assert "Registrar" in formulario.group()
+
+    # El usuario confirma el registro de la amortización.
+    response = client.post(
+        "/informes/irpf",
+        query_string=parametros,
+        data={
+            "accion": "registrar_amortizacion",
+            "amortizacion_esperada": str(calculada),
+        },
+    )
+
+    assert response.status_code in (302, 303)
+
+    # Contab vuelve al informe del mismo inmueble
+    # y ejercicio.
+    destino = urlsplit(response.headers["Location"])
+
+    assert destino.path == "/informes/irpf"
+
+    assert parse_qs(destino.query) == {
+        "anio": ["2025"],
+        "inmueble_id": [str(inmueble_id)],
+    }
+
+    with session_factory() as session:
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        datos = {
+            dato.ejercicio: dato
+            for dato in inmueble.datos_fiscales
+        }
+
+        # Se registra el importe completo,
+        # no el correspondiente al 50 % de titularidad.
+        assert (
+            datos[2025].amortizacion_aplicada
+            == calculada
+        )
+
+        # No se modifican los restantes datos fiscales.
+        assert datos[2025].valor_catastral == 10000000
+        assert datos[2025].valor_suelo == 2000000
+        assert datos[2025].valor_construccion == 8000000
+        assert datos[2025].anio_revision_catastral == 2018
+
+        # No se modifican otros ejercicios.
+        assert (
+            datos[2024].amortizacion_aplicada
+            == anterior
+        )
+
+        assert (
+            datos[2026].amortizacion_aplicada
+            == 170000
+        )
+
+        assert len(datos) == 3
+
+    # El usuario vuelve al informe y comprueba
+    # que ya no se ofrece registrar la amortización.
+    response = client.get(
+        response.headers["Location"]
+    )
+
+    assert response.status_code == 200
+
+    html = response.text
+
+    apartado = html[
+        html.index('id="amortizacion-irpf"'):
+        html.index('id="resumen-irpf"')
+    ]
+
+    assert [
+        "Amortización total",
+        texto_calculada,
+    ] in _extraer_filas_detalle(apartado)
+
+    assert (
+        'id="registro-amortizacion-irpf"'
+        not in apartado
+    )
+
+
+@pytest.mark.parametrize(
+    "supuesto",
+    [
+        "sin_datos_fiscales",
+        "sin_calculo",
+        "importe_distinto",
+        "sin_accion",
+    ],
+)
+def test_irpf_rechaza_registro_amortizacion(
+    consulta_registro_amortizacion,
+    supuesto,
+):
+    """Impide registrar una amortización no válida."""
+
+    client, inmueble_id = consulta_registro_amortizacion
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        datos = {
+            dato.ejercicio: dato
+            for dato in inmueble.datos_fiscales
+        }
+
+        if supuesto == "sin_datos_fiscales":
+            # El usufructo permite calcular la amortización
+            # aun sin datos fiscales del ejercicio.
+            inmueble.tipo_derecho = "USUFRUCTO"
+            inmueble.porcentaje_derecho = 3000
+
+            session.delete(datos[2025])
+
+        elif supuesto == "sin_calculo":
+            # Se elimina un dato imprescindible
+            # para calcular la amortización.
+            inmueble.importe_adquisicion = 0
+
+        session.commit()
+
+    parametros = {
+        "anio": "2025",
+        "inmueble_id": inmueble_id,
+    }
+
+    # El usuario consulta el informe.
+    response = client.get(
+        "/informes/irpf",
+        query_string=parametros,
+    )
+
+    assert response.status_code == 200
+
+    if supuesto in (
+        "sin_datos_fiscales",
+        "sin_calculo",
+    ):
+        assert (
+            'id="registro-amortizacion-irpf"'
+            not in response.text
+        )
+
+    formulario = {
+        "accion": "registrar_amortizacion",
+        "amortizacion_esperada": "300000",
+    }
+
+    if supuesto == "importe_distinto":
+        # El importe confirmado no coincide con
+        # el calculado por el servidor.
+        formulario["amortizacion_esperada"] = "150000"
+
+    elif supuesto == "sin_accion":
+        formulario.pop("accion")
+
+    # Se intenta realizar un registro no válido.
+    response = client.post(
+        "/informes/irpf",
+        query_string=parametros,
+        data=formulario,
+    )
+
+    assert response.status_code == 400
+
+    # El intento no ha modificado los datos fiscales.
+    with session_factory() as session:
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        datos = {
+            dato.ejercicio: dato
+            for dato in inmueble.datos_fiscales
+        }
+
+        if supuesto == "sin_datos_fiscales":
+            assert 2025 not in datos
+        else:
+            assert datos[2025].amortizacion_aplicada == 0
+
+        assert (
+            datos[2024].amortizacion_aplicada
+            == 250000
+        )
+
+        assert (
+            datos[2026].amortizacion_aplicada
+            == 170000
+        )
 
 

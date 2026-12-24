@@ -1848,7 +1848,8 @@ It must not yet be used to prepare tax returns.
 
 Route:
 
-GET /informes/irpf
+- `GET /informes/irpf`
+- `POST /informes/irpf`
 
 Implementation:
 
@@ -2320,6 +2321,41 @@ Depreciation of improvements and movable assets, alternative
 depreciation rates and reconstruction of historical depreciation
 remain outside the current implementation.
 
+#### Registering applied depreciation
+
+The annual IRPF report allows the user to register
+calculated depreciation explicitly.
+
+The Register action is displayed next to the full depreciation
+amount when the fiscal record exists, the calculation is
+available and the registered amount differs from the result.
+
+The action submits a POST request to the existing IRPF route.
+
+The report is recalculated on the server and the submitted
+expected amount is checked against the calculated amount
+before updating the fiscal record.
+
+Only `DatosFiscalesInmueble.amortizacion_aplicada` for the
+selected property and fiscal year is modified.
+
+The stored amount is `AmortizacionIRPF.total`, without
+applying the ownership percentage.
+
+A calculated zero is a valid amount.
+
+After registration, the user is redirected to the depreciation
+section of the same report.
+
+GET requests never modify fiscal data.
+
+The registration action is excluded from printing.
+
+Tests in `test_informes_routes.py` cover registration,
+replacement, unchanged amounts, zero depreciation,
+invalid requests and preservation of other fiscal data.
+
+No database changes or migrations are required.
 
 #### Rental income reductions
 

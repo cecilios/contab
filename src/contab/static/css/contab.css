@@ -1410,10 +1410,12 @@ tbody tr:has(.acciones-factura details[open]) {
     background-color: var(--color-superficie);
 }
 
+.accion-inline,
 .relaciones-accion-inline {
     display: inline;
 }
 
+.enlace-accion,
 .relaciones-enlace-accion {
     display: inline;
     width: auto;
@@ -2421,6 +2423,11 @@ input.detalle-ingresos-gastos__campo-cambio {
 .irpf-tabla th.irpf-importe,
 .irpf-tabla td.irpf-importe {
     text-align: right;
+    white-space: nowrap;
+}
+
+.irpf-tabla td.irpf-accion {
+    width: 1%;
     white-space: nowrap;
 }
 

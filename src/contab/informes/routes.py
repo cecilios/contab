@@ -8,9 +8,11 @@ from decimal import (
 )
 from flask import (
     Blueprint,
+    redirect,
     render_template,
     request,
     send_file,
+    url_for,
 )
 from io import BytesIO
 from sqlalchemy import select
@@ -580,9 +582,9 @@ def irnr():
         )
 
 
-@bp.get("/irpf")
+@bp.route("/irpf", methods=["GET", "POST"])
 def irpf():
-    """Consulta el informe anual de IRPF de un inmueble."""
+    """Consulta el informe anual y registra la amortización."""
 
     anio_texto = request.args.get(
         "anio",
@@ -593,6 +595,15 @@ def irpf():
         "inmueble_id",
         "",
     ).strip()
+
+    registrar_amortizacion = request.method == "POST"
+
+    if registrar_amortizacion and (
+        request.form.get("accion") != "registrar_amortizacion"
+        or not seleccion
+        or "anio" not in request.args
+    ):
+        return "Solicitud de registro no válida.", 400
 
     try:
         anio = int(anio_texto)
@@ -657,6 +668,46 @@ def irpf():
                     str(exc),
                     400,
                     {"Content-Type": "text/plain; charset=utf-8"},
+                )
+
+            if registrar_amortizacion:
+
+                fiscal = informe.datos_fiscales
+                importe = informe.amortizacion.total
+
+                if fiscal is None:
+                    return (
+                        "No existen datos fiscales del ejercicio.",
+                        400,
+                    )
+
+                if importe is None:
+                    return (
+                        "No se ha podido calcular la amortización.",
+                        400,
+                    )
+
+                if (
+                    request.form.get("amortizacion_esperada")
+                    != str(importe)
+                ):
+                    return (
+                        "El importe de la amortización no coincide. "
+                        "Consulte nuevamente el informe.",
+                        400,
+                    )
+
+                fiscal.amortizacion_aplicada = importe
+
+                session.commit()
+
+                return redirect(
+                    url_for(
+                        "informes.irpf",
+                        inmueble_id=inmueble_id,
+                        anio=anio,
+                        _anchor="amortizacion-irpf",
+                    )
                 )
 
         return render_template(
