@@ -5338,3 +5338,324 @@ def test_irpf_proveedores_solo_gastos_anexo_d(
     assert informe.desglose_proveedores == []
 
 
+@pytest.mark.parametrize(
+    (
+        "ingresos",
+        "reparaciones",
+        "deducibles",
+        "pendientes",
+    ),
+    [
+        (800000, 500000, 500000, 0),
+        (800000, 800000, 800000, 0),
+        (800000, 950000, 800000, 150000),
+        (0, 950000, 0, 950000),
+    ],
+)
+def test_irpf_limite_gastos_un_contrato(
+    clasificacion_proveedores_irpf,
+    ingresos,
+    reparaciones,
+    deducibles,
+    pendientes,
+):
+    """Limita la deducción sin alterar los gastos contabilizados."""
+
+    inmueble = _crear_inmueble_amortizable(
+        adquisicion=3000000,
+        gastos=0,
+        titularidad=5000,
+    )
+
+    _crear_datos_fiscales(
+        inmueble,
+        2025,
+        valor_catastral=3000000,
+    )
+
+    _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+    )
+
+    # El usuario contabiliza los ingresos completos
+    # del inmueble, antes de aplicar la titularidad.
+    if ingresos:
+        _crear_ingreso(
+            inmueble,
+            date(2025, 2, 1),
+            ingresos * 2,
+        )
+
+    # Contabiliza una reparación y otro gasto
+    # no sujeto al límite de deducción.
+    _crear_gasto(
+        inmueble,
+        date(2025, 3, 5),
+        reparaciones * 2,
+        categoria="GAS_REPARACIONES",
+        tercero_nif="NIF-PROVEEDOR",
+    )
+
+    _crear_gasto(
+        inmueble,
+        date(2025, 4, 5),
+        100000,
+        categoria="GAS_SUMINISTROS",
+    )
+
+    # El usuario consulta el informe anual.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+        clasificacion_fiscal=clasificacion_proveedores_irpf,
+    )
+
+    resumen = informe.resumen
+    limite = resumen.limite_gastos
+
+    assert limite is not None
+    assert limite.limite == ingresos
+    assert limite.gastos == reparaciones
+    assert limite.deducibles == deducibles
+    assert limite.pendientes == pendientes
+
+    filas = {
+        fila.concepto: fila
+        for fila in resumen.filas
+    }
+
+    # El resumen conserva todos los gastos que
+    # deben introducirse en Renta WEB.
+    assert filas[
+        "Reparación y conservación"
+    ].importes == [reparaciones]
+
+    assert filas[
+        "Total gastos contabilizados"
+    ].importes == [reparaciones + 50000]
+
+    assert filas[
+        "Amortización"
+    ].importes == [30000]
+
+    # El rendimiento neto utiliza únicamente
+    # las reparaciones fiscalmente deducibles.
+    rendimiento_neto = (
+        ingresos
+        - deducibles
+        - 50000
+        - 30000
+    )
+
+    assert filas[
+        "Rendimiento neto antes de reducciones"
+    ].importes == [rendimiento_neto]
+
+    # Se aplica la reducción ordinaria del 50 %
+    # exclusivamente al rendimiento positivo.
+    reduccion = max(0, rendimiento_neto) // 2
+
+    assert filas[
+        "Reducción por arrendamiento de vivienda"
+    ].importes == [reduccion]
+
+    assert resumen.rendimiento_neto_reducido == (
+        rendimiento_neto - reduccion
+    )
+
+    # El detalle conserva los importes completos
+    # de la contabilidad.
+    assert informe.detalle[0].gastos == (
+        reparaciones * 2 + 100000
+    )
+
+    # El desglose de proveedores conserva el gasto
+    # anterior a la aplicación del límite.
+    assert len(informe.desglose_proveedores) == 1
+
+    assert (
+        informe.desglose_proveedores[0].total
+        == reparaciones
+    )
+
+
+@pytest.mark.parametrize(
+    ("reparaciones2", "pendientes"),
+    [
+        (250000, 0),
+        (350000, 0),
+        (500000, 150000),
+    ],
+)
+def test_irpf_limite_gastos_varios_contratos(
+    clasificacion_proveedores_irpf,
+    reparaciones2,
+    pendientes,
+):
+    """Aplica el límite anual al conjunto del inmueble."""
+
+    inmueble = _crear_inmueble_amortizable(
+        adquisicion=3000000,
+        gastos=0,
+    )
+
+    _crear_datos_fiscales(
+        inmueble,
+        2025,
+        valor_catastral=3000000,
+    )
+
+    # Durante el año existen dos contratos sucesivos.
+    _crear_contrato(
+        inmueble,
+        date(2023, 1, 1),
+        date(2025, 6, 30),
+    )
+
+    _crear_contrato(
+        inmueble,
+        date(2025, 7, 1),
+        date(2025, 12, 31),
+    )
+
+    # El usuario contabiliza los ingresos
+    # correspondientes a cada contrato.
+    _crear_ingreso(
+        inmueble,
+        date(2025, 2, 1),
+        300000,
+    )
+
+    _crear_ingreso(
+        inmueble,
+        date(2025, 8, 1),
+        500000,
+    )
+
+    # Los gastos del primer contrato superan
+    # sus propios ingresos.
+    _crear_gasto(
+        inmueble,
+        date(2025, 3, 5),
+        450000,
+        categoria="GAS_REPARACIONES",
+    )
+
+    _crear_gasto(
+        inmueble,
+        date(2025, 9, 5),
+        reparaciones2,
+        categoria="GAS_REPARACIONES",
+    )
+
+    # El usuario consulta el informe anual.
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+        clasificacion_fiscal=clasificacion_proveedores_irpf,
+    )
+
+    resumen = informe.resumen
+    limite = resumen.limite_gastos
+
+    assert limite is not None
+    assert limite.limite == 800000
+    assert limite.gastos == 450000 + reparaciones2
+
+    assert limite.deducibles == (
+        450000 + reparaciones2 - pendientes
+    )
+
+    assert limite.pendientes == pendientes
+
+    filas = {
+        fila.concepto: fila
+        for fila in resumen.filas
+    }
+
+    # Los gastos contabilizados no cambian.
+    assert filas[
+        "Reparación y conservación"
+    ].importes == [450000, reparaciones2]
+
+    assert filas[
+        "Total gastos contabilizados"
+    ].importes == [450000, reparaciones2]
+
+    if pendientes == 0:
+        # Aunque un contrato tenga más gastos
+        # que ingresos, no se limita su deducción
+        # si no se supera el límite del inmueble.
+        amortizaciones = informe.amortizacion.importes_titular
+
+        assert filas[
+            "Rendimiento neto antes de reducciones"
+        ].importes == [
+            300000 - 450000 - amortizaciones[0],
+            500000 - reparaciones2 - amortizaciones[1],
+        ]
+
+        assert resumen.rendimiento_neto_reducido is not None
+
+    else:
+        # No se presupone cómo distribuye Renta WEB
+        # los gastos deducibles entre los contratos.
+        assert filas[
+            "Rendimiento neto antes de reducciones"
+        ].importes == [None, None]
+
+        assert resumen.rendimiento_neto_reducido is None
+
+
+def test_irpf_sin_gastos_sujetos_al_limite(
+    clasificacion_proveedores_irpf,
+):
+    """Omite el límite cuando no existen gastos afectados."""
+
+    inmueble = _crear_inmueble("P")
+
+    _crear_contrato(
+        inmueble,
+        date(2025, 1, 1),
+    )
+
+    _crear_ingreso(
+        inmueble,
+        date(2025, 2, 1),
+        100000,
+    )
+
+    # El usuario contabiliza gastos que no están
+    # sujetos al límite de deducción.
+    _crear_gasto(
+        inmueble,
+        date(2025, 3, 5),
+        150000,
+        categoria="GAS_SUMINISTROS",
+    )
+
+    _crear_gasto(
+        inmueble,
+        date(2025, 4, 5),
+        200000,
+        categoria="GAS_REPARACIONES",
+        tratamiento="REPERCUTIR",
+    )
+
+    _crear_gasto(
+        inmueble,
+        date(2025, 5, 5),
+        300000,
+        categoria="GAS_MEJORAS",
+    )
+
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+        clasificacion_fiscal=clasificacion_proveedores_irpf,
+    )
+
+    assert informe.resumen.limite_gastos is None
+
+

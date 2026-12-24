@@ -1841,7 +1841,8 @@ ordinary percentages.
 
 Special reduction regimes are not determined automatically.
 
-Fiscal classification of expenses is not yet implemented.
+Fiscal classification of expenses is implemented through
+an independent configuration in contab.ini.
 
 It must not yet be used to prepare tax returns.
 
@@ -1874,6 +1875,7 @@ Tests:
 - `_preparar_detalle()`
 - `preparar_amortizacion_irpf()`
 - `_preparar_resumen()`
+- `_preparar_desglose_proveedores()`
 
 The report uses structured data rather than generated HTML
 inside calculation services. Replace simulated functionality
@@ -1889,6 +1891,8 @@ The report contains:
 - Property identification, ownership and annual fiscal data.
 - Depreciation calculation and supporting data.
 - Fiscal summary by contract.
+- Annual repair and maintenance expense deduction limit.
+- Annex D supplier breakdown.
 - Expense allocations in a single compact table.
 - Chronological detail by contract and vacant period.
 - Rental income pending contract assignment, when applicable.
@@ -2375,6 +2379,70 @@ Tests are located in `test_informes_irpf.py` and
 No additional modules, configuration fields, database
 changes or migrations are required.
 
+#### Repair and maintenance expense deduction limit
+
+The annual expense deduction limit is calculated in
+`informes/irpf.py`.
+
+`LimiteGastosIRPF` contains:
+
+- `limite`: maximum deductible amount.
+- `gastos`: expenses subject to the limit.
+- `deducibles`: deductible expenses for the fiscal year.
+- `pendientes`: expenses exceeding the limit.
+
+`ResumenIRPF.limite_gastos` exposes this information,
+or `None` when no relevant expenses exist.
+
+The limit currently applies to the fiscal category
+identified by the stable code `REPARACIONES`.
+
+`_calcular_limite_gastos()` receives annual amounts
+already adjusted to the taxpayer's ownership share.
+
+The calculation is performed for the entire property,
+including all child units of subdivided properties.
+
+The limit is not applied independently to each contract.
+
+Accounting expenses, allocation results and Annex D
+supplier amounts remain unchanged.
+
+When the deduction limit is exceeded:
+
+- For a single contract, the deductible expense amount
+  is used to calculate net rental income.
+- For multiple contracts, the global deductible amount
+  and outstanding expenses are calculated, but individual
+  net rental income amounts remain undetermined.
+
+The uncertainty propagates to rental income reductions
+and the final reduced net income control total.
+
+The allocation method used by Renta WEB when the global
+limit is exceeded by multiple contracts remains to be
+verified.
+
+The HTML report displays the limit information in the
+`limite-gastos-irpf` section.
+
+The generic `fila_importe` template macro is shared
+by the depreciation and expense deduction limit sections.
+
+Tests cover the annual limit, ownership adjustments,
+multiple contracts, preservation of accounting amounts
+and conditional HTML presentation.
+
+No database changes are required.
+
+Future extensions:
+
+- Include financing expenses in the combined deduction limit.
+- Register outstanding expenses by fiscal year of origin.
+- Apply outstanding expenses from previous fiscal years
+  according to their deduction priority and expiration.
+- Determine the allocation of deductible expenses between
+  contracts when the annual property limit is exceeded.
 
 #### Annex D supplier breakdown
 

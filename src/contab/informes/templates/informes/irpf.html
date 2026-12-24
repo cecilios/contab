@@ -18,7 +18,7 @@
     {%- endif %}
 {%- endmacro %}
 
-{% macro fila_amortizacion(concepto, valor) %}
+{% macro fila_importe(concepto, valor) %}
     <tr>
         <th>{{ concepto }}</th>
         <td class="irpf-importe">{{ importe(valor) }}</td>
@@ -565,12 +565,12 @@
                             and inmueble.porcentaje_titular != 10000
                         %}
 
-                            {{ fila_amortizacion(
+                            {{ fila_importe(
                                 'Importe de adquisición (titularidad)',
                                 informe.importe_adquisicion_titular
                             ) }}
 
-                            {{ fila_amortizacion(
+                            {{ fila_importe(
                                 'Gastos de adquisición (titularidad)',
                                 informe.gastos_adquisicion_titular
                             ) }}
@@ -588,21 +588,21 @@
                                 </td>
                             </tr>
 
-                            {{ fila_amortizacion(
+                            {{ fila_importe(
                                 'Coste de adquisición de la construcción (límite acumulado)',
                                 amortizacion.limite_acumulado
                             ) }}
 
                         {% else %}
 
-                            {{ fila_amortizacion(
+                            {{ fila_importe(
                                 'Límite acumulado',
                                 amortizacion.limite_acumulado
                             ) }}
 
                         {% endif %}
 
-                        {{ fila_amortizacion(
+                        {{ fila_importe(
                             'Base amortizable',
                             amortizacion.base_amortizable
                         ) }}
@@ -614,24 +614,24 @@
                             </td>
                         </tr>
 
-                        {{ fila_amortizacion(
+                        {{ fila_importe(
                             'Amortización anual',
                             amortizacion.amortizacion_anual
                         ) }}
 
-                        {{ fila_amortizacion(
+                        {{ fila_importe(
                             'Amortización por días arrendados',
                             amortizacion.amortizacion_por_dias
                         ) }}
 
-                        {{ fila_amortizacion(
+                        {{ fila_importe(
                             'Límite restante según registros',
                             amortizacion.limite_pendiente
                         ) }}
 
                         {% if amortizacion.limite_ingresos is not none %}
 
-                            {{ fila_amortizacion(
+                            {{ fila_importe(
                                 'Límite por ingresos íntegros',
                                 amortizacion.limite_ingresos
                             ) }}
@@ -880,6 +880,74 @@
             {% endif %}
 
         </section>
+
+        {% if resumen.limite_gastos is not none %}
+
+            <section id="limite-gastos-irpf">
+
+                <h2>
+                    Límite de deducción de gastos de reparación y conservación
+                </h2>
+
+                {% set limite = resumen.limite_gastos %}
+
+                <table class="irpf-tabla">
+                    <tbody>
+
+                        {{ fila_importe(
+                            'Ingresos íntegros',
+                            limite.limite
+                        ) }}
+
+                        {{ fila_importe(
+                            'Gastos de reparación y conservación del ejercicio',
+                            limite.gastos
+                        ) }}
+
+                        {{ fila_importe(
+                            'Límite de deducción',
+                            limite.limite
+                        ) }}
+
+                        {{ fila_importe(
+                            'Gastos deducibles en el ejercicio',
+                            limite.deducibles
+                        ) }}
+
+                        {{ fila_importe(
+                            'Gastos pendientes de deducción',
+                            limite.pendientes
+                        ) }}
+
+                        {% if limite.pendientes %}
+
+                            <tr>
+                                <th>
+                                    Ejercicios en los que podrán deducirse
+                                </th>
+                                <td class="irpf-importe">
+                                    {{ anio + 1 }}–{{ anio + 4 }}
+                                </td>
+                            </tr>
+
+                        {% endif %}
+
+                    </tbody>
+                </table>
+
+                {% if limite.pendientes and resumen.contratos|length > 1 %}
+
+                    <p>
+                        El límite se ha calculado para el conjunto
+                        del inmueble. El rendimiento neto por contrato
+                        queda pendiente de determinar en Renta WEB.
+                    </p>
+
+                {% endif %}
+
+            </section>
+
+        {% endif %}
 
         {% if informe.desglose_proveedores %}
 

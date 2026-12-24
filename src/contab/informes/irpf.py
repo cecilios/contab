@@ -256,11 +256,26 @@ class FilaResumenIRPF:
 
 
 @dataclass(frozen=True)
+class LimiteGastosIRPF:
+    """Límite anual de deducción de gastos.
+
+    Todos los importes corresponden a la titularidad
+    del usuario y se expresan en céntimos de euro.
+    """
+
+    limite: int
+    gastos: int
+    deducibles: int
+    pendientes: int
+
+
+@dataclass(frozen=True)
 class ResumenIRPF:
     """Datos necesarios para cumplimentar la declaración."""
 
     contratos: list[PeriodoIRPF]
     filas: list[FilaResumenIRPF]
+    limite_gastos: LimiteGastosIRPF | None
     porcentajes_reduccion: list[int]
     desalquilados: list[PeriodoIRPF]
     dias_equivalentes_desalquilado: Decimal
@@ -1042,6 +1057,24 @@ def calcular_reduccion_arrendamiento_irpf(
     )
 
 
+def _calcular_limite_gastos(
+    ingresos: int,
+    gastos: int,
+) -> LimiteGastosIRPF:
+    """Determina el importe deducible y el pendiente."""
+
+    limite = max(0, ingresos)
+
+    deducibles = min(gastos, limite)
+
+    return LimiteGastosIRPF(
+        limite=limite,
+        gastos=gastos,
+        deducibles=deducibles,
+        pendientes=gastos - deducibles,
+    )
+
+
 def _preparar_resumen(
     inmueble: Inmueble,
     anio: int,
@@ -1074,6 +1107,7 @@ def _preparar_resumen(
     ]
 
     gastos = [0] * len(arrendados)
+    limite_gastos = None
 
     iva = [
         importe_titular(d.iva_repercutido)
@@ -1130,6 +1164,12 @@ def _preparar_resumen(
             )
         ]
 
+        if categoria_fiscal.codigo == "REPARACIONES":
+            limite_gastos = _calcular_limite_gastos(
+                ingresos=sum(ingresos),
+                gastos=sum(importes),
+            )
+
     filas.append(
         FilaResumenIRPF(
             "Total gastos contabilizados",
@@ -1151,13 +1191,29 @@ def _preparar_resumen(
         )
     )
 
+    # Los gastos contabilizados permanecen inalterados.
+    # El límite solo afecta al cálculo del rendimiento.
+    gastos_deducibles: list[int | None] = list(gastos)
+
+    if limite_gastos is not None and limite_gastos.pendientes:
+
+        if len(arrendados) == 1:
+            gastos_deducibles[0] = (
+                gastos[0] - limite_gastos.pendientes
+            )
+
+        else:
+            # No se presupone cómo distribuye Renta WEB
+            # el límite entre los distintos contratos.
+            gastos_deducibles = [None] * len(arrendados)
+
     rendimientos_netos = [
         ingreso - gasto - cuota
-        if cuota is not None
+        if gasto is not None and cuota is not None
         else None
         for ingreso, gasto, cuota in zip(
             ingresos,
-            gastos,
+            gastos_deducibles,
             amortizaciones,
         )
     ]
@@ -1264,6 +1320,7 @@ def _preparar_resumen(
     return ResumenIRPF(
         contratos=[d.periodo for d in arrendados],
         filas=filas,
+        limite_gastos=limite_gastos,
         porcentajes_reduccion=porcentajes_reduccion,
         desalquilados=desalquilados,
         dias_equivalentes_desalquilado=(

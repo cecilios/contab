@@ -224,6 +224,7 @@ El informe comprende:
 - Datos identificativos, de titularidad y fiscales del inmueble.
 - Cálculo y justificación de la amortización del inmueble.
 - Resumen fiscal por contrato.
+- Límite de deducción de gastos de reparación y conservación.
 - Desglose de gastos por proveedores para el Anexo D.
 - Períodos desalquilados y renta inmobiliaria imputada.
 - Justificación de los repartos de gastos.
@@ -322,6 +323,46 @@ La configuración fiscal no afecta a los demás informes contables.
 
 Los gastos contabilizados con tratamiento `REPERCUTIR` se
 excluyen antes de aplicar la clasificación fiscal.
+
+### Límite de deducción de gastos de reparación y conservación
+
+Cuando existen gastos clasificados en la categoría fiscal
+`REPARACIONES`, el informe presenta un apartado específico
+con el cálculo de su límite de deducción.
+
+El límite se determina a partir de los ingresos íntegros
+anuales del conjunto del inmueble, independientemente del
+número de contratos y, en los inmuebles subdivididos,
+del número de locales.
+
+Todos los importes de este apartado corresponden a la
+titularidad del usuario.
+
+Se muestran:
+
+- Ingresos íntegros.
+- Gastos de reparación y conservación del ejercicio.
+- Límite de deducción.
+- Gastos deducibles en el ejercicio.
+- Gastos pendientes de deducción.
+- Ejercicios en los que podrá deducirse el exceso,
+  cuando exista.
+
+El resumen fiscal, el desglose de proveedores y el detalle
+de apuntes conservan los importes originales de los gastos,
+sin aplicarles el límite de deducción.
+
+En el cálculo del rendimiento neto se tiene en cuenta
+únicamente el importe fiscalmente deducible.
+
+Cuando se supera el límite y existen varios contratos,
+se cuantifica el importe global pendiente de deducción.
+Los rendimientos netos por contrato deberán determinarse
+en Renta WEB.
+
+La obtención del informe no modifica los apuntes contables
+ni registra los gastos pendientes de deducción.
+
 
 ### Desglose de gastos por proveedores (Anexo D)
 

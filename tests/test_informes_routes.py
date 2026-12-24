@@ -475,6 +475,7 @@ GAS_TRIBUTOS = GASTO | 07 | Tributos y tasas
 GAS_SERVICIOS = GASTO | 05 | Servicios
 GAS_INVERSIONES = GASTO | 08 | Inversiones
 GAS_SERVICIOS_PERSONALES = GASTO | 09 | Servicios personales
+GAS_REPARACIONES = GASTO | 10 | Reparaciones
 
 [subcategorias_contables]
 ING_INGRESOS.ALQUILERES = 01 | Alquileres
@@ -488,6 +489,7 @@ TRIBUTOS = Tributos y tasas | DEDUCIR | GAS_TRIBUTOS
 MEJORAS = Inversiones y mejoras | AMORTIZAR | GAS_INVERSIONES
 REVISION = Gastos pendientes de revisión | REVISAR | GAS_SERVICIOS
 SERVICIOS_PERSONALES = Servicios personales de terceros | DEDUCIR | GAS_SERVICIOS_PERSONALES
+REPARACIONES = Reparación y conservación | DEDUCIR | GAS_REPARACIONES
 """.strip(),
         encoding="utf-8",
     )
@@ -5739,5 +5741,109 @@ def test_irpf_muestra_proveedores_por_contrato(
     ]
 
     assert "Detalle del resto de gastos" not in apartado
+
+
+@pytest.mark.parametrize(
+    "reparaciones",
+    [0, 1500000],
+)
+def test_irpf_muestra_limite_gastos(
+    consulta_irpf,
+    reparaciones,
+):
+    """Presenta el límite únicamente cuando resulta aplicable."""
+
+    client, identificadores = consulta_irpf
+
+    inmueble_id = identificadores["IRPF-PISO"]
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        inmueble.porcentaje_titular = 5000
+
+        # El usuario contabiliza una reparación
+        # cuyo importe supera los ingresos anuales.
+        if reparaciones:
+            session.add(
+                ApunteContable(
+                    inmueble=inmueble,
+                    fecha=date(2025, 3, 5),
+                    naturaleza="GASTO",
+                    categoria="GAS_REPARACIONES",
+                    concepto="Reparación extraordinaria",
+                    tercero_nif="NIF-REPARADOR",
+                    base=reparaciones,
+                    iva_importe=0,
+                    retencion_importe=0,
+                    total=reparaciones,
+                    tratamiento="CONTABILIZAR",
+                )
+            )
+
+        session.commit()
+
+    # El usuario consulta el informe anual.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+        },
+    )
+
+    assert response.status_code == 200
+
+    html = response.text
+
+    if not reparaciones:
+        assert 'id="limite-gastos-irpf"' not in html
+        return
+
+    # El informe muestra los importes fiscales
+    # correspondientes al 50 % de titularidad.
+    inicio = html.index('id="limite-gastos-irpf"')
+    fin = html.index("</section>", inicio)
+
+    filas = _extraer_filas_detalle(
+        html[inicio:fin]
+    )
+
+    assert [
+        "Ingresos íntegros",
+        "6.000,00",
+    ] in filas
+
+    assert [
+        "Gastos de reparación y conservación del ejercicio",
+        "7.500,00",
+    ] in filas
+
+    assert [
+        "Límite de deducción",
+        "6.000,00",
+    ] in filas
+
+    assert [
+        "Gastos deducibles en el ejercicio",
+        "6.000,00",
+    ] in filas
+
+    assert [
+        "Gastos pendientes de deducción",
+        "1.500,00",
+    ] in filas
+
+    assert [
+        "Ejercicios en los que podrán deducirse",
+        "2026–2029",
+    ] in filas
 
 
