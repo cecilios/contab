@@ -242,6 +242,7 @@ class FilaResumenIRPF:
 
     concepto: str
     importes: list[int | None]
+    codigo_fiscal: str | None = None
 
     @property
     def total(self) -> int | None:
@@ -1195,6 +1196,7 @@ def _preparar_resumen(
             FilaResumenIRPF(
                 categoria_fiscal.nombre,
                 importes,
+                codigo_fiscal=categoria_fiscal.codigo,
             )
         )
 

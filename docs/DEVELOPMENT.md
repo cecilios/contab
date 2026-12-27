@@ -2621,6 +2621,37 @@ that could not be calculated.
 Exporting or editing a spreadsheet must not modify
 persistent accounting or fiscal data.
 
+The XLSX export includes depreciation, the fiscal summary
+by contract and the annual repair expense deduction limit.
+
+`FilaResumenIRPF.codigo_fiscal` preserves the stable fiscal
+category identifier independently of its configured name.
+
+Depreciation amounts calculated by Contab are exported as
+editable full-property amounts for each contract.
+
+Spreadsheet formulas apply the ownership percentage using
+cumulative rounding and link the resulting amounts to
+the fiscal summary.
+
+The summary uses formulas for expense totals, net income,
+rental income reductions and reduced net income.
+
+The annual repair expense deduction limit is calculated
+from the corresponding summary cells.
+
+When the annual limit is exceeded and multiple contracts
+exist, formulas leave individual net income amounts
+undetermined.
+
+Cell references are obtained during worksheet generation,
+avoiding dependencies on fixed row numbers.
+
+Formulas preserve the distinction between unknown amounts
+and calculated zeros.
+
+The workbook is configured for automatic recalculation.
+
 
 #### Remaining implementation
 

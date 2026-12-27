@@ -233,6 +233,35 @@ def _celda_dato_irpf_xlsx(
     )
 
 
+def _fila_resumen_irpf_xlsx(
+    hoja,
+    concepto: str,
+) -> int:
+    """Localiza una fila dentro del resumen fiscal."""
+
+    inicio = next(
+        fila[0].row
+        for fila in hoja.iter_rows(
+            min_col=1,
+            max_col=1,
+        )
+        if fila[0].value == "Resumen IRPF"
+    )
+
+    for fila in hoja.iter_rows(
+        min_row=inicio + 1,
+        min_col=1,
+        max_col=1,
+    ):
+        if fila[0].value == concepto:
+            return fila[0].row
+
+    pytest.fail(
+        f"No se encuentra el concepto {concepto!r} "
+        "en el resumen IRPF."
+    )
+
+
 
 
 @pytest.fixture
@@ -6952,5 +6981,691 @@ def test_irpf_xlsx_exige_inmueble(
     )
 
     assert response.status_code == 400
+
+
+@pytest.mark.parametrize(
+    ("porcentaje", "valor_porcentaje"),
+    [
+        ("70", 0.7),
+        ("0", 0),
+    ],
+)
+def test_irpf_xlsx_resumen_contrato(
+    consulta_registro_amortizacion,
+    porcentaje,
+    valor_porcentaje,
+):
+    """Exporta el resumen con fórmulas y datos editables."""
+
+    client, inmueble_id = consulta_registro_amortizacion
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        contrato_id = inmueble.contratos[0].id
+
+        # El usuario contabiliza un gasto de comunidad.
+        session.add(
+            ApunteContable(
+                inmueble=inmueble,
+                fecha=date(2025, 3, 5),
+                naturaleza="GASTO",
+                categoria="GAS_COMUNIDAD",
+                concepto="Cuota de comunidad",
+                base=100000,
+                iva_importe=0,
+                retencion_importe=0,
+                total=100000,
+                tratamiento="CONTABILIZAR",
+            )
+        )
+
+        session.commit()
+
+    # El usuario exporta el informe aplicando
+    # su porcentaje personalizado.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+            f"reduccion_{contrato_id}": porcentaje,
+            "exportar": "xlsx",
+        },
+    )
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    hoja = libro.active
+
+    # Los datos justificativos de la amortización
+    # corresponden al inmueble completo.
+    base = _celda_dato_irpf_xlsx(
+        hoja,
+        "Base amortizable",
+    )
+
+    assert base.value == 100000
+
+    tasa = _celda_dato_irpf_xlsx(
+        hoja,
+        "Porcentaje de amortización",
+    )
+
+    assert tasa.value == 0.03
+
+    anual = _celda_dato_irpf_xlsx(
+        hoja,
+        "Amortización anual",
+    )
+
+    assert anual.value == (
+        f"=ROUND({base.coordinate}"
+        f"*{tasa.coordinate},2)"
+    )
+
+    # La amortización aplicada es editable y
+    # corresponde al 100 % del inmueble.
+    completa = _celda_dato_irpf_xlsx(
+        hoja,
+        "Amortización total",
+    )
+
+    assert completa.value == 3000
+    assert completa.data_type == "n"
+
+    ajustada = _celda_dato_irpf_xlsx(
+        hoja,
+        "Amortización ajustada a la titularidad",
+    )
+
+    titularidad = _celda_dato_irpf_xlsx(
+        hoja,
+        "Titularidad",
+    )
+
+    referencia_titularidad = (
+        f"${titularidad.column_letter}"
+        f"${titularidad.row}"
+    )
+
+    # Excel calcula la parte correspondiente al titular.
+    assert ajustada.value == (
+        f'=IF(ISNUMBER({completa.coordinate}),'
+        f'ROUND({completa.coordinate}'
+        f'*{referencia_titularidad},2),"")'
+    )
+
+    # Se identifican los datos del contrato.
+    fila_nif = _fila_resumen_irpf_xlsx(
+        hoja,
+        "NIF de los inquilinos",
+    )
+
+    assert hoja.cell(
+        fila_nif,
+        4,
+    ).value == "NIF-IRPF-1"
+
+    fila_inicio = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Inicio del contrato",
+    )
+
+    assert hoja.cell(
+        fila_inicio,
+        4,
+    ).value.date() == date(2025, 1, 1)
+
+    fila_dias = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Días arrendado",
+    )
+
+    assert hoja.cell(
+        fila_dias,
+        4,
+    ).value == 365
+
+    # Se localizan los importes y resultados
+    # correspondientes al contrato.
+    filas = {
+        concepto: _fila_resumen_irpf_xlsx(
+            hoja,
+            concepto,
+        )
+        for concepto in (
+            "Ingresos íntegros",
+            "Comunidad",
+            "Total gastos contabilizados",
+            "Amortización",
+            "Rendimiento neto antes de reducciones",
+            "Porcentaje de reducción (* Revisar)",
+            "Reducción por arrendamiento de vivienda",
+            "Rendimiento neto reducido",
+        )
+    }
+
+    ingresos = hoja.cell(
+        filas["Ingresos íntegros"],
+        4,
+    )
+
+    comunidad = hoja.cell(
+        filas["Comunidad"],
+        4,
+    )
+
+    gastos = hoja.cell(
+        filas["Total gastos contabilizados"],
+        4,
+    )
+
+    amortizacion = hoja.cell(
+        filas["Amortización"],
+        4,
+    )
+
+    neto = hoja.cell(
+        filas["Rendimiento neto antes de reducciones"],
+        4,
+    )
+
+    porcentaje_excel = hoja.cell(
+        filas["Porcentaje de reducción (* Revisar)"],
+        4,
+    )
+
+    reduccion = hoja.cell(
+        filas["Reducción por arrendamiento de vivienda"],
+        4,
+    )
+
+    reducido = hoja.cell(
+        filas["Rendimiento neto reducido"],
+        4,
+    )
+
+    # Los ingresos y gastos incorporan la titularidad.
+    assert ingresos.value == 6000
+    assert comunidad.value == 500
+
+    # Los gastos totales se calculan mediante una fórmula.
+    assert gastos.value == (
+        f"=ROUND(SUM({comunidad.coordinate}"
+        f":{comunidad.coordinate}),2)"
+    )
+
+    # La amortización del resumen está vinculada
+    # al apartado justificativo.
+    assert amortizacion.value == (
+        f'=IF(ISNUMBER({ajustada.coordinate}),'
+        f'{ajustada.coordinate},"")'
+    )
+
+    # El rendimiento neto se recalcula al modificar
+    # cualquiera de sus componentes.
+    assert neto.value == (
+        f'=IF(COUNT({ingresos.coordinate},'
+        f'{gastos.coordinate},'
+        f'{amortizacion.coordinate})=3,'
+        f'ROUND({ingresos.coordinate}'
+        f'-{gastos.coordinate}'
+        f'-{amortizacion.coordinate},2),"")'
+    )
+
+    # El porcentaje elegido es un valor numérico editable.
+    assert porcentaje_excel.value == valor_porcentaje
+    assert porcentaje_excel.data_type == "n"
+    assert "%" in porcentaje_excel.number_format
+
+    # Excel aplica la reducción únicamente
+    # sobre rendimientos positivos.
+    assert reduccion.value == (
+        f'=IF({porcentaje_excel.coordinate}=0,0,'
+        f'IF(ISNUMBER({neto.coordinate}),'
+        f'ROUND(MAX(0,{neto.coordinate})'
+        f'*{porcentaje_excel.coordinate},2),""))'
+    )
+
+    assert reducido.value == (
+        f'=IF(COUNT({neto.coordinate},'
+        f'{reduccion.coordinate})=2,'
+        f'ROUND({neto.coordinate}'
+        f'-{reduccion.coordinate},2),"")'
+    )
+
+    # El total general utiliza la fila calculada
+    # y no un importe fijo.
+    total = hoja.cell(
+        reducido.row,
+        5,
+    )
+
+    assert total.value == (
+        f'=IF(COUNT({reducido.coordinate}'
+        f':{reducido.coordinate})=1,'
+        f'ROUND(SUM({reducido.coordinate}'
+        f':{reducido.coordinate}),2),"")'
+    )
+
+
+@pytest.mark.parametrize(
+    "supera_limite",
+    [False, True],
+)
+def test_irpf_xlsx_resumen_varios_contratos(
+    consulta_registro_amortizacion,
+    supera_limite,
+):
+    """Genera una columna por contrato y un total general."""
+
+    client, inmueble_id = consulta_registro_amortizacion
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        # El primer contrato termina a mitad de año.
+        contrato1 = inmueble.contratos[0]
+
+        contrato1.fecha_fin = date(
+            2025, 6, 30
+        )
+
+        # El usuario formaliza un segundo contrato.
+        contrato2 = _crear_contrato_prueba_irpf(
+            inmueble,
+            date(2025, 7, 1),
+            date(2025, 12, 31),
+            "NIF-SEGUNDO-CONTRATO",
+        )
+
+        session.add(contrato2)
+
+        # Contabiliza los ingresos del segundo contrato.
+        session.add(
+            ApunteContable(
+                inmueble=inmueble,
+                fecha=date(2025, 8, 1),
+                naturaleza="INGRESO",
+                categoria="ING_INGRESOS",
+                subcategoria="ALQUILERES",
+                concepto="Alquiler segundo contrato",
+                base=800000,
+                iva_importe=0,
+                retencion_importe=0,
+                total=800000,
+                tratamiento="CONTABILIZAR",
+            )
+        )
+
+        if supera_limite:
+
+            # Se contabilizan reparaciones que superan
+            # los ingresos anuales del inmueble.
+            for fecha, importe in (
+                (date(2025, 3, 5), 1300000),
+                (date(2025, 9, 5), 900000),
+            ):
+                session.add(
+                    ApunteContable(
+                        inmueble=inmueble,
+                        fecha=fecha,
+                        naturaleza="GASTO",
+                        categoria="GAS_REPARACIONES",
+                        concepto="Reparación",
+                        base=importe,
+                        iva_importe=0,
+                        retencion_importe=0,
+                        total=importe,
+                        tratamiento="CONTABILIZAR",
+                    )
+                )
+
+        session.commit()
+
+        contrato1_id = contrato1.id
+        contrato2_id = contrato2.id
+
+    # El usuario obtiene el informe con porcentajes
+    # diferentes para cada contrato.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+            f"reduccion_{contrato1_id}": "60",
+            f"reduccion_{contrato2_id}": "70",
+            "exportar": "xlsx",
+        },
+    )
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    hoja = libro.active
+
+    completa = _celda_dato_irpf_xlsx(
+        hoja,
+        "Amortización total",
+    )
+
+    # La amortización completa de 3.000 euros
+    # se distribuye entre ambos contratos.
+    assert completa.value == 1487.67
+
+    completa2 = hoja.cell(
+        completa.row,
+        completa.column + 1,
+    )
+
+    assert completa2.value == 1512.33
+
+    total_completo = hoja.cell(
+        completa.row,
+        completa.column + 2,
+    )
+
+    assert total_completo.value == (
+        f'=IF(COUNT({completa.coordinate}'
+        f':{completa2.coordinate})=2,'
+        f'ROUND(SUM({completa.coordinate}'
+        f':{completa2.coordinate}),2),"")'
+    )
+
+    # Los porcentajes de reducción se exportan
+    # independientemente para cada contrato.
+    fila_porcentaje = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Porcentaje de reducción (* Revisar)",
+    )
+
+    assert hoja.cell(
+        fila_porcentaje,
+        4,
+    ).value == 0.6
+
+    assert hoja.cell(
+        fila_porcentaje,
+        5,
+    ).value == 0.7
+
+    assert hoja.cell(
+        fila_porcentaje,
+        6,
+    ).value is None
+
+    fila_ingresos = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Ingresos íntegros",
+    )
+
+    assert hoja.cell(
+        fila_ingresos,
+        4,
+    ).value == 6000
+
+    assert hoja.cell(
+        fila_ingresos,
+        5,
+    ).value == 4000
+
+    fila_neto = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Rendimiento neto antes de reducciones",
+    )
+
+    if supera_limite:
+
+        # No se inventa una distribución del exceso
+        # de gastos entre los dos contratos.
+        pendiente = _celda_dato_irpf_xlsx(
+            hoja,
+            "Gastos pendientes de deducción",
+        )
+
+        referencia_pendiente = (
+            f"${pendiente.column_letter}"
+            f"${pendiente.row}"
+        )
+
+        for columna in (4, 5):
+            celda = hoja.cell(
+                fila_neto,
+                columna,
+            )
+
+            assert celda.data_type == "f"
+
+            assert (
+                f'{referencia_pendiente}>0,"",'
+                in celda.value
+            )
+
+    else:
+
+        # Sin gastos pendientes, se mantienen
+        # las fórmulas de rendimiento por contrato.
+        for columna in (4, 5):
+            assert hoja.cell(
+                fila_neto,
+                columna,
+            ).data_type == "f"
+
+
+def test_irpf_xlsx_limite_gastos(
+    consulta_registro_amortizacion,
+):
+    """Calcula el límite de gastos mediante fórmulas."""
+
+    client, inmueble_id = consulta_registro_amortizacion
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+
+        # El usuario contabiliza una reparación
+        # que supera sus ingresos anuales.
+        session.add(
+            ApunteContable(
+                inmueble_id=inmueble_id,
+                fecha=date(2025, 3, 5),
+                naturaleza="GASTO",
+                categoria="GAS_REPARACIONES",
+                concepto="Reparación extraordinaria",
+                base=1500000,
+                iva_importe=0,
+                retencion_importe=0,
+                total=1500000,
+                tratamiento="CONTABILIZAR",
+            )
+        )
+
+        session.commit()
+
+    # El usuario exporta el informe.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+            "exportar": "xlsx",
+        },
+    )
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    hoja = libro.active
+
+    fila_reparaciones = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Reparación y conservación",
+    )
+
+    # Se conserva el gasto completo correspondiente
+    # a la titularidad, sin aplicar todavía el límite.
+    reparaciones = hoja.cell(
+        fila_reparaciones,
+        4,
+    )
+
+    assert reparaciones.value == 7500
+
+    limite = _celda_dato_irpf_xlsx(
+        hoja,
+        "Límite de deducción",
+    )
+
+    gastos = _celda_dato_irpf_xlsx(
+        hoja,
+        "Gastos de reparación y conservación del ejercicio",
+    )
+
+    deducibles = _celda_dato_irpf_xlsx(
+        hoja,
+        "Gastos deducibles en el ejercicio",
+    )
+
+    pendientes = _celda_dato_irpf_xlsx(
+        hoja,
+        "Gastos pendientes de deducción",
+    )
+
+    # Tanto el límite como el gasto sujeto a él
+    # dependen de las celdas del resumen.
+    assert limite.data_type == "f"
+    assert gastos.data_type == "f"
+
+    assert deducibles.value == (
+        f"=MIN({gastos.coordinate},"
+        f"{limite.coordinate})"
+    )
+
+    assert pendientes.value == (
+        f"=ROUND({gastos.coordinate}"
+        f"-{deducibles.coordinate},2)"
+    )
+
+    fila_neto = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Rendimiento neto antes de reducciones",
+    )
+
+    neto = hoja.cell(
+        fila_neto,
+        4,
+    )
+
+    referencia_pendientes = (
+        f"${pendientes.column_letter}"
+        f"${pendientes.row}"
+    )
+
+    # El rendimiento neto recupera la parte de los
+    # gastos contabilizados que no resulta deducible.
+    assert neto.data_type == "f"
+
+    assert (
+        f"+{referencia_pendientes}"
+        in neto.value
+    )
+
+
+def test_irpf_xlsx_resumen_amortizacion_desconocida(
+    consulta_irpf,
+):
+    """No convierte una amortización desconocida en cero."""
+
+    client, identificadores = consulta_irpf
+
+    # El usuario exporta un inmueble cuyos datos
+    # no permiten calcular todavía la amortización.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": identificadores["IRPF-GARAJE"],
+            "exportar": "xlsx",
+        },
+    )
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    hoja = libro.active
+
+    completa = _celda_dato_irpf_xlsx(
+        hoja,
+        "Amortización total",
+    )
+
+    assert completa.value is None
+
+    fila_amortizacion = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Amortización",
+    )
+
+    amortizacion = hoja.cell(
+        fila_amortizacion,
+        4,
+    )
+
+    # La fórmula distingue los importes desconocidos
+    # de los importes numéricos iguales a cero.
+    assert amortizacion.data_type == "f"
+    assert "ISNUMBER(" in amortizacion.value
+    assert ',"")' in amortizacion.value
+
+    fila_neto = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Rendimiento neto antes de reducciones",
+    )
+
+    neto = hoja.cell(
+        fila_neto,
+        4,
+    )
+
+    assert neto.data_type == "f"
+    assert "COUNT(" in neto.value
+    assert ',"")' in neto.value
+
+    # Los garajes no tienen reducción de vivienda.
+    assert not any(
+        celda.value == "Porcentaje de reducción (* Revisar)"
+        for fila in hoja.iter_rows()
+        for celda in fila
+    )
 
 

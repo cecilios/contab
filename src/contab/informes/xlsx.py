@@ -10,7 +10,10 @@ from decimal import Decimal
 from io import BytesIO
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import (
+    absolute_coordinate,
+    get_column_letter,
+)
 from openpyxl.worksheet.pagebreak import Break
 from openpyxl.worksheet.worksheet import Worksheet
 
@@ -1228,6 +1231,7 @@ def _escribir_celda_irpf_xlsx(
     negrita: bool = False,
     fondo: str | None = None,
     tamano: int = 11,
+    formula: bool = False,
 ) -> None:
     """Escribe una celda del informe de IRPF."""
 
@@ -1246,7 +1250,7 @@ def _escribir_celda_irpf_xlsx(
 
     celda.value = (
         _texto_excel(valor)
-        if isinstance(valor, str)
+        if isinstance(valor, str) and not formula
         else valor
     )
 
@@ -1303,8 +1307,9 @@ def _escribir_dato_irpf_xlsx(
     ancho_etiqueta: int = 2,
     ancho_valor: int = 1,
     formato: str | None = None,
-) -> None:
-    """Escribe una etiqueta seguida de su valor."""
+    formula: bool = False,
+) -> str:
+    """Escribe una etiqueta y devuelve la referencia del valor."""
 
     columna_valor = (
         columna + ancho_etiqueta
@@ -1328,7 +1333,13 @@ def _escribir_dato_irpf_xlsx(
             columna_valor + ancho_valor - 1
         ),
         formato=formato,
+        formula=formula,
     )
+
+    return hoja.cell(
+        fila,
+        columna_valor,
+    ).coordinate
 
 
 def _escribir_datos_inmueble_irpf_xlsx(
@@ -1336,11 +1347,12 @@ def _escribir_datos_inmueble_irpf_xlsx(
     informe: InformeIRPF,
     fila: int,
     ultima_columna: int,
-) -> int:
+) -> tuple[int, dict[str, str]]:
     """Escribe los datos identificativos y fiscales."""
 
     inmueble = informe.inmueble
     fiscal = informe.datos_fiscales
+    referencias: dict[str, str] = {}
 
     _escribir_titulo_irpf_xlsx(
         hoja,
@@ -1493,43 +1505,53 @@ def _escribir_datos_inmueble_irpf_xlsx(
 
         etiqueta, valor, formato = izquierda
 
-        _escribir_dato_irpf_xlsx(
-            hoja,
-            fila,
-            etiqueta,
-            valor,
-            formato=formato,
+        referencias[etiqueta] = (
+            _escribir_dato_irpf_xlsx(
+                hoja,
+                fila,
+                etiqueta,
+                valor,
+                formato=formato,
+            )
         )
 
         if derecha is not None:
 
             etiqueta, valor, formato = derecha
 
-            _escribir_dato_irpf_xlsx(
-                hoja,
-                fila,
-                etiqueta,
-                valor,
-                columna=4,
-                ancho_etiqueta=3,
-                formato=formato,
+            referencias[etiqueta] = (
+                _escribir_dato_irpf_xlsx(
+                    hoja,
+                    fila,
+                    etiqueta,
+                    valor,
+                    columna=4,
+                    ancho_etiqueta=3,
+                    formato=formato,
+                )
             )
 
         fila += 1
 
-    _escribir_dato_irpf_xlsx(
-        hoja,
-        fila,
-        "Amortización registrada en ejercicios anteriores",
-        _importe_irpf_xlsx(
-            informe.amortizacion_anterior_registrada
-        ),
-        ancho_etiqueta=4,
-        ancho_valor=3,
-        formato=_FORMATO_IMPORTE_IRPF,
+    etiqueta = (
+        "Amortización registrada en ejercicios anteriores"
     )
 
-    return fila + 1
+    referencias[etiqueta] = (
+        _escribir_dato_irpf_xlsx(
+            hoja,
+            fila,
+            etiqueta,
+            _importe_irpf_xlsx(
+                informe.amortizacion_anterior_registrada
+            ),
+            ancho_etiqueta=4,
+            ancho_valor=3,
+            formato=_FORMATO_IMPORTE_IRPF,
+        )
+    )
+
+    return fila + 1, referencias
 
 
 def _escribir_unidades_irpf_xlsx(
@@ -1615,6 +1637,938 @@ def _escribir_unidades_irpf_xlsx(
     return fila
 
 
+def _escribir_formula_importe_irpf_xlsx(
+    hoja: Worksheet,
+    fila: int,
+    columna: int,
+    formula: str,
+) -> None:
+    """Escribe una fórmula con formato monetario."""
+
+    _escribir_celda_irpf_xlsx(
+        hoja,
+        fila,
+        columna,
+        formula,
+        formato=_FORMATO_IMPORTE_IRPF,
+        formula=True,
+    )
+
+
+def _escribir_total_contratos_irpf_xlsx(
+    hoja: Worksheet,
+    fila: int,
+    numero_contratos: int,
+) -> None:
+    """Totaliza una fila sin convertir datos desconocidos en ceros."""
+
+    if not numero_contratos:
+        return
+
+    primera = f"D{fila}"
+
+    ultima = (
+        f"{get_column_letter(3 + numero_contratos)}"
+        f"{fila}"
+    )
+
+    rango = f"{primera}:{ultima}"
+
+    formula = (
+        f'=IF(COUNT({rango})={numero_contratos},'
+        f'ROUND(SUM({rango}),2),"")'
+    )
+
+    _escribir_formula_importe_irpf_xlsx(
+        hoja,
+        fila,
+        4 + numero_contratos,
+        formula,
+    )
+
+
+def _escribir_fila_contratos_irpf_xlsx(
+    hoja: Worksheet,
+    fila: int,
+    concepto: str,
+    valores: Sequence[
+        str | int | float | date | None
+    ],
+    *,
+    formato: str | None = None,
+    totalizar: bool = False,
+) -> None:
+    """Escribe un concepto y sus valores por contrato."""
+
+    _escribir_celda_irpf_xlsx(
+        hoja,
+        fila,
+        1,
+        concepto,
+        hasta_columna=3,
+        negrita=True,
+    )
+
+    for columna, valor in enumerate(
+        valores,
+        start=4,
+    ):
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            columna,
+            valor,
+            formato=formato,
+        )
+
+    if totalizar:
+        _escribir_total_contratos_irpf_xlsx(
+            hoja,
+            fila,
+            len(valores),
+        )
+
+
+def _escribir_amortizacion_irpf_xlsx(
+    hoja: Worksheet,
+    informe: InformeIRPF,
+    fila: int,
+    ultima_columna: int,
+    referencias_datos: dict[str, str],
+) -> tuple[int, list[str]]:
+    """Escribe la amortización y devuelve sus referencias fiscales."""
+
+    amortizacion = informe.amortizacion
+    contratos = informe.resumen.contratos
+
+    titularidad = absolute_coordinate(
+        referencias_datos["Titularidad"]
+    )
+
+    _escribir_titulo_irpf_xlsx(
+        hoja,
+        fila,
+        "Amortización",
+        ultima_columna,
+    )
+
+    fila += 1
+
+    if amortizacion.motivo:
+        texto = (
+            "Pendiente de cálculo — "
+            f"{amortizacion.motivo}"
+        )
+
+    elif amortizacion.base_amortizable is None:
+        texto = "Sin períodos arrendados."
+
+    else:
+        texto = (
+            "Renta WEB: "
+            f"{informe.apartado_amortizacion_renta_web}"
+        )
+
+    _escribir_celda_irpf_xlsx(
+        hoja,
+        fila,
+        1,
+        texto,
+        hasta_columna=ultima_columna,
+    )
+
+    fila += 1
+
+    # Datos justificativos del cálculo.
+    if amortizacion.base_amortizable is not None:
+
+        if (
+            informe.apartado_amortizacion_renta_web
+            == "Amortización del inmueble"
+            and informe.inmueble.porcentaje_titular != 10000
+        ):
+            for etiqueta in (
+                "Importe de adquisición",
+                "Gastos de adquisición",
+            ):
+                referencia = referencias_datos[etiqueta]
+
+                _escribir_dato_irpf_xlsx(
+                    hoja,
+                    fila,
+                    f"{etiqueta} (titularidad)",
+                    (
+                        f'=IF(ISNUMBER({referencia}),'
+                        f'ROUND({referencia}'
+                        f'*{titularidad},2),"")'
+                    ),
+                    ancho_etiqueta=3,
+                    formato=_FORMATO_IMPORTE_IRPF,
+                    formula=True,
+                )
+
+                fila += 1
+
+        if amortizacion.porcentaje_construccion is not None:
+
+            _escribir_dato_irpf_xlsx(
+                hoja,
+                fila,
+                "Porcentaje de construcción",
+                _porcentaje_irpf_xlsx(
+                    amortizacion.porcentaje_construccion
+                ),
+                ancho_etiqueta=3,
+                formato=_FORMATO_PORCENTAJE_IRPF,
+            )
+
+            fila += 1
+
+            etiqueta_limite = (
+                "Coste de adquisición de la construcción "
+                "(límite acumulado)"
+            )
+
+        else:
+            etiqueta_limite = "Límite acumulado"
+
+        _escribir_dato_irpf_xlsx(
+            hoja,
+            fila,
+            etiqueta_limite,
+            _importe_irpf_xlsx(
+                amortizacion.limite_acumulado
+            ),
+            ancho_etiqueta=3,
+            formato=_FORMATO_IMPORTE_IRPF,
+        )
+
+        fila += 1
+
+        base = _escribir_dato_irpf_xlsx(
+            hoja,
+            fila,
+            "Base amortizable",
+            _importe_irpf_xlsx(
+                amortizacion.base_amortizable
+            ),
+            ancho_etiqueta=3,
+            formato=_FORMATO_IMPORTE_IRPF,
+        )
+
+        fila += 1
+
+        porcentaje = _escribir_dato_irpf_xlsx(
+            hoja,
+            fila,
+            "Porcentaje de amortización",
+            _porcentaje_irpf_xlsx(
+                amortizacion.porcentaje
+            ),
+            ancho_etiqueta=3,
+            formato=_FORMATO_PORCENTAJE_IRPF,
+        )
+
+        fila += 1
+
+        _escribir_dato_irpf_xlsx(
+            hoja,
+            fila,
+            "Amortización anual",
+            f"=ROUND({base}*{porcentaje},2)",
+            ancho_etiqueta=3,
+            formato=_FORMATO_IMPORTE_IRPF,
+            formula=True,
+        )
+
+        fila += 1
+
+        datos = [
+            (
+                "Amortización por días arrendados",
+                amortizacion.amortizacion_por_dias,
+            ),
+            (
+                "Límite restante según registros",
+                amortizacion.limite_pendiente,
+            ),
+        ]
+
+        if amortizacion.limite_ingresos is not None:
+            datos.append(
+                (
+                    "Límite por ingresos íntegros",
+                    amortizacion.limite_ingresos,
+                )
+            )
+
+        for etiqueta, valor in datos:
+
+            _escribir_dato_irpf_xlsx(
+                hoja,
+                fila,
+                etiqueta,
+                _importe_irpf_xlsx(valor),
+                ancho_etiqueta=3,
+                formato=_FORMATO_IMPORTE_IRPF,
+            )
+
+            fila += 1
+
+    # Si hay varios contratos, se identifican
+    # los importes de amortización de cada uno.
+    if len(contratos) > 1:
+
+        _escribir_fila_contratos_irpf_xlsx(
+            hoja,
+            fila,
+            "Concepto",
+            [p.etiqueta for p in contratos] + ["Total"],
+        )
+
+        hoja.row_dimensions[fila].height = 32
+
+        fila += 1
+
+    if amortizacion.importes is None:
+        importes = [None] * len(contratos)
+
+    elif contratos:
+        importes = [
+            _importe_irpf_xlsx(importe)
+            for importe in amortizacion.importes
+        ]
+
+    else:
+        importes = [0]
+
+    fila_completa = fila
+
+    _escribir_fila_contratos_irpf_xlsx(
+        hoja,
+        fila,
+        "Amortización total",
+        importes,
+        formato=_FORMATO_IMPORTE_IRPF,
+        totalizar=len(contratos) > 1,
+    )
+
+    fila += 1
+
+    fila_ajustada = fila
+
+    _escribir_fila_contratos_irpf_xlsx(
+        hoja,
+        fila,
+        "Amortización ajustada a la titularidad",
+        [None] * len(importes),
+        formato=_FORMATO_IMPORTE_IRPF,
+        totalizar=len(contratos) > 1,
+    )
+
+    referencias = []
+
+    for indice in range(len(importes)):
+
+        columna = 4 + indice
+
+        completa = hoja.cell(
+            fila_completa,
+            columna,
+        ).coordinate
+
+        if indice == 0:
+
+            formula = (
+                f'=IF(ISNUMBER({completa}),'
+                f'ROUND({completa}'
+                f'*{titularidad},2),"")'
+            )
+
+        else:
+
+            # La titularidad se aplica sobre los
+            # importes acumulados para conservar céntimos.
+            primera = absolute_coordinate(
+                hoja.cell(
+                    fila_completa,
+                    4,
+                ).coordinate
+            )
+
+            anterior = hoja.cell(
+                fila_completa,
+                columna - 1,
+            ).coordinate
+
+            rango = f"{primera}:{completa}"
+
+            anteriores = (
+                f"{primera}:{anterior}"
+            )
+
+            formula = (
+                f'=IF(COUNT({rango})={indice + 1},'
+                f'ROUND('
+                f'ROUND(SUM({rango})*{titularidad},2)'
+                f'-ROUND(SUM({anteriores})'
+                f'*{titularidad},2),2),"")'
+            )
+
+        _escribir_formula_importe_irpf_xlsx(
+            hoja,
+            fila_ajustada,
+            columna,
+            formula,
+        )
+
+        if contratos:
+            referencias.append(
+                hoja.cell(
+                    fila_ajustada,
+                    columna,
+                ).coordinate
+            )
+
+    fila += 1
+
+    if amortizacion.base_amortizable is not None:
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            1,
+            (
+                "El límite acumulado se comprueba con las "
+                "amortizaciones registradas en Contab; "
+                "el histórico puede estar incompleto."
+            ),
+            hasta_columna=ultima_columna,
+        )
+
+        fila += 1
+
+    return fila, referencias
+
+
+def _escribir_resumen_irpf_xlsx(
+    hoja: Worksheet,
+    informe: InformeIRPF,
+    fila: int,
+    ultima_columna: int,
+) -> tuple[int, dict[str, int], dict[str, int]]:
+    """Escribe el resumen y conserva las referencias de sus filas."""
+
+    resumen = informe.resumen
+
+    contratos = resumen.contratos
+
+    filas: dict[str, int] = {}
+    categorias: dict[str, int] = {}
+
+    _escribir_titulo_irpf_xlsx(
+        hoja,
+        fila,
+        "Resumen IRPF",
+        ultima_columna,
+    )
+
+    fila += 1
+
+    if not contratos:
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            1,
+            "No hay contratos en el ejercicio.",
+            hasta_columna=ultima_columna,
+        )
+
+        return fila + 1, filas, categorias
+
+    _escribir_celda_irpf_xlsx(
+        hoja,
+        fila,
+        1,
+        "Importes correspondientes a la titularidad.",
+        hasta_columna=ultima_columna,
+    )
+
+    fila += 1
+
+    _escribir_fila_contratos_irpf_xlsx(
+        hoja,
+        fila,
+        "Concepto",
+        [p.etiqueta for p in contratos] + ["Total"],
+    )
+
+    hoja.row_dimensions[fila].height = 32
+
+    fila += 1
+
+    datos_contratos = [
+        (
+            "NIF de los inquilinos",
+            [", ".join(p.nifs) for p in contratos],
+            None,
+        ),
+        (
+            "Inicio del contrato",
+            [p.inicio_contrato for p in contratos],
+            _FORMATO_FECHA_IRPF,
+        ),
+        (
+            "Fin del contrato",
+            [p.fin_contrato for p in contratos],
+            _FORMATO_FECHA_IRPF,
+        ),
+        (
+            "Período en el ejercicio",
+            [
+                f"{p.desde:%d/%m/%Y} – {p.hasta:%d/%m/%Y}"
+                for p in contratos
+            ],
+            None,
+        ),
+        (
+            "Días arrendado",
+            [p.dias for p in contratos],
+            "0",
+        ),
+    ]
+
+    if informe.inmueble.tipo == "T":
+        datos_contratos.append(
+            (
+                "Participación",
+                [
+                    _porcentaje_irpf_xlsx(
+                        p.unidad.participacion
+                    )
+                    for p in contratos
+                ],
+                _FORMATO_PORCENTAJE_IRPF,
+            )
+        )
+
+    for concepto, valores, formato in datos_contratos:
+
+        _escribir_fila_contratos_irpf_xlsx(
+            hoja,
+            fila,
+            concepto,
+            valores,
+            formato=formato,
+        )
+
+        if concepto == "Período en el ejercicio":
+            hoja.row_dimensions[fila].height = 32
+
+        if (
+            concepto == "Días arrendado"
+            and informe.inmueble.tipo != "T"
+        ):
+            ultima = get_column_letter(
+                3 + len(contratos)
+            )
+
+            _escribir_celda_irpf_xlsx(
+                hoja,
+                fila,
+                4 + len(contratos),
+                f"=SUM(D{fila}:{ultima}{fila})",
+                formato="0",
+                formula=True,
+            )
+
+        fila += 1
+
+    # Estas filas recibirán después sus fórmulas.
+    conceptos_calculados = {
+        "Total gastos contabilizados",
+        "Amortización",
+        "Rendimiento neto antes de reducciones",
+        "Reducción por arrendamiento de vivienda",
+        "Rendimiento neto reducido",
+    }
+
+    for dato in resumen.filas:
+
+        concepto = dato.concepto
+
+        if (
+            dato.codigo_fiscal is None
+            and concepto == "Reducción por arrendamiento de vivienda"
+        ):
+            etiqueta = (
+                "Porcentaje de reducción (* Revisar)"
+            )
+
+            filas[etiqueta] = fila
+
+            _escribir_fila_contratos_irpf_xlsx(
+                hoja,
+                fila,
+                etiqueta,
+                [
+                    _porcentaje_irpf_xlsx(valor)
+                    for valor in resumen.porcentajes_reduccion
+                ],
+                formato=_FORMATO_PORCENTAJE_IRPF,
+            )
+
+            fila += 1
+
+        if dato.codigo_fiscal is not None:
+            categorias[dato.codigo_fiscal] = fila
+
+        else:
+            filas[concepto] = fila
+
+        if (
+            dato.codigo_fiscal is None
+            and concepto in conceptos_calculados
+        ):
+            importes = [None] * len(contratos)
+
+        else:
+            importes = [
+                _importe_irpf_xlsx(importe)
+                for importe in dato.importes
+            ]
+
+        _escribir_fila_contratos_irpf_xlsx(
+            hoja,
+            fila,
+            concepto,
+            importes,
+            formato=_FORMATO_IMPORTE_IRPF,
+            totalizar=True,
+        )
+
+        fila += 1
+
+    return fila, filas, categorias
+
+
+def _escribir_limite_gastos_irpf_xlsx(
+    hoja: Worksheet,
+    informe: InformeIRPF,
+    fila: int,
+    ultima_columna: int,
+    filas: dict[str, int],
+    categorias: dict[str, int],
+) -> tuple[int, str | None]:
+    """Escribe las fórmulas del límite anual de deducción."""
+
+    if informe.resumen.limite_gastos is None:
+        return fila, None
+
+    _escribir_titulo_irpf_xlsx(
+        hoja,
+        fila,
+        "Límite de deducción de gastos de reparación y conservación",
+        ultima_columna,
+    )
+
+    fila += 1
+
+    columna_total = (
+        4 + len(informe.resumen.contratos)
+    )
+
+    total_ingresos = hoja.cell(
+        filas["Ingresos íntegros"],
+        columna_total,
+    ).coordinate
+
+    total_reparaciones = hoja.cell(
+        categorias["REPARACIONES"],
+        columna_total,
+    ).coordinate
+
+    ingresos = _escribir_dato_irpf_xlsx(
+        hoja,
+        fila,
+        "Ingresos íntegros",
+        f"={total_ingresos}",
+        ancho_etiqueta=3,
+        formato=_FORMATO_IMPORTE_IRPF,
+        formula=True,
+    )
+
+    fila += 1
+
+    gastos = _escribir_dato_irpf_xlsx(
+        hoja,
+        fila,
+        "Gastos de reparación y conservación del ejercicio",
+        f"={total_reparaciones}",
+        ancho_etiqueta=3,
+        formato=_FORMATO_IMPORTE_IRPF,
+        formula=True,
+    )
+
+    fila += 1
+
+    limite = _escribir_dato_irpf_xlsx(
+        hoja,
+        fila,
+        "Límite de deducción",
+        f"=MAX(0,{ingresos})",
+        ancho_etiqueta=3,
+        formato=_FORMATO_IMPORTE_IRPF,
+        formula=True,
+    )
+
+    fila += 1
+
+    deducibles = _escribir_dato_irpf_xlsx(
+        hoja,
+        fila,
+        "Gastos deducibles en el ejercicio",
+        f"=MIN({gastos},{limite})",
+        ancho_etiqueta=3,
+        formato=_FORMATO_IMPORTE_IRPF,
+        formula=True,
+    )
+
+    fila += 1
+
+    pendientes = _escribir_dato_irpf_xlsx(
+        hoja,
+        fila,
+        "Gastos pendientes de deducción",
+        f"=ROUND({gastos}-{deducibles},2)",
+        ancho_etiqueta=3,
+        formato=_FORMATO_IMPORTE_IRPF,
+        formula=True,
+    )
+
+    fila += 1
+
+    _escribir_dato_irpf_xlsx(
+        hoja,
+        fila,
+        "Ejercicios en los que podrán deducirse",
+        (
+            f'=IF({pendientes}>0,'
+            f'"{informe.anio + 1}–{informe.anio + 4}",'
+            f'"")'
+        ),
+        ancho_etiqueta=3,
+        formula=True,
+    )
+
+    fila += 1
+
+    if len(informe.resumen.contratos) > 1:
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            1,
+            (
+                "Si se supera el límite, el rendimiento neto "
+                "por contrato deberá determinarse en Renta WEB."
+            ),
+            hasta_columna=ultima_columna,
+        )
+
+        fila += 1
+
+    return fila, absolute_coordinate(pendientes)
+
+
+def _completar_formulas_resumen_irpf_xlsx(
+    hoja: Worksheet,
+    informe: InformeIRPF,
+    filas: dict[str, int],
+    categorias: dict[str, int],
+    amortizaciones: list[str],
+    pendientes: str | None,
+) -> None:
+    """Completa las fórmulas fiscales del resumen."""
+
+    contratos = informe.resumen.contratos
+
+    if not contratos:
+        return
+
+    numero_contratos = len(contratos)
+
+    fila_gastos = filas[
+        "Total gastos contabilizados"
+    ]
+
+    fila_amortizacion = filas[
+        "Amortización"
+    ]
+
+    fila_neto = filas[
+        "Rendimiento neto antes de reducciones"
+    ]
+
+    fila_reducido = filas[
+        "Rendimiento neto reducido"
+    ]
+
+    fila_reduccion = filas.get(
+        "Reducción por arrendamiento de vivienda"
+    )
+
+    fila_porcentaje = filas.get(
+        "Porcentaje de reducción (* Revisar)"
+    )
+
+    for indice in range(numero_contratos):
+
+        columna = 4 + indice
+        letra = get_column_letter(columna)
+
+        # Total de los gastos contabilizados.
+        if categorias:
+
+            primera = (
+                f"{letra}{min(categorias.values())}"
+            )
+
+            ultima = (
+                f"{letra}{max(categorias.values())}"
+            )
+
+            _escribir_formula_importe_irpf_xlsx(
+                hoja,
+                fila_gastos,
+                columna,
+                f"=ROUND(SUM({primera}:{ultima}),2)",
+            )
+
+        else:
+
+            _escribir_celda_irpf_xlsx(
+                hoja,
+                fila_gastos,
+                columna,
+                0,
+                formato=_FORMATO_IMPORTE_IRPF,
+            )
+
+        # La amortización del resumen se obtiene
+        # de su correspondiente apartado.
+        referencia = amortizaciones[indice]
+
+        _escribir_formula_importe_irpf_xlsx(
+            hoja,
+            fila_amortizacion,
+            columna,
+            (
+                f'=IF(ISNUMBER({referencia}),'
+                f'{referencia},"")'
+            ),
+        )
+
+        ingresos = (
+            f"{letra}{filas['Ingresos íntegros']}"
+        )
+
+        gastos = f"{letra}{fila_gastos}"
+
+        amortizacion = (
+            f"{letra}{fila_amortizacion}"
+        )
+
+        operandos = (
+            f"{ingresos},{gastos},{amortizacion}"
+        )
+
+        expresion = (
+            f"{ingresos}-{gastos}-{amortizacion}"
+        )
+
+        numero_operandos = 3
+
+        if pendientes is not None and numero_contratos == 1:
+
+            # Se excluye del gasto deducible la parte
+            # que excede el límite anual.
+            expresion += f"+{pendientes}"
+
+            operandos += f",{pendientes}"
+
+            numero_operandos += 1
+
+        formula_neto = (
+            f'=IF(COUNT({operandos})={numero_operandos},'
+            f'ROUND({expresion},2),"")'
+        )
+
+        if pendientes is not None and numero_contratos > 1:
+
+            # El importe deducible global es conocido,
+            # pero no su distribución entre contratos.
+            formula_neto = (
+                f'=IF({pendientes}>0,"",'
+                f'{formula_neto[1:]})'
+            )
+
+        _escribir_formula_importe_irpf_xlsx(
+            hoja,
+            fila_neto,
+            columna,
+            formula_neto,
+        )
+
+        neto = f"{letra}{fila_neto}"
+
+        # Reducción por arrendamiento de vivienda.
+        if (
+            fila_reduccion is not None
+            and fila_porcentaje is not None
+        ):
+            porcentaje = (
+                f"{letra}{fila_porcentaje}"
+            )
+
+            reduccion = (
+                f"{letra}{fila_reduccion}"
+            )
+
+            formula_reduccion = (
+                f'=IF({porcentaje}=0,0,'
+                f'IF(ISNUMBER({neto}),'
+                f'ROUND(MAX(0,{neto})'
+                f'*{porcentaje},2),""))'
+            )
+
+            _escribir_formula_importe_irpf_xlsx(
+                hoja,
+                fila_reduccion,
+                columna,
+                formula_reduccion,
+            )
+
+            formula_reducido = (
+                f'=IF(COUNT({neto},{reduccion})=2,'
+                f'ROUND({neto}-{reduccion},2),"")'
+            )
+
+        else:
+
+            formula_reducido = (
+                f'=IF(ISNUMBER({neto}),{neto},"")'
+            )
+
+        _escribir_formula_importe_irpf_xlsx(
+            hoja,
+            fila_reducido,
+            columna,
+            formula_reducido,
+        )
+
+
 def generar_xlsx_irpf(
     informe: InformeIRPF,
 ) -> bytes:
@@ -1688,11 +2642,13 @@ def generar_xlsx_irpf(
     fila = 4
 
     # Datos identificativos y fiscales.
-    fila = _escribir_datos_inmueble_irpf_xlsx(
-        hoja,
-        informe,
-        fila,
-        ultima_columna,
+    fila, referencias_datos = (
+        _escribir_datos_inmueble_irpf_xlsx(
+            hoja,
+            informe,
+            fila,
+            ultima_columna,
+        )
     )
 
     # Locales pertenecientes al inmueble subdividido.
@@ -1702,6 +2658,54 @@ def generar_xlsx_irpf(
         fila + 1,
         ultima_columna,
     )
+
+    # Amortización.
+    fila, amortizaciones = (
+        _escribir_amortizacion_irpf_xlsx(
+            hoja,
+            informe,
+            fila + 1,
+            ultima_columna,
+            referencias_datos,
+        )
+    )
+
+    # Resumen fiscal por contrato.
+    fila, filas, categorias = (
+        _escribir_resumen_irpf_xlsx(
+            hoja,
+            informe,
+            fila + 1,
+            ultima_columna,
+        )
+    )
+
+    # Límite de deducción.
+    fila, pendientes = (
+        _escribir_limite_gastos_irpf_xlsx(
+            hoja,
+            informe,
+            fila + 1,
+            ultima_columna,
+            filas,
+            categorias,
+        )
+    )
+
+    # Completar las fórmulas cuando ya conocemos
+    # todas las referencias necesarias.
+    _completar_formulas_resumen_irpf_xlsx(
+        hoja,
+        informe,
+        filas,
+        categorias,
+        amortizaciones,
+        pendientes,
+    )
+
+    # Recalcular las fórmulas al abrir el libro.
+    libro.calculation.calcMode = "auto"
+    libro.calculation.fullCalcOnLoad = True
 
     # Configuración de impresión.
     hoja.sheet_properties.pageSetUpPr.fitToPage = True
