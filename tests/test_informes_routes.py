@@ -178,6 +178,63 @@ def _extraer_enlace_exportacion_detalle(
     return None
 
 
+def _extraer_enlace_exportacion_irpf(
+    html: str,
+) -> str | None:
+    """Obtiene el enlace de exportación del informe IRPF."""
+
+    for enlace in re.findall(
+        r'<a\b[^>]*\bhref="([^"]+)"[^>]*>',
+        html,
+    ):
+        enlace = unescape(enlace)
+        partes = urlsplit(enlace)
+
+        if partes.path != "/informes/irpf":
+            continue
+
+        parametros = parse_qs(partes.query)
+
+        if parametros.get("exportar") == ["xlsx"]:
+            return enlace
+
+    return None
+
+
+def _celda_dato_irpf_xlsx(
+    hoja,
+    etiqueta: str,
+):
+    """Localiza la celda que contiene el valor de un dato."""
+
+    coincidencias = [
+        celda
+        for fila in hoja.iter_rows()
+        for celda in fila
+        if celda.value == etiqueta
+    ]
+
+    assert len(coincidencias) == 1
+
+    celda = coincidencias[0]
+
+    columna = celda.column
+
+    # Si la etiqueta ocupa varias columnas combinadas,
+    # el valor se encuentra después de ellas.
+    for rango in hoja.merged_cells.ranges:
+        if celda.coordinate in rango:
+            columna = rango.max_col
+            break
+
+    return hoja.cell(
+        celda.row,
+        columna + 1,
+    )
+
+
+
+
 @pytest.fixture
 def consulta_detalle_chf(monkeypatch):
     """Prepara una contabilidad para las pruebas de conversión."""
@@ -6563,5 +6620,337 @@ def test_irpf_registro_amortizacion_conserva_reduccion(
         "70 %",
         "—",
     ] in _extraer_filas_detalle(response.text)
+
+
+def test_irpf_xlsx_pantalla_inicial(
+    consulta_irpf,
+):
+    """Solo ofrece exportar cuando se ha obtenido un informe."""
+
+    client, _ = consulta_irpf
+
+    # El usuario accede al informe de IRPF
+    # sin seleccionar todavía un inmueble.
+    response = client.get("/informes/irpf")
+
+    assert response.status_code == 200
+
+    assert "Exportar a Excel" not in response.text
+
+    assert (
+        _extraer_enlace_exportacion_irpf(
+            response.text
+        ) is None
+    )
+
+
+def test_irpf_xlsx_exporta_inmueble(
+    consulta_registro_amortizacion,
+):
+    """Exporta el informe consultado en una única hoja."""
+
+    client, inmueble_id = consulta_registro_amortizacion
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        contrato_id = inmueble.contratos[0].id
+
+    campo = f"reduccion_{contrato_id}"
+
+    # El usuario consulta el informe aplicando
+    # un porcentaje de reducción personalizado.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+            campo: "70",
+        },
+    )
+
+    assert response.status_code == 200
+
+    assert "Exportar a Excel" in response.text
+
+    enlace = _extraer_enlace_exportacion_irpf(
+        response.text
+    )
+
+    assert enlace is not None
+
+    # La exportación conserva todos los parámetros
+    # utilizados para obtener el informe.
+    partes = urlsplit(enlace)
+
+    assert partes.path == "/informes/irpf"
+
+    assert parse_qs(partes.query) == {
+        "anio": ["2025"],
+        "inmueble_id": [str(inmueble_id)],
+        campo: ["70"],
+        "exportar": ["xlsx"],
+    }
+
+    # El usuario pulsa Exportar a Excel.
+    response = client.get(enlace)
+
+    assert response.status_code == 200
+
+    assert response.mimetype == (
+        "application/vnd.openxmlformats-officedocument."
+        "spreadsheetml.sheet"
+    )
+
+    disposicion = response.headers[
+        "Content-Disposition"
+    ]
+
+    assert "attachment" in disposicion
+
+    assert (
+        "irpf_2025_IRPF-PISO.xlsx"
+        in disposicion
+    )
+
+    # El usuario abre el archivo descargado.
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    assert libro.sheetnames == [
+        "IRPF-PISO",
+    ]
+
+    hoja = libro.active
+
+    assert hoja["A1"].value == (
+        "IRPF. Informe anual — Ejercicio 2025"
+    )
+
+    assert hoja["A2"].value == (
+        "IRPF-PISO — Piso alquilado"
+    )
+
+    # Los datos identificativos corresponden
+    # al inmueble seleccionado.
+    assert "Calle del Piso, 10" in (
+        _celda_dato_irpf_xlsx(
+            hoja,
+            "Dirección",
+        ).value
+    )
+
+    assert _celda_dato_irpf_xlsx(
+        hoja,
+        "Referencia catastral",
+    ).value == "1234567VK4713A0001AB"
+
+    assert _celda_dato_irpf_xlsx(
+        hoja,
+        "Tipo de derecho",
+    ).value == "Plena propiedad"
+
+    assert _celda_dato_irpf_xlsx(
+        hoja,
+        "Tipo de adquisición",
+    ).value == "Onerosa"
+
+    # Los porcentajes son valores numéricos de Excel.
+    for etiqueta, esperado in (
+        ("Titularidad", 0.5),
+        ("Porcentaje del derecho", 1),
+    ):
+        celda = _celda_dato_irpf_xlsx(
+            hoja,
+            etiqueta,
+        )
+
+        assert celda.value == esperado
+        assert celda.data_type == "n"
+        assert "%" in celda.number_format
+
+    # Las fechas se exportan como fechas,
+    # no como cadenas de texto.
+    celda = _celda_dato_irpf_xlsx(
+        hoja,
+        "Fecha de adquisición",
+    )
+
+    assert celda.is_date
+    assert celda.value.date() == date(2020, 1, 1)
+
+    # Los importes se expresan en euros y corresponden
+    # al inmueble completo, antes de aplicar la titularidad.
+    for etiqueta, esperado in (
+        ("Importe de adquisición", 120000),
+        ("Gastos de adquisición", 5000),
+        ("Valor catastral", 100000),
+        ("Valor del suelo", 20000),
+        ("Valor de construcción", 80000),
+        (
+            "Amortización registrada en ejercicios anteriores",
+            2500,
+        ),
+    ):
+        celda = _celda_dato_irpf_xlsx(
+            hoja,
+            etiqueta,
+        )
+
+        assert celda.value == esperado
+        assert celda.data_type == "n"
+        assert "0.00" in celda.number_format
+
+    assert _celda_dato_irpf_xlsx(
+        hoja,
+        "Última revisión catastral",
+    ).value == 2018
+
+    # El documento permite realizar ajustes manuales.
+    assert hoja.protection.sheet is False
+
+    # La impresión se ajusta al ancho de una página,
+    # sin limitar el número de páginas en altura.
+    assert hoja.page_setup.fitToWidth == 1
+    assert hoja.page_setup.fitToHeight == 0
+
+    assert hoja.print_area
+
+
+def test_irpf_xlsx_exporta_inmueble_subdividido(
+    consulta_irpf,
+):
+    """Incluye las unidades del inmueble en una única hoja."""
+
+    client, identificadores = consulta_irpf
+
+    # El usuario exporta el informe del inmueble padre.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": identificadores["IRPF-PADRE"],
+            "exportar": "xlsx",
+        },
+    )
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    assert libro.sheetnames == [
+        "IRPF-PADRE",
+    ]
+
+    hoja = libro.active
+
+    assert hoja["A2"].value == (
+        "IRPF-PADRE — Inmueble subdividido"
+    )
+
+    # Se identifican los locales y sus porcentajes
+    # de participación dentro de la misma hoja.
+    for referencia, descripcion, participacion in (
+        ("IRPF-HIJO-1", "Local 1", 0.4),
+        ("IRPF-HIJO-2", "Local 2", 0.6),
+    ):
+        filas = [
+            fila
+            for fila in hoja.iter_rows()
+            if any(
+                celda.value == referencia
+                for celda in fila
+            )
+            and any(
+                celda.value == descripcion
+                for celda in fila
+            )
+        ]
+
+        assert len(filas) == 1
+
+        assert any(
+            celda.value == participacion
+            and celda.data_type == "n"
+            and "%" in celda.number_format
+            for celda in filas[0]
+        )
+
+
+def test_irpf_xlsx_datos_fiscales_desconocidos(
+    consulta_irpf,
+):
+    """Distingue los importes desconocidos de los ceros."""
+
+    client, identificadores = consulta_irpf
+
+    # El usuario exporta el informe de un inmueble
+    # que todavía no tiene datos fiscales del ejercicio.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": identificadores["IRPF-GARAJE"],
+            "exportar": "xlsx",
+        },
+    )
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    hoja = libro.active
+
+    for etiqueta in (
+        "Valor catastral",
+        "Valor del suelo",
+        "Valor de construcción",
+        "Última revisión catastral",
+        "Amortización registrada en ejercicios anteriores",
+    ):
+        assert _celda_dato_irpf_xlsx(
+            hoja,
+            etiqueta,
+        ).value is None
+
+    # Un importe registrado igual a cero sí constituye
+    # un valor numérico conocido.
+    celda = _celda_dato_irpf_xlsx(
+        hoja,
+        "Importe de adquisición",
+    )
+
+    assert celda.value == 0
+    assert celda.data_type == "n"
+
+
+def test_irpf_xlsx_exige_inmueble(
+    consulta_irpf,
+):
+    """No permite exportar sin seleccionar un inmueble."""
+
+    client, _ = consulta_irpf
+
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "exportar": "xlsx",
+        },
+    )
+
+    assert response.status_code == 400
 
 

@@ -5,16 +5,26 @@ import re
 
 from collections.abc import Sequence
 from copy import copy
+from datetime import date
 from decimal import Decimal
 from io import BytesIO
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.pagebreak import Break
+from openpyxl.worksheet.worksheet import Worksheet
 
 from contab.informes.detalle_ingresos_gastos import (
     DetalleIngresosGastos,
 )
+from contab.informes.irpf import InformeIRPF
+
+
+
+
+_FORMATO_IMPORTE_IRPF = "#,##0.00;[Red]-#,##0.00"
+_FORMATO_PORCENTAJE_IRPF = "0.00%"
+_FORMATO_FECHA_IRPF = "DD/MM/YYYY"
 
 
 
@@ -1185,4 +1195,537 @@ def generar_xlsx_detalle_ingresos_gastos(
     libro.save(salida)
 
     return salida.getvalue()
+
+
+def _importe_irpf_xlsx(
+    importe: int | None,
+) -> float | None:
+    """Convierte céntimos a euros."""
+
+    return importe / 100 if importe is not None else None
+
+
+def _porcentaje_irpf_xlsx(
+    porcentaje: int | None,
+) -> float | None:
+    """Convierte un porcentaje al formato numérico de Excel."""
+
+    return (
+        porcentaje / 10000
+        if porcentaje is not None
+        else None
+    )
+
+
+def _escribir_celda_irpf_xlsx(
+    hoja: Worksheet,
+    fila: int,
+    columna: int,
+    valor: str | int | float | date | None,
+    *,
+    hasta_columna: int | None = None,
+    formato: str | None = None,
+    negrita: bool = False,
+    fondo: str | None = None,
+    tamano: int = 11,
+) -> None:
+    """Escribe una celda del informe de IRPF."""
+
+    if (
+        hasta_columna is not None
+        and hasta_columna > columna
+    ):
+        hoja.merge_cells(
+            start_row=fila,
+            start_column=columna,
+            end_row=fila,
+            end_column=hasta_columna,
+        )
+
+    celda = hoja.cell(fila, columna)
+
+    celda.value = (
+        _texto_excel(valor)
+        if isinstance(valor, str)
+        else valor
+    )
+
+    celda.font = Font(
+        name="Liberation Sans",
+        size=tamano,
+        bold=negrita,
+    )
+
+    celda.alignment = Alignment(
+        horizontal=(
+            "right" if formato else "left"
+        ),
+        vertical="center",
+        wrap_text=True,
+    )
+
+    if formato is not None:
+        celda.number_format = formato
+
+    if fondo is not None:
+        celda.fill = PatternFill(
+            "solid",
+            fgColor=fondo,
+        )
+
+
+def _escribir_titulo_irpf_xlsx(
+    hoja: Worksheet,
+    fila: int,
+    titulo: str,
+    ultima_columna: int,
+) -> None:
+    """Escribe la cabecera de una sección."""
+
+    _escribir_celda_irpf_xlsx(
+        hoja,
+        fila,
+        1,
+        titulo,
+        hasta_columna=ultima_columna,
+        negrita=True,
+        fondo="DCDCDC",
+    )
+
+
+def _escribir_dato_irpf_xlsx(
+    hoja: Worksheet,
+    fila: int,
+    etiqueta: str,
+    valor: str | int | float | date | None,
+    *,
+    columna: int = 1,
+    ancho_etiqueta: int = 2,
+    ancho_valor: int = 1,
+    formato: str | None = None,
+) -> None:
+    """Escribe una etiqueta seguida de su valor."""
+
+    columna_valor = (
+        columna + ancho_etiqueta
+    )
+
+    _escribir_celda_irpf_xlsx(
+        hoja,
+        fila,
+        columna,
+        etiqueta,
+        hasta_columna=columna_valor - 1,
+        negrita=True,
+    )
+
+    _escribir_celda_irpf_xlsx(
+        hoja,
+        fila,
+        columna_valor,
+        valor,
+        hasta_columna=(
+            columna_valor + ancho_valor - 1
+        ),
+        formato=formato,
+    )
+
+
+def _escribir_datos_inmueble_irpf_xlsx(
+    hoja: Worksheet,
+    informe: InformeIRPF,
+    fila: int,
+    ultima_columna: int,
+) -> int:
+    """Escribe los datos identificativos y fiscales."""
+
+    inmueble = informe.inmueble
+    fiscal = informe.datos_fiscales
+
+    _escribir_titulo_irpf_xlsx(
+        hoja,
+        fila,
+        "Datos del inmueble",
+        ultima_columna,
+    )
+
+    fila += 1
+
+    direccion = (
+        f"{inmueble.direccion}, "
+        f"{inmueble.codigo_postal or ''} "
+        f"{inmueble.poblacion} "
+        f"({inmueble.provincia})"
+    )
+
+    _escribir_dato_irpf_xlsx(
+        hoja,
+        fila,
+        "Dirección",
+        direccion,
+        ancho_valor=5,
+    )
+
+    fila += 1
+
+    tipo_derecho = {
+        "PLENA_PROPIEDAD": "Plena propiedad",
+        "USUFRUCTO": "Usufructo",
+    }.get(inmueble.tipo_derecho)
+
+    # Cada elemento contiene los dos datos
+    # que se presentan en una misma fila.
+    filas_datos = [
+        (
+            (
+                "Referencia catastral",
+                inmueble.ref_catastral or None,
+                None,
+            ),
+            (
+                "Titularidad",
+                _porcentaje_irpf_xlsx(
+                    inmueble.porcentaje_titular
+                ),
+                _FORMATO_PORCENTAJE_IRPF,
+            ),
+        ),
+        (
+            (
+                "Tipo de derecho",
+                tipo_derecho,
+                None,
+            ),
+            (
+                "Porcentaje del derecho",
+                _porcentaje_irpf_xlsx(
+                    inmueble.porcentaje_derecho
+                ),
+                _FORMATO_PORCENTAJE_IRPF,
+            ),
+        ),
+        (
+            (
+                "Fecha de adquisición",
+                inmueble.fecha_adquisicion,
+                _FORMATO_FECHA_IRPF,
+            ),
+            (
+                "Tipo de adquisición",
+                (
+                    inmueble.tipo_adquisicion.capitalize()
+                    if inmueble.tipo_adquisicion
+                    else None
+                ),
+                None,
+            ),
+        ),
+    ]
+
+    if inmueble.fecha_transmision is not None:
+        filas_datos.append(
+            (
+                (
+                    "Fecha de transmisión",
+                    inmueble.fecha_transmision,
+                    _FORMATO_FECHA_IRPF,
+                ),
+                None,
+            )
+        )
+
+    filas_datos.extend([
+        (
+            (
+                "Importe de adquisición",
+                _importe_irpf_xlsx(
+                    inmueble.importe_adquisicion
+                ),
+                _FORMATO_IMPORTE_IRPF,
+            ),
+            (
+                "Gastos de adquisición",
+                _importe_irpf_xlsx(
+                    inmueble.gastos_adquisicion
+                ),
+                _FORMATO_IMPORTE_IRPF,
+            ),
+        ),
+        (
+            (
+                "Valor catastral",
+                _importe_irpf_xlsx(
+                    fiscal.valor_catastral
+                    if fiscal else None
+                ),
+                _FORMATO_IMPORTE_IRPF,
+            ),
+            (
+                "Última revisión catastral",
+                (
+                    fiscal.anio_revision_catastral
+                    if fiscal else None
+                ),
+                "0",
+            ),
+        ),
+        (
+            (
+                "Valor del suelo",
+                _importe_irpf_xlsx(
+                    fiscal.valor_suelo
+                    if fiscal else None
+                ),
+                _FORMATO_IMPORTE_IRPF,
+            ),
+            (
+                "Valor de construcción",
+                _importe_irpf_xlsx(
+                    fiscal.valor_construccion
+                    if fiscal else None
+                ),
+                _FORMATO_IMPORTE_IRPF,
+            ),
+        ),
+    ])
+
+    for izquierda, derecha in filas_datos:
+
+        etiqueta, valor, formato = izquierda
+
+        _escribir_dato_irpf_xlsx(
+            hoja,
+            fila,
+            etiqueta,
+            valor,
+            formato=formato,
+        )
+
+        if derecha is not None:
+
+            etiqueta, valor, formato = derecha
+
+            _escribir_dato_irpf_xlsx(
+                hoja,
+                fila,
+                etiqueta,
+                valor,
+                columna=4,
+                ancho_etiqueta=3,
+                formato=formato,
+            )
+
+        fila += 1
+
+    _escribir_dato_irpf_xlsx(
+        hoja,
+        fila,
+        "Amortización registrada en ejercicios anteriores",
+        _importe_irpf_xlsx(
+            informe.amortizacion_anterior_registrada
+        ),
+        ancho_etiqueta=4,
+        ancho_valor=3,
+        formato=_FORMATO_IMPORTE_IRPF,
+    )
+
+    return fila + 1
+
+
+def _escribir_unidades_irpf_xlsx(
+    hoja: Worksheet,
+    informe: InformeIRPF,
+    fila: int,
+    ultima_columna: int,
+) -> int:
+    """Escribe los locales del inmueble subdividido."""
+
+    if informe.inmueble.tipo != "T":
+        return fila
+
+    _escribir_titulo_irpf_xlsx(
+        hoja,
+        fila,
+        "Unidades del inmueble",
+        ultima_columna,
+    )
+
+    fila += 1
+
+    _escribir_celda_irpf_xlsx(
+        hoja,
+        fila,
+        1,
+        "Referencia",
+        hasta_columna=2,
+        negrita=True,
+    )
+
+    _escribir_celda_irpf_xlsx(
+        hoja,
+        fila,
+        3,
+        "Descripción",
+        hasta_columna=6,
+        negrita=True,
+    )
+
+    _escribir_celda_irpf_xlsx(
+        hoja,
+        fila,
+        7,
+        "Participación",
+        negrita=True,
+    )
+
+    fila += 1
+
+    for unidad in sorted(
+        informe.inmueble.locales,
+        key=lambda unidad: unidad.referencia,
+    ):
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            1,
+            unidad.referencia,
+            hasta_columna=2,
+        )
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            3,
+            unidad.descripcion,
+            hasta_columna=6,
+        )
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            7,
+            _porcentaje_irpf_xlsx(
+                unidad.participacion
+            ),
+            formato=_FORMATO_PORCENTAJE_IRPF,
+        )
+
+        fila += 1
+
+    return fila
+
+
+def generar_xlsx_irpf(
+    informe: InformeIRPF,
+) -> bytes:
+    """Exporta el informe anual de IRPF en una única hoja."""
+
+    libro = Workbook()
+    hoja = libro.active
+
+    hoja.title = _nombre_hoja_inmueble(
+        informe.inmueble.referencia,
+        set(),
+    )
+
+    hoja.sheet_view.showGridLines = False
+
+    hoja.sheet_format.defaultRowHeight = 17
+
+    # Cuadrícula común para las distintas secciones.
+    # Se amplía si existen muchos contratos.
+    ultima_columna = max(
+        7,
+        4 + len(informe.resumen.contratos),
+    )
+
+    anchuras = {
+        "A": 13,
+        "B": 22,
+        "C": 36,
+        "D": 14,
+        "E": 14,
+        "F": 14,
+        "G": 16,
+    }
+
+    for columna, anchura in anchuras.items():
+        hoja.column_dimensions[columna].width = anchura
+
+    for columna in range(
+        8,
+        ultima_columna + 1,
+    ):
+        letra = get_column_letter(columna)
+
+        hoja.column_dimensions[letra].width = 16
+
+    # Cabecera del informe.
+    _escribir_celda_irpf_xlsx(
+        hoja,
+        1,
+        1,
+        f"IRPF. Informe anual — Ejercicio {informe.anio}",
+        hasta_columna=ultima_columna,
+        negrita=True,
+        tamano=14,
+    )
+
+    hoja.row_dimensions[1].height = 23
+
+    _escribir_celda_irpf_xlsx(
+        hoja,
+        2,
+        1,
+        (
+            f"{informe.inmueble.referencia}"
+            f" — {informe.inmueble.descripcion}"
+        ),
+        hasta_columna=ultima_columna,
+        negrita=True,
+    )
+
+    fila = 4
+
+    # Datos identificativos y fiscales.
+    fila = _escribir_datos_inmueble_irpf_xlsx(
+        hoja,
+        informe,
+        fila,
+        ultima_columna,
+    )
+
+    # Locales pertenecientes al inmueble subdividido.
+    fila = _escribir_unidades_irpf_xlsx(
+        hoja,
+        informe,
+        fila + 1,
+        ultima_columna,
+    )
+
+    # Configuración de impresión.
+    hoja.sheet_properties.pageSetUpPr.fitToPage = True
+
+    hoja.page_setup.orientation = "landscape"
+    hoja.page_setup.paperSize = hoja.PAPERSIZE_A4
+
+    hoja.page_setup.fitToWidth = 1
+    hoja.page_setup.fitToHeight = 0
+
+    hoja.print_options.horizontalCentered = True
+
+    ultima_letra = get_column_letter(
+        ultima_columna
+    )
+
+    hoja.print_area = (
+        f"A1:{ultima_letra}{hoja.max_row}"
+    )
+
+    salida = BytesIO()
+
+    libro.save(salida)
+
+    return salida.getvalue()
+
 

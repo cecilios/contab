@@ -2561,6 +2561,28 @@ or require database schema changes.
 
 #### XLSX export design
 
+The IRPF report is exported as a single worksheet per
+independent or subdivided property, following the same
+section order as the HTML report.
+
+The existing IRPF route accepts the `exportar=xlsx`
+query parameter, preserving the selected property,
+fiscal year and customized reduction percentages.
+
+`generar_xlsx_irpf()` in `informes/xlsx.py` coordinates
+the export using the prepared `InformeIRPF` object.
+
+Each section is written by a dedicated function that
+returns the next available worksheet row.
+
+The initial implementation includes property identification,
+ownership data, annual fiscal data and child units.
+
+Dates, amounts and percentages are exported as native
+Excel values. Unknown values are represented by empty cells.
+
+The worksheet is editable and configured for printing
+on A4 paper, one page wide, with unlimited vertical pages.
 The HTML report and XLSX export must share the same
 prepared report data.
 

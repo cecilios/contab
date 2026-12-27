@@ -59,6 +59,7 @@ from contab.informes.services import (
 from contab.informes.xlsx import (
     generar_xlsx_detalle_ingresos_gastos,
     generar_xlsx_ingresos_gastos,
+    generar_xlsx_irpf,
     generar_xlsx_resumen_iva,
 )
 from contab.models import (
@@ -652,6 +653,14 @@ def irpf():
 
     registrar_amortizacion = request.method == "POST"
 
+    exportar = request.args.get("exportar") == "xlsx"
+
+    if exportar and not seleccion:
+        return "Debe seleccionar un inmueble.", 400
+
+    if exportar and registrar_amortizacion:
+        return "Solicitud de exportación no válida.", 400
+
     if registrar_amortizacion and (
         request.form.get("accion") != "registrar_amortizacion"
         or not seleccion
@@ -791,6 +800,30 @@ def irpf():
                         **parametros_reduccion,
                     )
                 )
+
+        if exportar:
+
+            contenido = generar_xlsx_irpf(
+                informe
+            )
+
+            referencia = secure_filename(
+                informe.inmueble.referencia
+            ) or str(inmueble_id)
+
+            nombre = (
+                f"irpf_{anio}_{referencia}.xlsx"
+            )
+
+            return send_file(
+                BytesIO(contenido),
+                as_attachment=True,
+                download_name=nombre,
+                mimetype=(
+                    "application/vnd.openxmlformats-officedocument."
+                    "spreadsheetml.sheet"
+                ),
+            )
 
         return render_template(
             "informes/irpf.html",

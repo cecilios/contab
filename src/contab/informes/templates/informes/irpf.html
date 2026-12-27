@@ -464,6 +464,13 @@
             </h2>
 
             <p class="enlaces-acciones no-imprimir">
+                <a href="{{ url_for(
+                    'informes.irpf',
+                    inmueble_id=inmueble.id,
+                    anio=anio,
+                    exportar='xlsx',
+                    **parametros_reduccion
+                ) }}">Exportar a Excel</a>
                 <a href="#amortizacion-irpf">Amortización</a>
                 <a href="#resumen-irpf">Resumen IRPF</a>
                 <a href="#repartos-irpf">Repartos</a>
