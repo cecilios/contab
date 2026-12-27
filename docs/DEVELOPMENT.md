@@ -2652,6 +2652,34 @@ and calculated zeros.
 
 The workbook is configured for automatic recalculation.
 
+The XLSX export also includes vacant periods and
+imputed real-estate income.
+
+Vacant days are calculated from editable date cells.
+For subdivided properties, equivalent vacant days
+are weighted using the participation percentages
+referenced from the property header.
+
+Imputed income is calculated using the cadastral value,
+equivalent vacant days, ownership percentage and
+editable fiscal imputation percentage.
+
+Contab determines the initial fiscal imputation
+percentage. Excel does not reproduce the fiscal rules
+for determining that percentage.
+
+Missing fiscal data must not be interpreted as zero.
+
+Cell alignment follows the visual structure of each
+section rather than the cell data type:
+
+- Property identification and fiscal data: left-aligned values.
+- Fiscal summaries and contract columns: right-aligned values
+  and corresponding column headings.
+- Descriptive labels and texts: left-aligned.
+
+The shared cell-writing helpers support explicit alignment.
+
 
 #### Remaining implementation
 

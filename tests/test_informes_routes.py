@@ -6853,6 +6853,29 @@ def test_irpf_xlsx_exporta_inmueble(
 
     assert hoja.print_area
 
+    # Todos los datos de identificación y fiscales
+    # se alinean a la izquierda.
+    for etiqueta in (
+        "Dirección",
+        "Referencia catastral",
+        "Tipo de derecho",
+        "Titularidad",
+        "Porcentaje del derecho",
+        "Fecha de adquisición",
+        "Tipo de adquisición",
+        "Importe de adquisición",
+        "Gastos de adquisición",
+        "Valor catastral",
+        "Valor del suelo",
+        "Valor de construcción",
+        "Última revisión catastral",
+        "Amortización registrada en ejercicios anteriores",
+    ):
+        assert _celda_dato_irpf_xlsx(
+            hoja,
+            etiqueta,
+        ).alignment.horizontal == "left"
+
 
 def test_irpf_xlsx_exporta_inmueble_subdividido(
     consulta_irpf,
@@ -7473,6 +7496,36 @@ def test_irpf_xlsx_resumen_varios_contratos(
                 columna,
             ).data_type == "f"
 
+    # Las cabeceras de los contratos se alinean
+    # con sus correspondientes columnas de datos.
+    for fila in hoja.iter_rows():
+        if fila[0].value == "Concepto":
+            for celda in fila[3:6]:
+                assert celda.alignment.horizontal == "right"
+
+    # Los datos del resumen se alinean a la derecha,
+    # independientemente de su tipo.
+    for etiqueta in (
+        "NIF de los inquilinos",
+        "Inicio del contrato",
+        "Fin del contrato",
+        "Período en el ejercicio",
+        "Días arrendado",
+        "Ingresos íntegros",
+        "Amortización",
+        "Rendimiento neto reducido",
+    ):
+        fila = _fila_resumen_irpf_xlsx(
+            hoja,
+            etiqueta,
+        )
+
+        for columna in (4, 5):
+            assert hoja.cell(
+                fila,
+                columna,
+            ).alignment.horizontal == "right"
+
 
 def test_irpf_xlsx_limite_gastos(
     consulta_registro_amortizacion,
@@ -7664,6 +7717,473 @@ def test_irpf_xlsx_resumen_amortizacion_desconocida(
     # Los garajes no tienen reducción de vivienda.
     assert not any(
         celda.value == "Porcentaje de reducción (* Revisar)"
+        for fila in hoja.iter_rows()
+        for celda in fila
+    )
+
+
+@pytest.mark.parametrize(
+    ("anio", "revision", "porcentaje", "dias_anio"),
+    [
+        (2025, 2018, 0.011, 365),
+        (2024, 2000, 0.02, 366),
+    ],
+)
+def test_irpf_xlsx_periodos_desalquilados(
+    consulta_registro_amortizacion,
+    anio,
+    revision,
+    porcentaje,
+    dias_anio,
+):
+    """Calcula los días y la renta imputada mediante fórmulas."""
+
+    client, inmueble_id = consulta_registro_amortizacion
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        # El inmueble permanece desalquilado
+        # durante enero y diciembre.
+        contrato = inmueble.contratos[0]
+
+        contrato.fecha_inicio = date(
+            anio, 2, 1
+        )
+
+        contrato.fecha_inicio_facturacion = (
+            contrato.fecha_inicio
+        )
+
+        contrato.fecha_fin = date(
+            anio, 11, 30
+        )
+
+        fiscal = next(
+            dato
+            for dato in inmueble.datos_fiscales
+            if dato.ejercicio == anio
+        )
+
+        fiscal.anio_revision_catastral = revision
+
+        session.commit()
+
+    # El usuario exporta el informe anual.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": str(anio),
+            "inmueble_id": inmueble_id,
+            "exportar": "xlsx",
+        },
+    )
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    hoja = libro.active
+
+    inicio = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Desalquilado",
+    )
+
+    total_dias = _celda_dato_irpf_xlsx(
+        hoja,
+        "Total días desalquilado",
+    )
+
+    # Se exportan los dos intervalos con fechas
+    # de Excel, no como cadenas de texto.
+    periodos = [
+        fila
+        for fila in hoja.iter_rows(
+            min_row=inicio + 1,
+            max_row=total_dias.row - 1,
+        )
+        if fila[0].is_date
+        and fila[2].is_date
+    ]
+
+    assert len(periodos) == 2
+
+    fechas_esperadas = [
+        (
+            date(anio, 1, 1),
+            date(anio, 1, 31),
+        ),
+        (
+            date(anio, 12, 1),
+            date(anio, 12, 31),
+        ),
+    ]
+
+    for fila, (inicio_esperado, fin_esperado) in zip(
+        periodos,
+        fechas_esperadas,
+    ):
+        desde = fila[0]
+        hasta = fila[2]
+        dias = fila[3]
+
+        assert desde.value.date() == inicio_esperado
+        assert hasta.value.date() == fin_esperado
+
+        # Los días se recalculan si se modifica
+        # alguna de las fechas.
+        assert dias.value == (
+            f'=IF(COUNT({desde.coordinate},'
+            f'{hasta.coordinate})=2,'
+            f'{hasta.coordinate}'
+            f'-{desde.coordinate}+1,"")'
+        )
+
+    primero = periodos[0][3].coordinate
+    ultimo = periodos[-1][3].coordinate
+
+    assert total_dias.value == (
+        f'=IF(COUNT({primero}:{ultimo})=2,'
+        f'SUM({primero}:{ultimo}),"")'
+    )
+
+    # El porcentaje de imputación es editable.
+    tasa = _celda_dato_irpf_xlsx(
+        hoja,
+        "Porcentaje de imputación",
+    )
+
+    assert tasa.value == porcentaje
+    assert tasa.data_type == "n"
+    assert "%" in tasa.number_format
+
+    # La renta imputada depende de los valores
+    # catastrales y de la titularidad de la cabecera.
+    catastral = _celda_dato_irpf_xlsx(
+        hoja,
+        "Valor catastral",
+    )
+
+    titularidad = _celda_dato_irpf_xlsx(
+        hoja,
+        "Titularidad",
+    )
+
+    ref_catastral = (
+        f"${catastral.column_letter}"
+        f"${catastral.row}"
+    )
+
+    ref_titularidad = (
+        f"${titularidad.column_letter}"
+        f"${titularidad.row}"
+    )
+
+    dias = total_dias.coordinate
+    pct = tasa.coordinate
+
+    renta = _celda_dato_irpf_xlsx(
+        hoja,
+        "Renta imputada",
+    )
+
+    assert renta.value == (
+        f'=IF(COUNT({dias},{ref_titularidad})<2,"",'
+        f'IF(OR({dias}=0,{ref_titularidad}=0),0,'
+        f'IF(AND(COUNT({ref_catastral},{pct})=2,'
+        f'{ref_catastral}>0),'
+        f'ROUND({ref_catastral}*{dias}*{pct}'
+        f'*{ref_titularidad}/{dias_anio},2),"")))'
+    )
+
+
+def test_irpf_xlsx_desalquilado_subdividido(
+    consulta_irpf,
+):
+    """Calcula los días equivalentes según la participación."""
+
+    client, identificadores = consulta_irpf
+
+    inmueble_id = identificadores["IRPF-PADRE"]
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        inmueble.porcentaje_titular = 5000
+
+        # El usuario registra los datos fiscales
+        # del inmueble subdividido.
+        inmueble.datos_fiscales.append(
+            DatosFiscalesInmueble(
+                ejercicio=2025,
+                valor_catastral=10000000,
+                valor_suelo=2000000,
+                valor_construccion=8000000,
+                anio_revision_catastral=2018,
+                amortizacion_aplicada=0,
+            )
+        )
+
+        session.commit()
+
+    # El local 1 estuvo alquilado todo el año.
+    # El local 2 estuvo desalquilado durante enero.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+            "exportar": "xlsx",
+        },
+    )
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    hoja = libro.active
+
+    # Se localiza la participación del local 2
+    # en los datos identificativos del inmueble.
+    fila_unidad = next(
+        fila
+        for fila in hoja.iter_rows()
+        if fila[0].value == "IRPF-HIJO-2"
+        and fila[2].value == "Local 2"
+    )
+
+    participacion_original = fila_unidad[6]
+
+    assert participacion_original.value == 0.6
+
+    inicio = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Desalquilado",
+    )
+
+    total = _celda_dato_irpf_xlsx(
+        hoja,
+        "Días equivalentes desalquilado",
+    )
+
+    # Solo aparece el período desalquilado del local 2.
+    periodos = [
+        fila
+        for fila in hoja.iter_rows(
+            min_row=inicio + 1,
+            max_row=total.row - 1,
+        )
+        if fila[2].is_date
+        and fila[3].is_date
+    ]
+
+    assert len(periodos) == 1
+
+    fila = periodos[0]
+
+    assert fila[0].value == "IRPF-HIJO-2"
+
+    desde = fila[2]
+    hasta = fila[3]
+    dias = fila[4]
+    participacion = fila[5]
+
+    assert desde.value.date() == date(
+        2025, 1, 1
+    )
+
+    assert hasta.value.date() == date(
+        2025, 1, 31
+    )
+
+    assert dias.value == (
+        f'=IF(COUNT({desde.coordinate},'
+        f'{hasta.coordinate})=2,'
+        f'{hasta.coordinate}'
+        f'-{desde.coordinate}+1,"")'
+    )
+
+    # La participación no se duplica como valor fijo:
+    # se obtiene de los datos del local.
+    referencia = (
+        f"${participacion_original.column_letter}"
+        f"${participacion_original.row}"
+    )
+
+    assert participacion.value == (
+        f'=IF(ISNUMBER({referencia}),'
+        f'{referencia},"")'
+    )
+
+    assert "%" in participacion.number_format
+
+    # Los días equivalentes se obtienen mediante
+    # la suma de días por porcentaje de participación.
+    rango_dias = (
+        f"{dias.coordinate}:{dias.coordinate}"
+    )
+
+    rango_participaciones = (
+        f"{participacion.coordinate}"
+        f":{participacion.coordinate}"
+    )
+
+    assert total.value == (
+        f'=IF(COUNT({rango_dias},'
+        f'{rango_participaciones})=2,'
+        f'SUMPRODUCT({rango_dias},'
+        f'{rango_participaciones}),"")'
+    )
+
+    tasa = _celda_dato_irpf_xlsx(
+        hoja,
+        "Porcentaje de imputación",
+    )
+
+    assert tasa.value == 0.011
+
+    # La renta utiliza los días ponderados
+    # sin redondearlos previamente.
+    renta = _celda_dato_irpf_xlsx(
+        hoja,
+        "Renta imputada",
+    )
+
+    assert renta.data_type == "f"
+
+    assert (
+        f"*{total.coordinate}"
+        f"*{tasa.coordinate}"
+        in renta.value
+    )
+
+
+def test_irpf_xlsx_renta_imputada_desconocida(
+    consulta_irpf,
+):
+    """Mantiene pendiente la renta cuando faltan datos."""
+
+    client, identificadores = consulta_irpf
+
+    # El usuario exporta un inmueble con días
+    # desalquilados pero sin datos fiscales del ejercicio.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": identificadores["IRPF-GARAJE"],
+            "exportar": "xlsx",
+        },
+    )
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    hoja = libro.active
+
+    tasa = _celda_dato_irpf_xlsx(
+        hoja,
+        "Porcentaje de imputación",
+    )
+
+    assert tasa.value is None
+
+    catastral = _celda_dato_irpf_xlsx(
+        hoja,
+        "Valor catastral",
+    )
+
+    assert catastral.value is None
+
+    renta = _celda_dato_irpf_xlsx(
+        hoja,
+        "Renta imputada",
+    )
+
+    # La fórmula no genera un resultado ficticio,
+    # pero permite completar los datos directamente
+    # en la hoja Excel.
+    assert renta.data_type == "f"
+
+    assert "COUNT(" in renta.value
+    assert ',"")))' in renta.value
+
+    # Se conserva el motivo por el que Contab
+    # no pudo calcular la renta al exportar.
+    assert any(
+        isinstance(celda.value, str)
+        and "Faltan los datos fiscales del ejercicio."
+        in celda.value
+        for fila in hoja.iter_rows()
+        for celda in fila
+    )
+
+
+def test_irpf_xlsx_sin_periodos_desalquilados(
+    consulta_registro_amortizacion,
+):
+    """Presenta una renta imputada igual a cero."""
+
+    client, inmueble_id = consulta_registro_amortizacion
+
+    # El inmueble ha estado alquilado todo el año.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+            "exportar": "xlsx",
+        },
+    )
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    hoja = libro.active
+
+    assert any(
+        celda.value == "Sin períodos desalquilados."
+        for fila in hoja.iter_rows()
+        for celda in fila
+    )
+
+    renta = _celda_dato_irpf_xlsx(
+        hoja,
+        "Renta imputada",
+    )
+
+    # El cero es un resultado conocido,
+    # no una renta pendiente de cálculo.
+    assert renta.value == 0
+    assert renta.data_type == "n"
+
+    assert not any(
+        celda.value == "Porcentaje de imputación"
         for fila in hoja.iter_rows()
         for celda in fila
     )

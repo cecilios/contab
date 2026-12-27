@@ -1232,6 +1232,7 @@ def _escribir_celda_irpf_xlsx(
     fondo: str | None = None,
     tamano: int = 11,
     formula: bool = False,
+    alineacion: str | None = None,
 ) -> None:
     """Escribe una celda del informe de IRPF."""
 
@@ -1262,7 +1263,8 @@ def _escribir_celda_irpf_xlsx(
 
     celda.alignment = Alignment(
         horizontal=(
-            "right" if formato else "left"
+            alineacion
+            or ("right" if formato else "left")
         ),
         vertical="center",
         wrap_text=True,
@@ -1308,6 +1310,7 @@ def _escribir_dato_irpf_xlsx(
     ancho_valor: int = 1,
     formato: str | None = None,
     formula: bool = False,
+    alineacion_valor: str = "right",
 ) -> str:
     """Escribe una etiqueta y devuelve la referencia del valor."""
 
@@ -1334,6 +1337,7 @@ def _escribir_dato_irpf_xlsx(
         ),
         formato=formato,
         formula=formula,
+        alineacion=alineacion_valor,
     )
 
     return hoja.cell(
@@ -1376,6 +1380,7 @@ def _escribir_datos_inmueble_irpf_xlsx(
         "Dirección",
         direccion,
         ancho_valor=5,
+        alineacion_valor="left",
     )
 
     fila += 1
@@ -1512,6 +1517,7 @@ def _escribir_datos_inmueble_irpf_xlsx(
                 etiqueta,
                 valor,
                 formato=formato,
+                alineacion_valor="left",
             )
         )
 
@@ -1528,6 +1534,7 @@ def _escribir_datos_inmueble_irpf_xlsx(
                     columna=4,
                     ancho_etiqueta=3,
                     formato=formato,
+                    alineacion_valor="left",
                 )
             )
 
@@ -1548,6 +1555,7 @@ def _escribir_datos_inmueble_irpf_xlsx(
             ancho_etiqueta=4,
             ancho_valor=3,
             formato=_FORMATO_IMPORTE_IRPF,
+            alineacion_valor="left",
         )
     )
 
@@ -1559,11 +1567,15 @@ def _escribir_unidades_irpf_xlsx(
     informe: InformeIRPF,
     fila: int,
     ultima_columna: int,
-) -> int:
-    """Escribe los locales del inmueble subdividido."""
+) -> tuple[int, dict[str, str]]:
+    """Escribe los locales y conserva las referencias
+    de sus porcentajes de participación.
+    """
+
+    referencias: dict[str, str] = {}
 
     if informe.inmueble.tipo != "T":
-        return fila
+        return fila, referencias
 
     _escribir_titulo_irpf_xlsx(
         hoja,
@@ -1598,6 +1610,7 @@ def _escribir_unidades_irpf_xlsx(
         7,
         "Participación",
         negrita=True,
+        alineacion="right",
     )
 
     fila += 1
@@ -1632,9 +1645,13 @@ def _escribir_unidades_irpf_xlsx(
             formato=_FORMATO_PORCENTAJE_IRPF,
         )
 
+        referencias[unidad.referencia] = (
+            hoja.cell(fila, 7).coordinate
+        )
+
         fila += 1
 
-    return fila
+    return fila, referencias
 
 
 def _escribir_formula_importe_irpf_xlsx(
@@ -1719,6 +1736,7 @@ def _escribir_fila_contratos_irpf_xlsx(
             columna,
             valor,
             formato=formato,
+            alineacion="right",
         )
 
     if totalizar:
@@ -2253,6 +2271,302 @@ def _escribir_resumen_irpf_xlsx(
     return fila, filas, categorias
 
 
+def _escribir_desalquilados_irpf_xlsx(
+    hoja: Worksheet,
+    informe: InformeIRPF,
+    fila: int,
+    ultima_columna: int,
+    referencias_datos: dict[str, str],
+    referencias_unidades: dict[str, str],
+) -> tuple[int, str]:
+    """Escribe los períodos desalquilados y las fórmulas
+    para calcular la renta imputada.
+    """
+
+    resumen = informe.resumen
+    periodos = resumen.desalquilados
+    subdividido = informe.inmueble.tipo == "T"
+
+    _escribir_titulo_irpf_xlsx(
+        hoja,
+        fila,
+        "Desalquilado",
+        ultima_columna,
+    )
+
+    fila += 1
+
+    if not periodos:
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            1,
+            "Sin períodos desalquilados.",
+            hasta_columna=ultima_columna,
+        )
+
+        fila += 1
+
+        referencia_renta = _escribir_dato_irpf_xlsx(
+            hoja,
+            fila,
+            "Renta imputada",
+            _importe_irpf_xlsx(
+                resumen.renta_imputada
+            ),
+            ancho_etiqueta=3,
+            formato=_FORMATO_IMPORTE_IRPF,
+        )
+
+        fila += 1
+
+        if resumen.aviso_renta_imputada:
+            _escribir_celda_irpf_xlsx(
+                hoja,
+                fila,
+                1,
+                f"Al exportar: {resumen.aviso_renta_imputada}",
+                hasta_columna=ultima_columna,
+            )
+
+            fila += 1
+
+        return fila, referencia_renta
+
+    # Cabecera de los intervalos desalquilados.
+    if subdividido:
+        encabezados = [
+            (1, "Local", 2),
+            (3, "Desde", 3),
+            (4, "Hasta", 4),
+            (5, "Días", 5),
+            (6, "Participación", 6),
+        ]
+    else:
+        encabezados = [
+            (1, "Desde", 2),
+            (3, "Hasta", 3),
+            (4, "Días", 4),
+        ]
+
+    for columna, etiqueta, hasta_columna in encabezados:
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            columna,
+            etiqueta,
+            hasta_columna=hasta_columna,
+            negrita=True,
+            alineacion=(
+                "left" if etiqueta == "Local"
+                else "right"
+            ),
+        )
+
+    fila += 1
+
+    primera_fila = fila
+
+    # Intervalos y días desalquilados.
+    for periodo in periodos:
+
+        if subdividido:
+
+            _escribir_celda_irpf_xlsx(
+                hoja,
+                fila,
+                1,
+                periodo.unidad.referencia,
+                hasta_columna=2,
+            )
+
+            columna_desde = 3
+            columna_hasta = 4
+            columna_dias = 5
+
+        else:
+
+            columna_desde = 1
+            columna_hasta = 3
+            columna_dias = 4
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            columna_desde,
+            periodo.desde,
+            hasta_columna=(
+                columna_desde
+                if subdividido else 2
+            ),
+            formato=_FORMATO_FECHA_IRPF,
+        )
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            columna_hasta,
+            periodo.hasta,
+            formato=_FORMATO_FECHA_IRPF,
+        )
+
+        desde = hoja.cell(
+            fila, columna_desde
+        ).coordinate
+
+        hasta = hoja.cell(
+            fila, columna_hasta
+        ).coordinate
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            columna_dias,
+            (
+                f'=IF(COUNT({desde},{hasta})=2,'
+                f'{hasta}-{desde}+1,"")'
+            ),
+            formato="0",
+            formula=True,
+        )
+
+        if subdividido:
+
+            participacion = absolute_coordinate(
+                referencias_unidades[
+                    periodo.unidad.referencia
+                ]
+            )
+
+            _escribir_celda_irpf_xlsx(
+                hoja,
+                fila,
+                6,
+                (
+                    f'=IF(ISNUMBER({participacion}),'
+                    f'{participacion},"")'
+                ),
+                formato=_FORMATO_PORCENTAJE_IRPF,
+                formula=True,
+            )
+
+        fila += 1
+
+    ultima_fila = fila - 1
+    numero_periodos = len(periodos)
+
+    # Total de días reales o equivalentes.
+    if subdividido:
+
+        dias = f"E{primera_fila}:E{ultima_fila}"
+
+        participaciones = (
+            f"F{primera_fila}:F{ultima_fila}"
+        )
+
+        etiqueta = "Días equivalentes desalquilado"
+
+        formula_dias = (
+            f'=IF(COUNT({dias},{participaciones})'
+            f'={numero_periodos * 2},'
+            f'SUMPRODUCT({dias},{participaciones}),"")'
+        )
+
+        formato_dias = "0.####"
+
+    else:
+
+        dias = f"D{primera_fila}:D{ultima_fila}"
+
+        etiqueta = "Total días desalquilado"
+
+        formula_dias = (
+            f'=IF(COUNT({dias})={numero_periodos},'
+            f'SUM({dias}),"")'
+        )
+
+        formato_dias = "0"
+
+    referencia_dias = _escribir_dato_irpf_xlsx(
+        hoja,
+        fila,
+        etiqueta,
+        formula_dias,
+        ancho_etiqueta=3,
+        formato=formato_dias,
+        formula=True,
+    )
+
+    fila += 1
+
+    # El porcentaje fiscal lo determina Contab,
+    # pero puede modificarse en la hoja Excel.
+    referencia_porcentaje = _escribir_dato_irpf_xlsx(
+        hoja,
+        fila,
+        "Porcentaje de imputación",
+        _porcentaje_irpf_xlsx(
+            resumen.porcentaje_imputacion
+        ),
+        ancho_etiqueta=3,
+        formato=_FORMATO_PORCENTAJE_IRPF,
+    )
+
+    fila += 1
+
+    # Datos necesarios para calcular la renta imputada.
+    titularidad = absolute_coordinate(
+        referencias_datos["Titularidad"]
+    )
+
+    catastral = absolute_coordinate(
+        referencias_datos["Valor catastral"]
+    )
+
+    dias_anio = (
+        date(informe.anio, 12, 31)
+        - date(informe.anio, 1, 1)
+    ).days + 1
+
+    formula_renta = (
+        f'=IF(COUNT({referencia_dias},{titularidad})<2,"",'
+        f'IF(OR({referencia_dias}=0,{titularidad}=0),0,'
+        f'IF(AND(COUNT({catastral},{referencia_porcentaje})=2,'
+        f'{catastral}>0),'
+        f'ROUND({catastral}*{referencia_dias}'
+        f'*{referencia_porcentaje}'
+        f'*{titularidad}/{dias_anio},2),"")))'
+    )
+
+    referencia_renta = _escribir_dato_irpf_xlsx(
+        hoja,
+        fila,
+        "Renta imputada",
+        formula_renta,
+        ancho_etiqueta=3,
+        formato=_FORMATO_IMPORTE_IRPF,
+        formula=True,
+    )
+
+    fila += 1
+
+    if resumen.aviso_renta_imputada:
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            1,
+            f"Al exportar: {resumen.aviso_renta_imputada}",
+            hasta_columna=ultima_columna,
+        )
+
+        fila += 1
+
+    return fila, referencia_renta
+
+
 def _escribir_limite_gastos_irpf_xlsx(
     hoja: Worksheet,
     informe: InformeIRPF,
@@ -2652,11 +2966,13 @@ def generar_xlsx_irpf(
     )
 
     # Locales pertenecientes al inmueble subdividido.
-    fila = _escribir_unidades_irpf_xlsx(
-        hoja,
-        informe,
-        fila + 1,
-        ultima_columna,
+    fila, referencias_unidades = (
+        _escribir_unidades_irpf_xlsx(
+            hoja,
+            informe,
+            fila + 1,
+            ultima_columna,
+        )
     )
 
     # Amortización.
@@ -2677,6 +2993,18 @@ def generar_xlsx_irpf(
             informe,
             fila + 1,
             ultima_columna,
+        )
+    )
+
+    # Períodos desalquilados y renta imputada.
+    fila, referencia_renta_imputada = (
+        _escribir_desalquilados_irpf_xlsx(
+            hoja,
+            informe,
+            fila + 1,
+            ultima_columna,
+            referencias_datos,
+            referencias_unidades,
         )
     )
 
