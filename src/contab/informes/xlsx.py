@@ -21,10 +21,14 @@ from textwrap import wrap
 from contab.informes.detalle_ingresos_gastos import (
     DetalleIngresosGastos,
 )
+from contab.informes.gastos_irpf import (
+    GastoComplementarioIRPF,
+)
 from contab.informes.irpf import (
     DesgloseProveedoresIRPF,
     DetallePeriodoIRPF,
     InformeIRPF,
+    IngresoComplementarioIRPF,
 )
 
 
@@ -3883,6 +3887,520 @@ def _escribir_detalle_periodos_irpf_xlsx(
     return fila
 
 
+def _escribir_ingresos_complementarios_irpf_xlsx(
+    hoja: Worksheet,
+    ingresos: list[IngresoComplementarioIRPF],
+    fila: int,
+    mostrar_motivo: bool = False,
+) -> tuple[int, dict[str, str]]:
+    """Escribe una tabla de ingresos complementarios."""
+
+    mostrar_iva = any(
+        ingreso.linea.iva_importe
+        for ingreso in ingresos
+    )
+
+    conceptos = [
+        ("Ingresos", "Ingresos (€)"),
+    ]
+
+    if mostrar_iva:
+        conceptos.append(
+            ("IVA", "IVA (€)")
+        )
+
+    conceptos.append(
+        ("Retenciones", "Retención (€)")
+    )
+
+    columnas_importes = {
+        concepto: columna
+        for columna, (concepto, _) in enumerate(
+            conceptos,
+            start=4,
+        )
+    }
+
+    encabezados = [
+        "Fecha",
+        "Unidad",
+        "Concepto / Tercero",
+        *[etiqueta for _, etiqueta in conceptos],
+    ]
+
+    for columna, etiqueta in enumerate(
+        encabezados,
+        start=1,
+    ):
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            columna,
+            etiqueta,
+            negrita=True,
+            alineacion=(
+                "left" if columna == 3 else "right"
+            ),
+        )
+
+    columna_motivo = len(encabezados) + 1
+
+    if mostrar_motivo:
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            columna_motivo,
+            "Motivo",
+            hasta_columna=7,
+            negrita=True,
+        )
+
+    fila += 1
+
+    primera_fila = fila
+
+    for ingreso in ingresos:
+
+        linea = ingreso.linea
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            1,
+            linea.fecha,
+            formato=_FORMATO_FECHA_IRPF,
+        )
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            2,
+            ingreso.unidad.referencia,
+            alineacion="right",
+        )
+
+        # Incluir el nombre y NIF del tercero
+        # en la misma celda que el concepto.
+        tercero = ingreso.tercero_nombre
+
+        if ingreso.tercero_nif:
+            tercero = (
+                f"{tercero} ({ingreso.tercero_nif})"
+                if tercero
+                else ingreso.tercero_nif
+            )
+
+        concepto = linea.concepto
+
+        if tercero:
+            concepto += f"\n{tercero}"
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            3,
+            concepto,
+        )
+
+        importes = {
+            "Ingresos": linea.importe,
+            "IVA": linea.iva_importe,
+            "Retenciones": linea.retencion_importe,
+        }
+
+        for nombre, columna in columnas_importes.items():
+
+            _escribir_celda_irpf_xlsx(
+                hoja,
+                fila,
+                columna,
+                _importe_irpf_xlsx(
+                    importes[nombre]
+                ),
+                formato=_FORMATO_IMPORTE_IRPF,
+            )
+
+        altura = _altura_texto_irpf_xlsx(
+            concepto,
+            33,
+        )
+
+        if mostrar_motivo:
+
+            _escribir_celda_irpf_xlsx(
+                hoja,
+                fila,
+                columna_motivo,
+                ingreso.motivo,
+                hasta_columna=7,
+            )
+
+            # Sin IVA hay dos columnas disponibles
+            # para mostrar el motivo.
+            anchura = (
+                14 if mostrar_iva else 28
+            )
+
+            altura = max(
+                altura,
+                _altura_texto_irpf_xlsx(
+                    ingreso.motivo or "",
+                    anchura,
+                ),
+            )
+
+        hoja.row_dimensions[fila].height = altura
+
+        fila += 1
+
+    # Totales de los importes contables completos.
+    _escribir_celda_irpf_xlsx(
+        hoja,
+        fila,
+        1,
+        "Total",
+        hasta_columna=3,
+        negrita=True,
+    )
+
+    totales: dict[str, str] = {}
+
+    for concepto, columna in columnas_importes.items():
+
+        letra = get_column_letter(columna)
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            columna,
+            (
+                f"=ROUND(SUM({letra}{primera_fila}:"
+                f"{letra}{fila - 1}),2)"
+            ),
+            formato=_FORMATO_IMPORTE_IRPF,
+            negrita=True,
+            formula=True,
+        )
+
+        totales[concepto] = hoja.cell(
+            fila,
+            columna,
+        ).coordinate
+
+    return fila + 1, totales
+
+
+def _escribir_gastos_complementarios_irpf_xlsx(
+    hoja: Worksheet,
+    gastos: list[GastoComplementarioIRPF],
+    fila: int,
+    subdividido: bool,
+) -> int:
+    """Escribe los gastos no deducidos directamente."""
+
+    columna_categoria = 3 if subdividido else 2
+    columna_concepto = columna_categoria + 1
+
+    columna_importe = 7 if subdividido else 4
+
+    encabezados = [
+        (1, "Fecha", 1, "right"),
+    ]
+
+    if subdividido:
+        encabezados.append(
+            (2, "Unidad", 2, "right")
+        )
+
+    encabezados.extend([
+        (
+            columna_categoria,
+            "Categoría",
+            columna_categoria,
+            "left",
+        ),
+        (
+            columna_concepto,
+            "Concepto",
+            columna_importe - 1,
+            "left",
+        ),
+        (
+            columna_importe,
+            "Importe (€)",
+            columna_importe,
+            "right",
+        ),
+    ])
+
+    for columna, etiqueta, hasta, alineacion in encabezados:
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            columna,
+            etiqueta,
+            hasta_columna=hasta,
+            negrita=True,
+            alineacion=alineacion,
+        )
+
+    fila += 1
+
+    primera_fila = fila
+
+    for gasto in gastos:
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            1,
+            gasto.fecha,
+            formato=_FORMATO_FECHA_IRPF,
+        )
+
+        if subdividido:
+
+            _escribir_celda_irpf_xlsx(
+                hoja,
+                fila,
+                2,
+                gasto.unidad.referencia,
+                alineacion="right",
+            )
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            columna_categoria,
+            gasto.categoria,
+        )
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            columna_concepto,
+            gasto.concepto,
+            hasta_columna=columna_importe - 1,
+        )
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            columna_importe,
+            _importe_irpf_xlsx(gasto.importe),
+            formato=_FORMATO_IMPORTE_IRPF,
+        )
+
+        hoja.row_dimensions[fila].height = max(
+            _altura_texto_irpf_xlsx(
+                gasto.categoria,
+                33 if subdividido else 20,
+            ),
+            _altura_texto_irpf_xlsx(
+                gasto.concepto,
+                39 if subdividido else 33,
+            ),
+        )
+
+        fila += 1
+
+    # Total de los gastos complementarios.
+    letra = get_column_letter(columna_importe)
+
+    _escribir_dato_irpf_xlsx(
+        hoja,
+        fila,
+        "Total",
+        (
+            f"=ROUND(SUM({letra}{primera_fila}:"
+            f"{letra}{fila - 1}),2)"
+        ),
+        ancho_etiqueta=columna_importe - 1,
+        formato=_FORMATO_IMPORTE_IRPF,
+        formula=True,
+    )
+
+    return fila + 1
+
+
+def _escribir_complementarios_irpf_xlsx(
+    hoja: Worksheet,
+    informe: InformeIRPF,
+    fila: int,
+    ultima_columna: int,
+    referencias_datos: dict[str, str],
+) -> int:
+    """Escribe los apartados complementarios del informe."""
+
+    titularidad = absolute_coordinate(
+        referencias_datos["Titularidad"]
+    )
+
+    # Ingresos por alquiler sin contrato asignado.
+    if informe.ingresos_sin_asignar:
+
+        _escribir_titulo_irpf_xlsx(
+            hoja,
+            fila,
+            "Ingresos por alquiler sin asignar",
+            ultima_columna,
+        )
+
+        fila += 1
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            1,
+            (
+                "Ingresos no asociados a un contrato. "
+                "No incluidos en el resumen IRPF."
+            ),
+            hasta_columna=ultima_columna,
+        )
+
+        fila += 1
+
+        fila, _ = (
+            _escribir_ingresos_complementarios_irpf_xlsx(
+                hoja,
+                informe.ingresos_sin_asignar,
+                fila,
+                mostrar_motivo=True,
+            )
+        )
+
+        fila += 1
+
+    # Rentas atribuidas por comunidades de propietarios.
+    if informe.rentas_comunidad:
+
+        _escribir_titulo_irpf_xlsx(
+            hoja,
+            fila,
+            "Rentas atribuidas por comunidades",
+            ultima_columna,
+        )
+
+        fila += 1
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            1,
+            (
+                "Importes contables no incluidos "
+                "en los rendimientos por alquiler."
+            ),
+            hasta_columna=ultima_columna,
+        )
+
+        fila += 1
+
+        fila, totales = (
+            _escribir_ingresos_complementarios_irpf_xlsx(
+                hoja,
+                informe.rentas_comunidad,
+                fila,
+            )
+        )
+
+        fila += 1
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            1,
+            "Importes correspondientes a la titularidad",
+            hasta_columna=ultima_columna,
+            negrita=True,
+        )
+
+        fila += 1
+
+        for etiqueta, concepto in (
+            ("Ingresos atribuidos", "Ingresos"),
+            ("Retenciones atribuidas", "Retenciones"),
+        ):
+
+            referencia = totales[concepto]
+
+            _escribir_dato_irpf_xlsx(
+                hoja,
+                fila,
+                etiqueta,
+                (
+                    f"=ROUND({referencia}"
+                    f"*{titularidad},2)"
+                ),
+                ancho_etiqueta=3,
+                formato=_FORMATO_IMPORTE_IRPF,
+                formula=True,
+            )
+
+            fila += 1
+
+        fila += 1
+
+    # Gastos amortizables y gastos pendientes de revisión.
+    apartados_gastos = [
+        (
+            "Gastos amortizables",
+            (
+                "Importes contables completos, "
+                "no incluidos como gastos deducibles."
+            ),
+            informe.gastos_amortizables,
+        ),
+        (
+            "Gastos pendientes de revisión fiscal",
+            (
+                "Gastos cuyo tratamiento fiscal debe "
+                "determinar el usuario. "
+                "No incluidos en el resumen IRPF."
+            ),
+            informe.gastos_pendientes_revision,
+        ),
+    ]
+
+    for titulo, descripcion, gastos in apartados_gastos:
+
+        if not gastos:
+            continue
+
+        _escribir_titulo_irpf_xlsx(
+            hoja,
+            fila,
+            titulo,
+            ultima_columna,
+        )
+
+        fila += 1
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            1,
+            descripcion,
+            hasta_columna=ultima_columna,
+        )
+
+        fila += 1
+
+        fila = _escribir_gastos_complementarios_irpf_xlsx(
+            hoja,
+            gastos,
+            fila,
+            subdividido=informe.inmueble.tipo == "T",
+        )
+
+        fila += 1
+
+    return fila
+
+
 def generar_xlsx_irpf(
     informe: InformeIRPF,
 ) -> bytes:
@@ -4057,6 +4575,15 @@ def generar_xlsx_irpf(
         referencias_datos,
         filas,
         categorias,
+    )
+
+    # Ingresos y gastos complementarios.
+    fila = _escribir_complementarios_irpf_xlsx(
+        hoja,
+        informe,
+        fila + 1,
+        ultima_columna,
+        referencias_datos,
     )
 
     # Recalcular las fórmulas al abrir el libro.

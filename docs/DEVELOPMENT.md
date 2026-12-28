@@ -2732,6 +2732,26 @@ recalculated in Excel.
 Row-height estimation is shared between the allocation
 and accounting detail sections.
 
+The XLSX export includes all complementary sections:
+
+- Unassigned rental income.
+- Income attributed by owners' associations.
+- Depreciable expenses.
+- Expenses pending fiscal review.
+
+Empty sections are omitted.
+
+Complementary amounts are exported before applying ownership.
+Totals are calculated using spreadsheet formulas.
+
+Attributed income and withholding are additionally calculated
+according to the ownership percentage.
+
+Complementary amounts remain excluded from the rental income
+summary and do not affect its calculation.
+
+Income and expense tables reuse shared writing functions.
+
 
 #### Remaining implementation
 

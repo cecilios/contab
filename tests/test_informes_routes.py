@@ -4301,6 +4301,171 @@ def test_irpf_muestra_ingresos_reales_y_complementarios(
         "0,00",
     ] in _extraer_filas_detalle(totales_html)
 
+    # El usuario exporta a Excel el mismo informe.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+            "exportar": "xlsx",
+        },
+    )
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    hoja = libro.active
+
+    pendientes = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Ingresos por alquiler sin asignar",
+    )
+
+    comunidad = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Rentas atribuidas por comunidades",
+    )
+
+    assert pendientes < comunidad
+
+    # Los ingresos sin asignación conservan
+    # su importe contable y el motivo.
+    fila_pendiente = next(
+        fila[0].row
+        for fila in hoja.iter_rows(
+            min_row=pendientes + 1,
+            max_row=comunidad - 1,
+        )
+        if fila[2].value == "Alquiler sin asignación"
+    )
+
+    assert hoja.cell(
+        fila_pendiente, 1
+    ).value.date() == date(2025, 1, 15)
+
+    assert hoja.cell(
+        fila_pendiente, 2
+    ).value == "IRPF-PISO"
+
+    assert hoja.cell(
+        fila_pendiente, 4
+    ).value == 750
+
+    assert hoja.cell(
+        fila_pendiente, 5
+    ).value == 0
+
+    assert hoja.cell(
+        fila_pendiente, 6
+    ).value
+
+    # Las rentas atribuidas por comunidades
+    # conservan los datos del tercero.
+    fila_comunidad = next(
+        fila[0].row
+        for fila in hoja.iter_rows(
+            min_row=comunidad + 1,
+        )
+        if isinstance(fila[2].value, str)
+        and fila[2].value.startswith(
+            "Rentas de la comunidad"
+        )
+    )
+
+    assert hoja.cell(
+        fila_comunidad, 1
+    ).value.date() == date(2025, 12, 1)
+
+    assert hoja.cell(
+        fila_comunidad, 2
+    ).value == "IRPF-PISO"
+
+    assert hoja.cell(
+        fila_comunidad, 3
+    ).value == (
+        "Rentas de la comunidad\n"
+        "Comunidad de propietarios (NIF-COMUNIDAD)"
+    )
+
+    assert hoja.cell(
+        fila_comunidad, 4
+    ).value == 1000
+
+    assert hoja.cell(
+        fila_comunidad, 5
+    ).value == 190
+
+    # Los importes atribuidos se calculan a partir
+    # de los correspondientes totales contables.
+    fila_total = fila_comunidad + 1
+
+    assert hoja.cell(
+        fila_total, 1
+    ).value == "Total"
+
+    assert hoja.cell(
+        fila_total, 4
+    ).value == (
+        f"=ROUND(SUM(D{fila_comunidad}:"
+        f"D{fila_comunidad}),2)"
+    )
+
+    assert hoja.cell(
+        fila_total, 5
+    ).value == (
+        f"=ROUND(SUM(E{fila_comunidad}:"
+        f"E{fila_comunidad}),2)"
+    )
+
+    titularidad = _celda_dato_irpf_xlsx(
+        hoja,
+        "Titularidad",
+    )
+
+    referencia_titularidad = (
+        f"${titularidad.column_letter}"
+        f"${titularidad.row}"
+    )
+
+    ingresos_atribuidos = _celda_dato_irpf_xlsx(
+        hoja,
+        "Ingresos atribuidos",
+    )
+
+    retenciones_atribuidas = _celda_dato_irpf_xlsx(
+        hoja,
+        "Retenciones atribuidas",
+    )
+
+    assert ingresos_atribuidos.value == (
+        f"=ROUND(D{fila_total}"
+        f"*{referencia_titularidad},2)"
+    )
+
+    assert retenciones_atribuidas.value == (
+        f"=ROUND(E{fila_total}"
+        f"*{referencia_titularidad},2)"
+    )
+
+    # Las retenciones de la comunidad no forman
+    # parte del resumen de los alquileres.
+    inicio_resumen = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Rendimiento neto reducido",
+    )
+
+    assert not any(
+        fila[0].value == "Retenciones"
+        for fila in hoja.iter_rows(
+            min_row=inicio_resumen,
+            max_row=pendientes - 1,
+            max_col=1,
+        )
+    )
+
 
 def test_irpf_oculta_secciones_complementarias_vacias(
     consulta_irpf,
@@ -4343,6 +4508,36 @@ def test_irpf_oculta_secciones_complementarias_vacias(
         'id="desglose-proveedores-irpf"'
         not in response.text
     )
+
+    # Las mismas secciones vacías se omiten en Excel.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": identificadores["IRPF-PISO"],
+            "exportar": "xlsx",
+        },
+    )
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    secciones = {
+        fila[0].value
+        for fila in libro.active.iter_rows(
+            max_col=1,
+        )
+    }
+
+    assert not secciones.intersection({
+        "Ingresos por alquiler sin asignar",
+        "Rentas atribuidas por comunidades",
+        "Gastos amortizables",
+        "Gastos pendientes de revisión fiscal",
+    })
 
 
 def test_irpf_muestra_gastos_ordinarios_reales(
@@ -5641,6 +5836,164 @@ def test_irpf_muestra_gastos_complementarios(
 
     else:
         assert id_revision not in html
+
+    # El usuario exporta a Excel los gastos
+    # que no se han deducido directamente.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+            "exportar": "xlsx",
+        },
+    )
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    hoja = libro.active
+
+    apartados = {
+        fila[0].value: fila[0].row
+        for fila in hoja.iter_rows(
+            max_col=1,
+        )
+        if fila[0].value in (
+            "Gastos amortizables",
+            "Gastos pendientes de revisión fiscal",
+        )
+    }
+
+    assert (
+        "Gastos amortizables" in apartados
+    ) == incluir_amortizables
+
+    assert (
+        "Gastos pendientes de revisión fiscal" in apartados
+    ) == incluir_revision
+
+    columna_categoria = 3 if subdividido else 2
+    columna_concepto = 4 if subdividido else 3
+    columna_importe = 7 if subdividido else 4
+
+    letra_importe = (
+        "G" if subdividido else "D"
+    )
+
+    if incluir_amortizables:
+
+        inicio = apartados["Gastos amortizables"]
+
+        # En los inmuebles subdivididos se identifica
+        # la unidad a la que corresponde la inversión.
+        primera = next(
+            fila[0].row
+            for fila in hoja.iter_rows(
+                min_row=inicio + 1,
+            )
+            if fila[0].value == "Fecha"
+        ) + 1
+
+        if subdividido:
+            assert hoja.cell(
+                primera, 2
+            ).value == referencia_unidad
+
+        assert hoja.cell(
+            primera, columna_categoria
+        ).value == "Inversiones y mejoras"
+
+        assert hoja.cell(
+            primera, columna_concepto
+        ).value == "Mejora de prueba"
+
+        assert hoja.cell(
+            primera, columna_importe
+        ).value == 1500
+
+        assert hoja.cell(
+            primera + 1, columna_concepto
+        ).value == "Devolución de mejora"
+
+        assert hoja.cell(
+            primera + 1, columna_importe
+        ).value == -100
+
+        # El total se recalcula a partir de los
+        # importes completos, incluida la devolución.
+        assert hoja.cell(
+            primera + 2, 1
+        ).value == "Total"
+
+        assert hoja.cell(
+            primera + 2, columna_importe
+        ).value == (
+            f"=ROUND(SUM({letra_importe}{primera}:"
+            f"{letra_importe}{primera + 1}),2)"
+        )
+
+    if incluir_revision:
+
+        inicio = apartados[
+            "Gastos pendientes de revisión fiscal"
+        ]
+
+        primera = next(
+            fila[0].row
+            for fila in hoja.iter_rows(
+                min_row=inicio + 1,
+            )
+            if fila[0].value == "Fecha"
+        ) + 1
+
+        if subdividido:
+            assert hoja.cell(
+                primera, 2
+            ).value == referencia
+
+        assert hoja.cell(
+            primera, columna_categoria
+        ).value == "Gastos pendientes de revisión"
+
+        assert hoja.cell(
+            primera, columna_concepto
+        ).value == "Informe técnico de prueba"
+
+        assert hoja.cell(
+            primera, columna_importe
+        ).value == 480
+
+        assert hoja.cell(
+            primera + 1, 1
+        ).value == "Total"
+
+        assert hoja.cell(
+            primera + 1, columna_importe
+        ).value == (
+            f"=ROUND(SUM({letra_importe}{primera}:"
+            f"{letra_importe}{primera}),2)"
+        )
+
+    # Los gastos complementarios no modifican
+    # los gastos deducibles de los contratos.
+    fila_gastos = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Total gastos contabilizados",
+    )
+
+    numero_contratos = 2 if subdividido else 1
+
+    for columna in range(
+        4,
+        4 + numero_contratos,
+    ):
+        assert hoja.cell(
+            fila_gastos,
+            columna,
+        ).value == 0
 
 
 @pytest.mark.parametrize(
@@ -9482,5 +9835,100 @@ def test_irpf_xlsx_detalle_contrato_sin_apuntes(
         f"=ROUND(D{fila_total}"
         f"*{referencia_titularidad},2)"
     )
+
+
+def test_irpf_xlsx_ingresos_sin_asignar_iva(
+    consulta_irpf,
+):
+    """Conserva el IVA y las retenciones de ingresos sin asignar."""
+
+    client, identificadores = consulta_irpf
+
+    inmueble_id = identificadores["IRPF-GARAJE"]
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+
+        # El usuario contabiliza un ingreso anterior
+        # al comienzo del contrato del garaje.
+        session.add(
+            ApunteContable(
+                inmueble_id=inmueble_id,
+                fecha=date(2025, 1, 15),
+                naturaleza="INGRESO",
+                categoria="ING_INGRESOS",
+                subcategoria="ALQUILERES",
+                concepto="Alquiler sin contrato",
+                base=10000,
+                iva_importe=2100,
+                retencion_importe=0,
+                total=12100,
+                tratamiento="CONTABILIZAR",
+            )
+        )
+
+        session.commit()
+
+    # El usuario exporta el informe anual.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+            "exportar": "xlsx",
+        },
+    )
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    hoja = libro.active
+
+    inicio = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Ingresos por alquiler sin asignar",
+    )
+
+    cabecera = next(
+        fila[0].row
+        for fila in hoja.iter_rows(
+            min_row=inicio + 1,
+        )
+        if fila[0].value == "Fecha"
+    )
+
+    assert [
+        hoja.cell(cabecera, columna).value
+        for columna in range(1, 8)
+    ] == [
+        "Fecha",
+        "Unidad",
+        "Concepto / Tercero",
+        "Ingresos (€)",
+        "IVA (€)",
+        "Retención (€)",
+        "Motivo",
+    ]
+
+    fila = cabecera + 1
+
+    assert hoja.cell(fila, 1).is_date
+    assert hoja.cell(fila, 2).value == "IRPF-GARAJE"
+
+    assert hoja.cell(
+        fila, 3
+    ).value == "Alquiler sin contrato"
+
+    assert hoja.cell(fila, 4).value == 100
+    assert hoja.cell(fila, 5).value == 21
+    assert hoja.cell(fila, 6).value == 0
+
+    assert hoja.cell(fila, 7).value
 
 
