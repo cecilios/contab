@@ -2680,6 +2680,23 @@ section rather than the cell data type:
 
 The shared cell-writing helpers support explicit alignment.
 
+The XLSX export includes the supplier breakdown (Annex D),
+grouped by contract and fiscal category.
+
+It reuses the supplier selection and ownership-adjusted
+amounts prepared by the IRPF service.
+
+Remaining suppliers and expenses without tax identification
+are itemized separately.
+
+Subtotals and totals are calculated using spreadsheet formulas.
+The corresponding fiscal summary cells reference the Annex D totals.
+
+Changes to supplier amounts propagate to expense totals,
+the deduction limit, net income and rental income reductions.
+
+Supplier selection and grouping are not recalculated in Excel.
+
 
 #### Remaining implementation
 

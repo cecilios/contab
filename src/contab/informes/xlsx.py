@@ -20,7 +20,10 @@ from openpyxl.worksheet.worksheet import Worksheet
 from contab.informes.detalle_ingresos_gastos import (
     DetalleIngresosGastos,
 )
-from contab.informes.irpf import InformeIRPF
+from contab.informes.irpf import (
+    DesgloseProveedoresIRPF,
+    InformeIRPF,
+)
 
 
 
@@ -2883,6 +2886,365 @@ def _completar_formulas_resumen_irpf_xlsx(
         )
 
 
+def _escribir_resto_proveedores_irpf_xlsx(
+    hoja: Worksheet,
+    desglose: DesgloseProveedoresIRPF,
+    fila: int,
+) -> tuple[int, str]:
+    """Escribe el detalle del resto de gastos por proveedores."""
+
+    _escribir_celda_irpf_xlsx(
+        hoja,
+        fila,
+        1,
+        "Detalle del resto de gastos",
+        hasta_columna=4,
+        negrita=True,
+    )
+
+    fila += 1
+
+    encabezados = [
+        ("Fecha", "right"),
+        ("NIF", "right"),
+        ("Proveedor / Concepto", "left"),
+        ("Importe (€)", "right"),
+    ]
+
+    for columna, (etiqueta, alineacion) in enumerate(
+        encabezados,
+        start=1,
+    ):
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            columna,
+            etiqueta,
+            negrita=True,
+            alineacion=alineacion,
+        )
+
+    fila += 1
+
+    grupos = [
+        (
+            "Subtotal proveedores restantes",
+            desglose.resto_identificados,
+        ),
+        (
+            "Subtotal gastos sin NIF",
+            desglose.sin_nif,
+        ),
+    ]
+
+    subtotales = []
+
+    for etiqueta, gastos in grupos:
+
+        if not gastos:
+            continue
+
+        primera_fila = fila
+
+        for gasto in gastos:
+
+            _escribir_celda_irpf_xlsx(
+                hoja,
+                fila,
+                1,
+                gasto.fecha,
+                formato=_FORMATO_FECHA_IRPF,
+            )
+
+            _escribir_celda_irpf_xlsx(
+                hoja,
+                fila,
+                2,
+                gasto.nif or "Sin NIF",
+                alineacion="right",
+            )
+
+            concepto = " — ".join(
+                texto
+                for texto in (
+                    gasto.nombre,
+                    gasto.concepto,
+                )
+                if texto
+            )
+
+            _escribir_celda_irpf_xlsx(
+                hoja,
+                fila,
+                3,
+                concepto,
+            )
+
+            _escribir_celda_irpf_xlsx(
+                hoja,
+                fila,
+                4,
+                _importe_irpf_xlsx(gasto.importe),
+                formato=_FORMATO_IMPORTE_IRPF,
+            )
+
+            fila += 1
+
+        # Subtotal de este grupo de gastos.
+        referencia = _escribir_dato_irpf_xlsx(
+            hoja,
+            fila,
+            etiqueta,
+            (
+                f"=ROUND(SUM(D{primera_fila}:"
+                f"D{fila - 1}),2)"
+            ),
+            ancho_etiqueta=3,
+            formato=_FORMATO_IMPORTE_IRPF,
+            formula=True,
+        )
+
+        subtotales.append(referencia)
+
+        fila += 1
+
+    # Total del resto de gastos, sin volver a sumar
+    # los apuntes ya incluidos en los subtotales.
+    referencias = ",".join(subtotales)
+
+    total_resto = _escribir_dato_irpf_xlsx(
+        hoja,
+        fila,
+        "Total resto gastos",
+        f"=ROUND(SUM({referencias}),2)",
+        ancho_etiqueta=3,
+        formato=_FORMATO_IMPORTE_IRPF,
+        formula=True,
+    )
+
+    return fila + 1, total_resto
+
+
+def _escribir_categoria_proveedores_irpf_xlsx(
+    hoja: Worksheet,
+    desglose: DesgloseProveedoresIRPF,
+    fila: int,
+    ultima_columna: int,
+) -> tuple[int, str]:
+    """Escribe el desglose de proveedores de una categoría."""
+
+    _escribir_celda_irpf_xlsx(
+        hoja,
+        fila,
+        1,
+        desglose.categoria,
+        hasta_columna=ultima_columna,
+        negrita=True,
+    )
+
+    fila += 1
+
+    # Cabecera de los datos que se trasladan a Renta WEB.
+    _escribir_celda_irpf_xlsx(
+        hoja,
+        fila,
+        1,
+        "NIF",
+        negrita=True,
+        alineacion="right",
+    )
+
+    _escribir_celda_irpf_xlsx(
+        hoja,
+        fila,
+        2,
+        "Proveedor",
+        hasta_columna=3,
+        negrita=True,
+    )
+
+    _escribir_celda_irpf_xlsx(
+        hoja,
+        fila,
+        4,
+        "Importe (€)",
+        negrita=True,
+        alineacion="right",
+    )
+
+    fila += 1
+
+    primera_fila = fila
+
+    # Proveedores que se identifican individualmente.
+    for proveedor in desglose.proveedores:
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            1,
+            proveedor.nif,
+            alineacion="right",
+        )
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            2,
+            proveedor.nombre,
+            hasta_columna=3,
+        )
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            4,
+            _importe_irpf_xlsx(proveedor.importe),
+            formato=_FORMATO_IMPORTE_IRPF,
+        )
+
+        fila += 1
+
+    fila_resto = None
+
+    # Reservar la celda para el importe agrupado.
+    # Su fórmula se escribirá después del detalle.
+    if (
+        desglose.resto_identificados
+        or desglose.sin_nif
+    ):
+
+        fila_resto = fila
+
+        _escribir_dato_irpf_xlsx(
+            hoja,
+            fila,
+            "Resto gastos",
+            None,
+            columna=2,
+            ancho_etiqueta=2,
+            formato=_FORMATO_IMPORTE_IRPF,
+        )
+
+        fila += 1
+
+    # Total fiscal de esta categoría y contrato.
+    total = _escribir_dato_irpf_xlsx(
+        hoja,
+        fila,
+        "Total",
+        (
+            f"=ROUND(SUM(D{primera_fila}:"
+            f"D{fila - 1}),2)"
+        ),
+        ancho_etiqueta=3,
+        formato=_FORMATO_IMPORTE_IRPF,
+        formula=True,
+    )
+
+    fila += 1
+
+    if fila_resto is not None:
+
+        fila, total_resto = (
+            _escribir_resto_proveedores_irpf_xlsx(
+                hoja,
+                desglose,
+                fila + 1,
+            )
+        )
+
+        # Vincular el importe agrupado con su detalle.
+        _escribir_formula_importe_irpf_xlsx(
+            hoja,
+            fila_resto,
+            4,
+            f"={total_resto}",
+        )
+
+    return fila, total
+
+
+def _escribir_desglose_proveedores_irpf_xlsx(
+    hoja: Worksheet,
+    informe: InformeIRPF,
+    fila: int,
+    ultima_columna: int,
+    categorias: dict[str, int],
+) -> int:
+    """Escribe el Anexo D y vincula sus totales al resumen."""
+
+    if not informe.desglose_proveedores:
+        return fila
+
+    _escribir_titulo_irpf_xlsx(
+        hoja,
+        fila,
+        "Desglose de gastos por proveedores (Anexo D)",
+        ultima_columna,
+    )
+
+    fila += 1
+
+    _escribir_celda_irpf_xlsx(
+        hoja,
+        fila,
+        1,
+        "Importes correspondientes a la titularidad.",
+        hasta_columna=ultima_columna,
+    )
+
+    fila += 1
+
+    for indice, periodo in enumerate(
+        informe.resumen.contratos
+    ):
+
+        desgloses = [
+            desglose
+            for desglose in informe.desglose_proveedores
+            if desglose.periodo == periodo
+        ]
+
+        if not desgloses:
+            continue
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            1,
+            periodo.etiqueta,
+            hasta_columna=ultima_columna,
+            negrita=True,
+        )
+
+        fila += 1
+
+        for desglose in desgloses:
+
+            fila, total = (
+                _escribir_categoria_proveedores_irpf_xlsx(
+                    hoja,
+                    desglose,
+                    fila,
+                    ultima_columna,
+                )
+            )
+
+            # El resumen obtiene el gasto fiscal
+            # del Anexo D del contrato correspondiente.
+            _escribir_formula_importe_irpf_xlsx(
+                hoja,
+                categorias[desglose.codigo_fiscal],
+                4 + indice,
+                f"={total}",
+            )
+
+            fila += 1
+
+    return fila
+
+
 def generar_xlsx_irpf(
     informe: InformeIRPF,
 ) -> bytes:
@@ -3029,6 +3391,15 @@ def generar_xlsx_irpf(
         categorias,
         amortizaciones,
         pendientes,
+    )
+
+    # Desglose de gastos por proveedores (Anexo D).
+    fila = _escribir_desglose_proveedores_irpf_xlsx(
+        hoja,
+        informe,
+        fila + 1,
+        ultima_columna,
+        categorias,
     )
 
     # Recalcular las fórmulas al abrir el libro.

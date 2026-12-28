@@ -7589,7 +7589,28 @@ def test_irpf_xlsx_limite_gastos(
         4,
     )
 
-    assert reparaciones.value == 7500
+    # El gasto fiscal completo se conserva en el Anexo D.
+    fila_gasto = next(
+        fila[0].row
+        for fila in hoja.iter_rows()
+        if fila[2].value == "Reparación extraordinaria"
+    )
+
+    assert hoja.cell(
+        fila_gasto,
+        4,
+    ).value == 7500
+
+    # El resumen obtiene el importe del Anexo D
+    # antes de aplicar el límite de deducción.
+    total_proveedores = hoja.cell(
+        _fila_resumen_irpf_xlsx(hoja, "Total"),
+        4,
+    )
+
+    assert reparaciones.value == (
+        f"={total_proveedores.coordinate}"
+    )
 
     limite = _celda_dato_irpf_xlsx(
         hoja,
@@ -8185,6 +8206,449 @@ def test_irpf_xlsx_sin_periodos_desalquilados(
     assert not any(
         celda.value == "Porcentaje de imputación"
         for fila in hoja.iter_rows()
+        for celda in fila
+    )
+
+
+@pytest.mark.parametrize(
+    ("incluir_restantes", "incluir_sin_nif"),
+    [
+        (False, False),
+        (True, False),
+        (False, True),
+        (True, True),
+    ],
+)
+def test_irpf_xlsx_desglose_proveedores(
+    consulta_irpf,
+    incluir_restantes,
+    incluir_sin_nif,
+):
+    """Exporta el desglose de proveedores y sus fórmulas."""
+
+    client, identificadores = consulta_irpf
+
+    inmueble_id = identificadores["IRPF-PISO"]
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        inmueble.porcentaje_titular = 5000
+
+        # El usuario contabiliza gastos de proveedores
+        # identificados individualmente.
+        apuntes = [
+            ("NIF-A", "Empresa A", "Limpieza", 40000),
+            ("NIF-B", "Empresa B", "Vigilancia", 30000),
+        ]
+
+        if incluir_restantes:
+            apuntes.append(
+                (
+                    "NIF-C",
+                    "Empresa C",
+                    "Desinfección",
+                    9000,
+                )
+            )
+
+        if incluir_sin_nif:
+            apuntes.extend([
+                (
+                    "",
+                    "Empresa D",
+                    "Limpieza adicional",
+                    6000,
+                ),
+                (
+                    "",
+                    "Empresa E",
+                    "Otro servicio",
+                    4000,
+                ),
+            ])
+
+        for numero, datos in enumerate(
+            apuntes,
+            start=1,
+        ):
+            nif, nombre, concepto, base = datos
+
+            session.add(
+                ApunteContable(
+                    inmueble=inmueble,
+                    fecha=date(2025, 3, numero),
+                    naturaleza="GASTO",
+                    categoria="GAS_SERVICIOS_PERSONALES",
+                    concepto=concepto,
+                    tercero_nif=nif,
+                    tercero_nombre=nombre,
+                    base=base,
+                    iva_importe=0,
+                    retencion_importe=0,
+                    total=base,
+                    tratamiento="CONTABILIZAR",
+                )
+            )
+
+        session.commit()
+
+    # El usuario exporta el informe anual.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+            "exportar": "xlsx",
+        },
+    )
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    hoja = libro.active
+
+    inicio = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Desglose de gastos por proveedores (Anexo D)",
+    )
+
+    # Se localiza la tabla de proveedores.
+    cabecera = next(
+        fila[0].row
+        for fila in hoja.iter_rows(
+            min_row=inicio + 1,
+            max_col=4,
+        )
+        if fila[0].value == "NIF"
+    )
+
+    assert hoja.cell(cabecera, 2).value == "Proveedor"
+    assert hoja.cell(cabecera, 4).value == "Importe (€)"
+
+    # Los importes incorporan ya la titularidad.
+    primera = cabecera + 1
+
+    assert hoja.cell(primera, 1).value == "NIF-A"
+    assert hoja.cell(primera, 2).value == "Empresa A"
+    assert hoja.cell(primera, 4).value == 200
+
+    assert hoja.cell(primera + 1, 1).value == "NIF-B"
+    assert hoja.cell(primera + 1, 2).value == "Empresa B"
+    assert hoja.cell(primera + 1, 4).value == 150
+
+    total = hoja.cell(
+        _fila_resumen_irpf_xlsx(hoja, "Total"),
+        4,
+    )
+
+    # Cuando no hay otros gastos, el total suma
+    # únicamente los proveedores identificados.
+    if not incluir_restantes and not incluir_sin_nif:
+
+        assert total.value == (
+            f"=ROUND(SUM(D{primera}:"
+            f"D{primera + 1}),2)"
+        )
+
+        assert not any(
+            celda.value == "Detalle del resto de gastos"
+            for fila in hoja.iter_rows()
+            for celda in fila
+        )
+
+    else:
+
+        # El resto de gastos se obtiene del total
+        # de su correspondiente tabla de detalle.
+        resto = _celda_dato_irpf_xlsx(
+            hoja,
+            "Resto gastos",
+        )
+
+        total_resto = _celda_dato_irpf_xlsx(
+            hoja,
+            "Total resto gastos",
+        )
+
+        assert resto.value == f"={total_resto.coordinate}"
+
+        assert total.value == (
+            f"=ROUND(SUM(D{primera}:"
+            f"{resto.coordinate}),2)"
+        )
+
+        detalle = next(
+            fila[0].row
+            for fila in hoja.iter_rows(
+                min_row=total.row + 1,
+                max_col=4,
+            )
+            if fila[0].value == "Fecha"
+            and fila[1].value == "NIF"
+        )
+
+        fila_detalle = detalle + 1
+
+        subtotales = []
+
+        if incluir_restantes:
+
+            # El proveedor restante conserva su apunte.
+            assert hoja.cell(
+                fila_detalle, 1
+            ).value.date() == date(2025, 3, 3)
+
+            assert hoja.cell(
+                fila_detalle, 2
+            ).value == "NIF-C"
+
+            assert hoja.cell(
+                fila_detalle, 3
+            ).value == "Empresa C — Desinfección"
+
+            assert hoja.cell(
+                fila_detalle, 4
+            ).value == 45
+
+            subtotal = _celda_dato_irpf_xlsx(
+                hoja,
+                "Subtotal proveedores restantes",
+            )
+
+            assert subtotal.value == (
+                f"=ROUND(SUM(D{fila_detalle}:"
+                f"D{fila_detalle}),2)"
+            )
+
+            subtotales.append(subtotal.coordinate)
+
+            fila_detalle = subtotal.row + 1
+
+        if incluir_sin_nif:
+
+            # Los gastos sin NIF permanecen individualizados.
+            for desplazamiento, importe in (
+                (0, 30),
+                (1, 20),
+            ):
+                fila = fila_detalle + desplazamiento
+
+                assert hoja.cell(
+                    fila, 1
+                ).is_date
+
+                assert hoja.cell(
+                    fila, 2
+                ).value == "Sin NIF"
+
+                assert hoja.cell(
+                    fila, 4
+                ).value == importe
+
+            subtotal = _celda_dato_irpf_xlsx(
+                hoja,
+                "Subtotal gastos sin NIF",
+            )
+
+            assert subtotal.value == (
+                f"=ROUND(SUM(D{fila_detalle}:"
+                f"D{fila_detalle + 1}),2)"
+            )
+
+            subtotales.append(subtotal.coordinate)
+
+        referencias = ",".join(subtotales)
+
+        assert total_resto.value == (
+            f"=ROUND(SUM({referencias}),2)"
+        )
+
+    # El resumen fiscal obtiene el importe del Anexo D.
+    fila_resumen = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Servicios personales de terceros",
+    )
+
+    assert hoja.cell(
+        fila_resumen,
+        4,
+    ).value == f"={total.coordinate}"
+
+
+def test_irpf_xlsx_proveedores_por_contrato(
+    consulta_irpf,
+):
+    """Vincula cada desglose con su contrato en el resumen."""
+
+    client, identificadores = consulta_irpf
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+
+        # El usuario contabiliza gastos de servicios
+        # en los dos locales de un inmueble subdividido.
+        for numero, importe in (
+            (1, 15000),
+            (2, 25000),
+        ):
+            unidad = session.get(
+                Inmueble,
+                identificadores[f"IRPF-HIJO-{numero}"],
+            )
+
+            session.add(
+                ApunteContable(
+                    inmueble=unidad,
+                    fecha=date(2025, 3, 5),
+                    naturaleza="GASTO",
+                    categoria="GAS_SERVICIOS_PERSONALES",
+                    concepto=f"Servicio local {numero}",
+                    tercero_nif=f"NIF-{numero}",
+                    tercero_nombre=f"Proveedor {numero}",
+                    base=importe,
+                    iva_importe=0,
+                    retencion_importe=0,
+                    total=importe,
+                    tratamiento="CONTABILIZAR",
+                )
+            )
+
+        session.commit()
+
+    # El usuario exporta el informe del inmueble padre.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": identificadores["IRPF-PADRE"],
+            "exportar": "xlsx",
+        },
+    )
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    hoja = libro.active
+
+    inicio = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Desglose de gastos por proveedores (Anexo D)",
+    )
+
+    fila_resumen = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Servicios personales de terceros",
+    )
+
+    # Cada contrato conserva su propio desglose.
+    filas_contratos = [
+        fila[0]
+        for fila in hoja.iter_rows(
+            min_row=inicio + 1,
+            max_col=1,
+        )
+        if fila[0].value in (
+            "IRPF-HIJO-1 — Contrato 1",
+            "IRPF-HIJO-2 — Contrato 1",
+        )
+    ]
+
+    assert [
+        celda.value
+        for celda in filas_contratos
+    ] == [
+        "IRPF-HIJO-1 — Contrato 1",
+        "IRPF-HIJO-2 — Contrato 1",
+    ]
+
+    for numero, importe in (
+        (1, 150),
+        (2, 250),
+    ):
+        fila_proveedor = next(
+            fila[0].row
+            for fila in hoja.iter_rows(
+                min_row=filas_contratos[numero - 1].row,
+                max_col=4,
+            )
+            if fila[0].value == f"NIF-{numero}"
+        )
+
+        assert hoja.cell(
+            fila_proveedor,
+            4,
+        ).value == importe
+
+        fila_total = fila_proveedor + 1
+
+        assert hoja.cell(
+            fila_total,
+            1,
+        ).value == "Total"
+
+        assert hoja.cell(
+            fila_total,
+            4,
+        ).value == (
+            f"=ROUND(SUM(D{fila_proveedor}:"
+            f"D{fila_proveedor}),2)"
+        )
+
+        # La celda del resumen referencia únicamente
+        # el total de su contrato.
+        assert hoja.cell(
+            fila_resumen,
+            3 + numero,
+        ).value == f"=D{fila_total}"
+
+
+def test_irpf_xlsx_sin_desglose_proveedores(
+    consulta_irpf,
+):
+    """Omite el Anexo D cuando no contiene gastos."""
+
+    client, identificadores = consulta_irpf
+
+    # El usuario exporta un informe sin gastos
+    # que requieran desglose de proveedores.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": identificadores["IRPF-PISO"],
+            "exportar": "xlsx",
+        },
+    )
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    assert not any(
+        celda.value == (
+            "Desglose de gastos por proveedores (Anexo D)"
+        )
+        for fila in libro.active.iter_rows()
         for celda in fila
     )
 
