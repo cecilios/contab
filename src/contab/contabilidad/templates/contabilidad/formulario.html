@@ -198,7 +198,7 @@
                         name="periodo_desde"
                         class="campo-fecha"
                         value="{{ datos.get('periodo_desde', '') }}"
-                        placeholder="mm/aaaa o dd/mm/aaaa"
+                        placeholder="aaaa, mm/aaaa o dd/mm/aaaa"
                         {{ atributo_bloqueo("periodo_desde", "readonly") }}
                     >
                 </p>
@@ -250,8 +250,8 @@
             </div>
 
             <p class="formulario-apunte__ayuda">
-                Para un mes completo, indique solamente
-                <em>Desde</em> con el formato mm/aaaa.
+                Para un año o mes completo, indique solamente
+                <em>Desde</em> con el formato aaaa o mm/aaaa.
             </p>
 
             <p class="formulario-apunte__ayuda">
@@ -696,6 +696,27 @@
                 const desdeTexto = periodoDesde.value.trim();
                 const hastaTexto = periodoHasta.value.trim();
 
+                // Un año completo se introduce como aaaa.
+                if (/^\d{4}$/.test(desdeTexto)) {
+                    if (hastaTexto) {
+                        return null;
+                    }
+
+                    const anio = Number(desdeTexto);
+                    const desde = fechaValida(1, 1, anio);
+                    const hasta = fechaValida(31, 12, anio);
+
+                    if (!desde || !hasta) {
+                        return null;
+                    }
+
+                    return {
+                        desde,
+                        hasta,
+                        inclusionAutomatica: true
+                    };
+                }
+
                 // Un mes completo se introduce como mm/aaaa.
                 if (/^\d{1,2}\/\d{4}$/.test(desdeTexto)) {
                     if (hastaTexto) {
@@ -718,7 +739,8 @@
 
                     return {
                         desde,
-                        hasta: ultimoDia
+                        hasta: ultimoDia,
+                        inclusionAutomatica: true
                     };
                 }
 
@@ -735,9 +757,14 @@
             function actualizarDiasPeriodo() {
                 const periodo = leerPeriodo();
 
+                const opcionExcluir = diaHastaIncluido.querySelector(
+                    'option[value="0"]'
+                );
+
                 if (!periodo) {
                     diasIncluirHasta.textContent = "—";
                     diasExcluirHasta.textContent = "—";
+                    opcionExcluir.disabled = false;
                     return;
                 }
 
@@ -760,13 +787,14 @@
                         ? "0 días (no válido)"
                         : `${diasExcluir} días`;
 
-                const opcionExcluir = diaHastaIncluido.querySelector(
-                    'option[value="0"]'
+                opcionExcluir.disabled = (
+                    periodo.inclusionAutomatica === true
+                    || diasExcluir === 0
                 );
 
-                opcionExcluir.disabled = diasExcluir === 0;
-
-                if (
+                if (periodo.inclusionAutomatica) {
+                    diaHastaIncluido.value = "1";
+                } else if (
                     opcionExcluir.disabled
                     && diaHastaIncluido.value === "0"
                 ) {

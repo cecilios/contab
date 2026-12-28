@@ -3,25 +3,29 @@
 import pytest
 import re
 
-from html import unescape
 from datetime import date
+from html import unescape
 from sqlalchemy import select
 
 from contab.app import create_app
 from contab.database import Base
+from contab.conciliacion.services import (
+    ConciliacionError,
+    crear_movimiento_desde_apunte,
+)
+from contab.config import (
+    CategoriaContable,
+)
+from contab.contabilidad.routes import (
+    _comprobar_documento_duplicado,
+    _comprobar_continuidad_suministro,
+    _periodo,
+)
 from contab.contabilidad.services import (
     ContabilidadError,
     crear_apunte_contable,
     eliminar_apunte_contable,
     modificar_apunte_contable,
-)
-from contab.contabilidad.routes import (
-    _comprobar_documento_duplicado,
-    _comprobar_continuidad_suministro,
-)
-from contab.conciliacion.services import (
-    ConciliacionError,
-    crear_movimiento_desde_apunte,
 )
 from contab.models import (
     ApunteContable,
@@ -32,9 +36,6 @@ from contab.models import (
     Inmueble,
     MovimientoBancario,
     MovimientoPrevisto,
-)
-from contab.config import (
-    CategoriaContable,
 )
 
 
@@ -5519,4 +5520,62 @@ GAS_TRIBUTOS.OTRA = 99 | Otra tasa antigua | inactiva
         assert apunte.categoria == categoria
         assert apunte.subcategoria == subcategoria
         assert apunte.total == 10000
+
+
+@pytest.mark.parametrize(
+    ("desde", "hasta", "esperado"),
+    [
+        (
+            "2026",
+            "",
+            (date(2026, 1, 1), date(2026, 12, 31), True),
+        ),
+        (
+            "2024",
+            "",
+            (date(2024, 1, 1), date(2024, 12, 31), True),
+        ),
+        (
+            "02/2024",
+            "",
+            (date(2024, 2, 1), date(2024, 2, 29), True),
+        ),
+        (
+            "02/2026",
+            "",
+            (date(2026, 2, 1), date(2026, 2, 28), True),
+        ),
+        (
+            "15/01/2026",
+            "14/02/2026",
+            (date(2026, 1, 15), date(2026, 2, 14), None),
+        ),
+        (
+            "",
+            "",
+            (None, None, None),
+        ),
+    ],
+)
+def test_interpretar_periodo(desde, hasta, esperado):
+    """Admite períodos anuales, mensuales y fechas explícitas."""
+
+    assert _periodo(desde, hasta) == esperado
+
+
+@pytest.mark.parametrize(
+    ("desde", "hasta"),
+    [
+        ("0000", ""),
+        ("26", ""),
+        ("10000", ""),
+        ("2026", "31/12/2026"),
+    ],
+)
+def test_interpretar_periodo_anual_invalido(desde, hasta):
+    """Rechaza años inválidos o combinados con una fecha final."""
+
+    with pytest.raises(ValueError):
+        _periodo(desde, hasta)
+
 

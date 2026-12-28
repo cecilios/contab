@@ -1144,7 +1144,11 @@ the end date is included:
 When a period is present, both dates and
 dia_hasta_incluido must be provided.
 
-Monthly periods include the last day of the month.
+Annual and monthly periods can be entered using `aaaa`
+and `mm/aaaa`, respectively.
+
+Both formats automatically include the last day of the
+period and select the corresponding criterion in the form.
 
 The allocation rejects periods with no effective days.
 

@@ -95,6 +95,7 @@ La clasificación se muestra mediante literales comprensibles, aunque internamen
 El período puede ser:
 
 - inexistente;
+- un año completo, introducido como `aaaa`;
 - un mes completo, introducido como `mm/aaaa`;
 - un intervalo entre dos fechas.
 
@@ -113,8 +114,9 @@ o excluida:
 - `dia_hasta_incluido=False`: se incluye la fecha inicial
   y se excluye la final.
 
-Los períodos mensuales introducidos como `mm/aaaa` incluyen
-automáticamente todos los días del mes.
+Los períodos anuales y mensuales incluyen automáticamente
+el último día y seleccionan el criterio correspondiente
+en el formulario.
 
 Cuando un apunte no tiene período, las dos fechas y
 `dia_hasta_incluido` son `NULL`.

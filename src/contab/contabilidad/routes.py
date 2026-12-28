@@ -4,11 +4,10 @@ import hashlib
 import hmac
 import json
 
-from datetime import date, datetime, timedelta
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from calendar import monthrange
 from dataclasses import replace
-
+from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from flask import (
     Blueprint,
     current_app,
@@ -20,18 +19,9 @@ from flask import (
 from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload
 
-from contab.context import (
-    get_database_name,
-    get_session_factory,
+from contab.conciliacion.services import (
+    ConciliacionError,
 )
-from contab.formato import (
-    fecha_a_texto,
-    importe_a_texto,
-    periodo_a_texto,
-    texto_a_fecha,
-)
-from contab.models import ApunteContable, Inmueble
-
 from contab.config import (
     CategoriaContable,
     cargar_categorias_contables,
@@ -50,9 +40,18 @@ from contab.contabilidad.services import (
     restricciones_edicion_apunte,
     validar_modificacion_apunte_contable,
 )
-from contab.conciliacion.services import (
-    ConciliacionError,
+from contab.context import (
+    get_database_name,
+    get_session_factory,
 )
+from contab.formato import (
+    fecha_a_texto,
+    importe_a_texto,
+    periodo_a_texto,
+    texto_a_fecha,
+)
+from contab.models import ApunteContable, Inmueble
+
 
 
 CAMPOS_VALIDACION = (
@@ -222,7 +221,7 @@ def _periodo(
     desde_texto: str,
     hasta_texto: str,
 ) -> tuple[date | None, date | None, bool | None]:
-    """Interpreta un período vacío, mensual o entre dos fechas."""
+    """Interpreta un período vacío, anual, mensual o entre dos fechas."""
 
     desde_texto = desde_texto.strip()
     hasta_texto = hasta_texto.strip()
@@ -237,13 +236,26 @@ def _periodo(
 
     if not hasta_texto:
         try:
+            if len(desde_texto) == 4:
+                anio = datetime.strptime(
+                    desde_texto,
+                    "%Y",
+                ).year
+
+                return (
+                    date(anio, 1, 1),
+                    date(anio, 12, 31),
+                    True,
+                )
+
             mes = datetime.strptime(
                 desde_texto,
                 "%m/%Y",
             ).date()
         except ValueError as exc:
             raise ValueError(
-                "Un período mensual debe tener el formato mm/aaaa. "
+                "Un período anual debe tener el formato aaaa "
+                "y uno mensual el formato mm/aaaa. "
                 "Para un intervalo deben indicarse ambas fechas."
             ) from exc
 
