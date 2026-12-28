@@ -9753,17 +9753,83 @@ def test_irpf_xlsx_reparto_entre_ejercicios(
 def test_irpf_xlsx_sin_repartos(
     consulta_irpf,
 ):
-    """No genera una tabla de repartos vacía."""
+    """No presenta repartos para gastos asignados íntegramente."""
 
     client, identificadores = consulta_irpf
 
-    # El usuario exporta un informe que no contiene
-    # gastos que deban distribuirse.
+    inmueble_id = identificadores["IRPF-PISO"]
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        inmueble.contratos[0].fecha_inicio = date(
+            2025, 1, 1
+        )
+
+        # El usuario contabiliza el IBI anual de un piso
+        # alquilado durante todo el ejercicio.
+        session.add(
+            ApunteContable(
+                inmueble=inmueble,
+                fecha=date(2025, 5, 15),
+                naturaleza="GASTO",
+                categoria="GAS_TRIBUTOS",
+                subcategoria="IBI",
+                concepto="IBI anual",
+                periodo_desde=date(2025, 1, 1),
+                periodo_hasta=date(2025, 12, 31),
+                dia_hasta_incluido=True,
+                base=36500,
+                iva_importe=0,
+                retencion_importe=0,
+                total=36500,
+                tratamiento="CONTABILIZAR",
+            )
+        )
+
+        session.commit()
+
+    parametros = {
+        "anio": "2025",
+        "inmueble_id": inmueble_id,
+    }
+
+    # El usuario consulta el informe en pantalla.
+    response = client.get(
+        "/informes/irpf",
+        query_string=parametros,
+    )
+
+    assert response.status_code == 200
+
+    html = response.text
+
+    repartos_html = html[
+        html.index('id="repartos-irpf"'):
+        html.index('id="detalle-irpf"')
+    ]
+
+    assert "No hay gastos repartidos." in repartos_html
+    assert "IBI anual" not in repartos_html
+
+    detalle_html = html[
+        html.index('id="detalle-irpf"'):
+    ]
+
+    assert "IBI anual" in detalle_html
+
+    # El usuario exporta a Excel el mismo informe.
     response = client.get(
         "/informes/irpf",
         query_string={
-            "anio": "2025",
-            "inmueble_id": identificadores["IRPF-PISO"],
+            **parametros,
             "exportar": "xlsx",
         },
     )
@@ -9785,6 +9851,23 @@ def test_irpf_xlsx_sin_repartos(
         inicio + 1,
         1,
     ).value == "No hay gastos repartidos."
+
+    inicio_detalle = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Detalle por períodos",
+    )
+
+    # El gasto completo permanece en el detalle contable.
+    filas_ibi = [
+        fila
+        for fila in hoja.iter_rows(
+            min_row=inicio_detalle + 1,
+        )
+        if fila[2].value == "IBI anual"
+    ]
+
+    assert len(filas_ibi) == 1
+    assert filas_ibi[0][4].value == 365
 
 
 def test_irpf_xlsx_detalle_inmueble_subdividido(

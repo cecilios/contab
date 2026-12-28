@@ -392,11 +392,6 @@ def _preparar_gasto(
 
     desde, hasta = _periodo_gasto(apunte)
 
-    anual = (
-        desde == date(anio, 1, 1)
-        and hasta == date(anio, 12, 31)
-    )
-
     destinos = destinos_apunte(apunte)
 
     if destinos is None:
@@ -436,11 +431,11 @@ def _preparar_gasto(
         for imputacion in imputaciones
     )
 
-    # La sección de repartos justifica los gastos anuales,
-    # las distribuciones espaciales y los repartos temporales.
+    # La sección de repartos justifica las distribuciones
+    # espaciales, los repartos temporales y los importes
+    # que quedan fuera de los períodos del informe.
     mostrar = (
-        anual
-        or apunte.inmueble.tipo == "T"
+        apunte.inmueble.tipo == "T"
         or (
             existe_arrendamiento
             and len(imputaciones) > 1

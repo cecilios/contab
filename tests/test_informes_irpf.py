@@ -2791,7 +2791,7 @@ def test_irpf_gastos_ordinarios_ejercicio_en_curso(
 def test_irpf_reparto_anual_un_contrato(
     clasificacion_gastos_irpf,
 ):
-    """Incluye el importe real de un gasto anual."""
+    """Asigna íntegramente el gasto anual sin mostrar un reparto."""
 
     inmueble = _crear_inmueble("P")
 
@@ -2815,25 +2815,18 @@ def test_irpf_reparto_anual_un_contrato(
         clasificacion_fiscal=clasificacion_gastos_irpf,
     )
 
-    assert len(informe.repartos) == 1
+    # No existe ningún reparto que justificar.
+    assert informe.repartos == []
 
-    reparto = informe.repartos[0]
+    detalle = informe.detalle[0]
 
-    assert reparto.concepto == "Seguro anual"
-    assert reparto.fecha == date(2025, 4, 18)
-    assert reparto.importe_original == 42000
-    assert len(reparto.imputaciones) == 1
+    assert detalle.periodo.contrato is contrato
+    assert detalle.periodo.dias == 365
 
-    imputacion = reparto.imputaciones[0]
-
-    assert imputacion.periodo.contrato is contrato
-    assert imputacion.dias == 365
-    assert imputacion.importe == 42000
-
-    # El detalle contiene una sola vez el gasto real.
+    # El importe completo aparece una sola vez en el detalle.
     assert [
         (linea.concepto, linea.importe)
-        for linea in _gastos_detalle(informe.detalle[0])
+        for linea in _gastos_detalle(detalle)
     ] == [
         ("Seguro anual", 42000),
     ]
@@ -2845,6 +2838,42 @@ def test_irpf_reparto_anual_un_contrato(
 
     assert filas["Primas de seguros"].total == 42000
     assert filas["Total gastos contabilizados"].total == 42000
+
+
+def test_irpf_gasto_anual_inmueble_desalquilado(
+    clasificacion_gastos_irpf,
+):
+    """Excluye los gastos anuales sin reparto de inmuebles vacíos."""
+
+    inmueble = _crear_inmueble("P")
+
+    # El inmueble permanece desalquilado todo el año.
+    # El usuario contabiliza el seguro anual.
+    _crear_gasto_anual(
+        inmueble,
+        date(2025, 4, 18),
+        42000,
+        categoria="GAS_SEGUROS",
+        concepto="Seguro anual",
+    )
+
+    informe = preparar_informe_irpf(
+        inmueble=inmueble,
+        anio=2025,
+        clasificacion_fiscal=clasificacion_gastos_irpf,
+    )
+
+    # No hay repartos ni gastos que deducir.
+    assert informe.repartos == []
+
+    assert len(informe.detalle) == 1
+
+    detalle = informe.detalle[0]
+
+    assert detalle.periodo.desalquilado
+    assert detalle.periodo.dias == 365
+    assert detalle.lineas == []
+    assert detalle.gastos == 0
 
 
 def test_irpf_reparto_anual_varios_periodos(
@@ -3252,7 +3281,7 @@ def test_irpf_reparto_anual_ejercicio_en_curso(
     monkeypatch,
     clasificacion_gastos_irpf,
 ):
-    """Reparte los gastos anuales sobre el ejercicio completo."""
+    """Incluye el gasto anual completo sin repartos innecesarios."""
 
     class FechaPrueba(date):
 
@@ -3288,24 +3317,17 @@ def test_irpf_reparto_anual_ejercicio_en_curso(
         clasificacion_fiscal=clasificacion_gastos_irpf,
     )
 
-    assert len(informe.repartos) == 1
+    assert informe.repartos == []
 
-    reparto = informe.repartos[0]
+    detalle = informe.detalle[0]
 
-    assert reparto.importe_original == 36500
-    assert reparto.importe_fuera_periodos == 0
+    # El período sigue siendo el ejercicio completo.
+    assert detalle.periodo.contrato is contrato
+    assert detalle.periodo.desde == date(2025, 1, 1)
+    assert detalle.periodo.hasta == date(2025, 12, 31)
+    assert detalle.periodo.dias == 365
 
-    assert len(reparto.imputaciones) == 1
-
-    imputacion = reparto.imputaciones[0]
-
-    assert imputacion.periodo.contrato is contrato
-    assert imputacion.desde == date(2025, 1, 1)
-    assert imputacion.hasta == date(2025, 12, 31)
-    assert imputacion.dias == 365
-    assert imputacion.importe == 36500
-
-    assert informe.detalle[0].gastos == 36500
+    assert detalle.gastos == 36500
 
     assert informe.resumen.desalquilados == []
 
@@ -4529,15 +4551,9 @@ def test_irpf_agrupacion_y_orden_categorias_fiscales():
         ("Total gastos contabilizados", 24000),
     ]
 
-    # El reparto utiliza también la denominación fiscal,
-    # sin alterar los importes originales.
-    assert len(informe.repartos) == 1
-
-    reparto = informe.repartos[0]
-
-    assert reparto.categoria == "Gastos comunes"
-    assert reparto.importe_original == 18000
-    assert reparto.total_repartido == 18000
+    # Todos los gastos corresponden íntegramente
+    # al mismo contrato y no requieren repartos.
+    assert informe.repartos == []
 
 
 def test_irpf_tratamientos_fiscales_de_gastos():

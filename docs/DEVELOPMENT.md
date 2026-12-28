@@ -2259,6 +2259,22 @@ appear directly in the contract detail.
 An internal link at the end of the report allows the user
 to return to its beginning without repeating the consultation.
 
+Annual expenses do not require allocation presentation
+merely because they cover the entire fiscal year.
+
+Expenses assigned entirely to a single contract appear
+directly in its accounting detail and fiscal summary.
+
+Expenses assigned entirely to a vacant property are omitted
+when no actual allocation is required.
+
+The allocation section retains spatial distributions,
+actual temporal allocations and amounts outside the
+reporting periods.
+
+This criterion applies equally to HTML and XLSX.
+
+
 #### Depreciation
 
 Depreciation is implemented in
