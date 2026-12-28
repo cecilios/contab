@@ -4646,6 +4646,158 @@ def test_irpf_muestra_reparto_espacial_real(
 
     assert "Seguro anual" not in repartos_html
 
+    # El usuario exporta a Excel el mismo informe.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+            "exportar": "xlsx",
+        },
+    )
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    hoja = libro.active
+
+    inicio = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Repartos",
+    )
+
+    cabecera = inicio + 1
+
+    assert [
+        hoja.cell(cabecera, columna).value
+        for columna in range(1, 8)
+    ] == [
+        "Fecha",
+        "Concepto y período",
+        "Destino",
+        "Días",
+        "Participación",
+        "Original (€)",
+        "Importe (€)",
+    ]
+
+    primera = cabecera + 1
+    segunda = primera + 3
+
+    # Los datos comunes de los apuntes aparecen
+    # una sola vez y conservan sus tipos de Excel.
+    assert hoja.cell(
+        primera, 1
+    ).value.date() == date(2025, 2, 1)
+
+    assert hoja.cell(
+        primera, 2
+    ).value == (
+        "Comunidad parcial enero\n"
+        "15/01/2025 – 14/02/2025"
+    )
+
+    assert hoja.cell(
+        primera, 6
+    ).value == 310
+
+    assert hoja.cell(
+        segunda, 1
+    ).value.date() == date(2025, 2, 20)
+
+    assert hoja.cell(
+        segunda, 2
+    ).value == (
+        "Comunidad general febrero\n"
+        "01/02/2025 – 28/02/2025"
+    )
+
+    assert hoja.cell(
+        segunda, 6
+    ).value == 100
+
+    # Las celdas comunes se combinan verticalmente.
+    rangos = {
+        str(rango)
+        for rango in hoja.merged_cells.ranges
+    }
+
+    for columna in ("A", "B", "F"):
+
+        assert (
+            f"{columna}{primera}:"
+            f"{columna}{primera + 2}"
+        ) in rangos
+
+        assert (
+            f"{columna}{segunda}:"
+            f"{columna}{segunda + 1}"
+        ) in rangos
+
+    # Se conservan las imputaciones y los porcentajes
+    # históricos de distribución.
+    imputaciones = [
+        (
+            "IRPF-HIJO-1 — Contrato 1",
+            31,
+            0.3,
+            93,
+        ),
+        (
+            "IRPF-HIJO-2 — Desalquilado\n"
+            "15/01/2025 – 31/01/2025",
+            17,
+            0.7,
+            119,
+        ),
+        (
+            "IRPF-HIJO-2 — Contrato 1\n"
+            "01/02/2025 – 14/02/2025",
+            14,
+            0.7,
+            98,
+        ),
+        (
+            "IRPF-HIJO-1 — Contrato 1",
+            28,
+            0.3,
+            30,
+        ),
+        (
+            "IRPF-HIJO-2 — Contrato 1",
+            28,
+            0.7,
+            70,
+        ),
+    ]
+
+    for fila, datos in enumerate(
+        imputaciones,
+        start=primera,
+    ):
+        destino, dias, participacion, importe = datos
+
+        assert hoja.cell(fila, 3).value == destino
+        assert hoja.cell(fila, 4).value == dias
+
+        celda_participacion = hoja.cell(fila, 5)
+
+        assert celda_participacion.value == participacion
+        assert "%" in celda_participacion.number_format
+
+        celda_importe = hoja.cell(fila, 7)
+
+        assert celda_importe.value == importe
+        assert celda_importe.data_type == "n"
+
+    assert not any(
+        hoja.cell(fila, 1).value == "Total repartido"
+        for fila in range(inicio, hoja.max_row + 1)
+    )
+
 
 def test_irpf_enlace_inicio_informe(consulta_irpf):
     """Permite volver al inicio sin abandonar el informe."""
@@ -8651,5 +8803,209 @@ def test_irpf_xlsx_sin_desglose_proveedores(
         for fila in libro.active.iter_rows()
         for celda in fila
     )
+
+
+@pytest.mark.parametrize(
+    "negativo",
+    [False, True],
+)
+def test_irpf_xlsx_reparto_entre_ejercicios(
+    consulta_irpf,
+    negativo,
+):
+    """Exporta separadamente los importes fuera del ejercicio."""
+
+    client, identificadores = consulta_irpf
+
+    inmueble_id = identificadores["IRPF-PISO"]
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        inmueble.porcentaje_titular = 5000
+
+        # El usuario contabiliza un gasto correspondiente
+        # a diciembre y enero del siguiente ejercicio.
+        session.add(
+            ApunteContable(
+                inmueble=inmueble,
+                fecha=date(2025, 12, 20),
+                naturaleza="GASTO",
+                categoria="GAS_COMUNIDAD",
+                concepto="Gasto entre ejercicios",
+                periodo_desde=date(2025, 12, 16),
+                periodo_hasta=date(2026, 1, 15),
+                dia_hasta_incluido=True,
+                base=3100,
+                iva_importe=0,
+                retencion_importe=0,
+                total=3100,
+                importe_negativo=negativo,
+                tratamiento="CONTABILIZAR",
+            )
+        )
+
+        session.commit()
+
+    # El usuario exporta el informe del ejercicio 2025.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+            "exportar": "xlsx",
+        },
+    )
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    hoja = libro.active
+
+    inicio = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Repartos",
+    )
+
+    cabecera = inicio + 1
+
+    # En un inmueble independiente no existe
+    # columna de participación.
+    assert [
+        hoja.cell(cabecera, columna).value
+        for columna in range(1, 7)
+    ] == [
+        "Fecha",
+        "Concepto y período",
+        "Destino",
+        "Días",
+        "Original (€)",
+        "Importe (€)",
+    ]
+
+    primera = cabecera + 1
+
+    signo = -1 if negativo else 1
+
+    assert hoja.cell(
+        primera, 1
+    ).value.date() == date(2025, 12, 20)
+
+    assert hoja.cell(
+        primera, 2
+    ).value == (
+        "Gasto entre ejercicios\n"
+        "16/12/2025 – 15/01/2026"
+    )
+
+    assert hoja.cell(
+        primera, 3
+    ).value == (
+        "IRPF-PISO — Contrato 1\n"
+        "16/12/2025 – 31/12/2025"
+    )
+
+    assert hoja.cell(
+        primera, 4
+    ).value == 16
+
+    # Los repartos conservan el importe completo,
+    # independientemente de la titularidad.
+    assert hoja.cell(
+        primera, 5
+    ).value == signo * 31
+
+    assert hoja.cell(
+        primera, 6
+    ).value == signo * 16
+
+    # La parte correspondiente al siguiente ejercicio
+    # sigue justificándose, pero no se incluye en el resumen.
+    assert hoja.cell(
+        primera + 1, 3
+    ).value == (
+        "Fuera de los períodos del informe "
+        "(no incluido en el resumen)"
+    )
+
+    assert hoja.cell(
+        primera + 1, 6
+    ).value == signo * 15
+
+    rangos = {
+        str(rango)
+        for rango in hoja.merged_cells.ranges
+    }
+
+    for columna in ("A", "B", "E"):
+
+        assert (
+            f"{columna}{primera}:"
+            f"{columna}{primera + 1}"
+        ) in rangos
+
+    assert (
+        f"C{primera + 1}:D{primera + 1}"
+    ) in rangos
+
+    # El resumen solo incorpora la parte deducible
+    # correspondiente al 50 % de titularidad.
+    fila_comunidad = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Comunidad",
+    )
+
+    assert hoja.cell(
+        fila_comunidad,
+        4,
+    ).value == signo * 8
+
+
+def test_irpf_xlsx_sin_repartos(
+    consulta_irpf,
+):
+    """No genera una tabla de repartos vacía."""
+
+    client, identificadores = consulta_irpf
+
+    # El usuario exporta un informe que no contiene
+    # gastos que deban distribuirse.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": identificadores["IRPF-PISO"],
+            "exportar": "xlsx",
+        },
+    )
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    hoja = libro.active
+
+    inicio = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Repartos",
+    )
+
+    assert hoja.cell(
+        inicio + 1,
+        1,
+    ).value == "No hay gastos repartidos."
 
 

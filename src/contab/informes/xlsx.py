@@ -16,6 +16,7 @@ from openpyxl.utils import (
 )
 from openpyxl.worksheet.pagebreak import Break
 from openpyxl.worksheet.worksheet import Worksheet
+from textwrap import wrap
 
 from contab.informes.detalle_ingresos_gastos import (
     DetalleIngresosGastos,
@@ -3245,6 +3246,253 @@ def _escribir_desglose_proveedores_irpf_xlsx(
     return fila
 
 
+def _escribir_repartos_irpf_xlsx(
+    hoja: Worksheet,
+    informe: InformeIRPF,
+    fila: int,
+    ultima_columna: int,
+) -> int:
+    """Escribe la tabla justificativa de repartos."""
+
+    _escribir_titulo_irpf_xlsx(
+        hoja,
+        fila,
+        "Repartos",
+        ultima_columna,
+    )
+
+    fila += 1
+
+    if not informe.repartos:
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            1,
+            "No hay gastos repartidos.",
+            hasta_columna=ultima_columna,
+        )
+
+        return fila + 1
+
+    subdividido = informe.inmueble.tipo == "T"
+
+    columna_original = 6 if subdividido else 5
+    columna_importe = columna_original + 1
+
+    encabezados = [
+        ("Fecha", "right"),
+        ("Concepto y período", "left"),
+        ("Destino", "left"),
+        ("Días", "right"),
+    ]
+
+    if subdividido:
+        encabezados.append(
+            ("Participación", "right")
+        )
+
+    encabezados.extend([
+        ("Original (€)", "right"),
+        ("Importe (€)", "right"),
+    ])
+
+    for columna, (etiqueta, alineacion) in enumerate(
+        encabezados,
+        start=1,
+    ):
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            columna,
+            etiqueta,
+            negrita=True,
+            alineacion=alineacion,
+        )
+
+    fila += 1
+
+    for reparto in informe.repartos:
+
+        primera_fila = fila
+
+        concepto = (
+            f"{reparto.concepto}\n"
+            f"{reparto.desde:%d/%m/%Y} – "
+            f"{reparto.hasta:%d/%m/%Y}"
+        )
+
+        # Datos comunes del apunte.
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            1,
+            reparto.fecha,
+            formato=_FORMATO_FECHA_IRPF,
+        )
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            2,
+            concepto,
+        )
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            columna_original,
+            _importe_irpf_xlsx(
+                reparto.importe_original
+            ),
+            formato=_FORMATO_IMPORTE_IRPF,
+        )
+
+        # Destinos e importes del reparto.
+        for imputacion in reparto.imputaciones:
+
+            destino = imputacion.periodo.etiqueta
+
+            if (
+                imputacion.desde != reparto.desde
+                or imputacion.hasta != reparto.hasta
+            ):
+                destino += (
+                    f"\n{imputacion.desde:%d/%m/%Y} – "
+                    f"{imputacion.hasta:%d/%m/%Y}"
+                )
+
+            _escribir_celda_irpf_xlsx(
+                hoja,
+                fila,
+                3,
+                destino,
+            )
+
+            _escribir_celda_irpf_xlsx(
+                hoja,
+                fila,
+                4,
+                imputacion.dias,
+                formato="0",
+            )
+
+            if subdividido:
+
+                _escribir_celda_irpf_xlsx(
+                    hoja,
+                    fila,
+                    5,
+                    _porcentaje_irpf_xlsx(
+                        imputacion.participacion
+                    ),
+                    formato=_FORMATO_PORCENTAJE_IRPF,
+                )
+
+            _escribir_celda_irpf_xlsx(
+                hoja,
+                fila,
+                columna_importe,
+                _importe_irpf_xlsx(
+                    imputacion.importe
+                ),
+                formato=_FORMATO_IMPORTE_IRPF,
+            )
+
+            # Reservar altura suficiente para el destino
+            # y su intervalo cuando sea necesario.
+            numero_lineas = sum(
+                max(1, len(wrap(linea, width=33)))
+                for linea in destino.splitlines()
+            )
+
+            hoja.row_dimensions[fila].height = max(
+                17,
+                numero_lineas * 15 + 2,
+            )
+
+            fila += 1
+
+        # Parte del gasto que queda fuera de los períodos
+        # contemplados en el informe.
+        if (
+            reparto.importe_fuera_periodos
+            or not reparto.imputaciones
+        ):
+
+            _escribir_celda_irpf_xlsx(
+                hoja,
+                fila,
+                3,
+                (
+                    "Fuera de los períodos del informe "
+                    "(no incluido en el resumen)"
+                ),
+                hasta_columna=columna_original - 1,
+            )
+
+            _escribir_celda_irpf_xlsx(
+                hoja,
+                fila,
+                columna_importe,
+                _importe_irpf_xlsx(
+                    reparto.importe_fuera_periodos
+                ),
+                formato=_FORMATO_IMPORTE_IRPF,
+            )
+
+            hoja.row_dimensions[fila].height = 32
+
+            fila += 1
+
+        # Combinar verticalmente las celdas que contienen
+        # los datos comunes del apunte.
+        ultima_fila = fila - 1
+
+        if ultima_fila > primera_fila:
+
+            for columna in (
+                1,
+                2,
+                columna_original,
+            ):
+                hoja.merge_cells(
+                    start_row=primera_fila,
+                    start_column=columna,
+                    end_row=ultima_fila,
+                    end_column=columna,
+                )
+
+        # Asegurar que el conjunto de filas dispone
+        # de altura suficiente para el concepto.
+        numero_lineas = sum(
+            max(1, len(wrap(linea, width=20)))
+            for linea in concepto.splitlines()
+        )
+
+        altura_necesaria = numero_lineas * 15 + 2
+
+        altura_disponible = sum(
+            hoja.row_dimensions[numero_fila].height or 17
+            for numero_fila in range(
+                primera_fila,
+                fila,
+            )
+        )
+
+        if altura_necesaria > altura_disponible:
+
+            dimension = hoja.row_dimensions[primera_fila]
+
+            dimension.height = (
+                (dimension.height or 17)
+                + altura_necesaria
+                - altura_disponible
+            )
+
+    return fila
+
+
 def generar_xlsx_irpf(
     informe: InformeIRPF,
 ) -> bytes:
@@ -3400,6 +3648,14 @@ def generar_xlsx_irpf(
         fila + 1,
         ultima_columna,
         categorias,
+    )
+
+    # Repartos de gastos.
+    fila = _escribir_repartos_irpf_xlsx(
+        hoja,
+        informe,
+        fila + 1,
+        ultima_columna,
     )
 
     # Recalcular las fórmulas al abrir el libro.

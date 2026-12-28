@@ -2697,6 +2697,20 @@ the deduction limit, net income and rental income reductions.
 
 Supplier selection and grouping are not recalculated in Excel.
 
+The XLSX export includes a compact expense allocation table.
+
+It reuses the allocations prepared by the IRPF service,
+preserving historical participation percentages, accounting
+amounts, allocated days and amounts outside the reporting periods.
+
+Amounts represent the full property, before applying ownership.
+
+Allocations are not recalculated in Excel.
+
+Common accounting entry cells are merged vertically.
+Row heights are adjusted to accommodate wrapped text
+without changing the common worksheet column widths.
+
 
 #### Remaining implementation
 
