@@ -1825,26 +1825,24 @@ Keep each declaration together when printing.
 
 ### Annual IRPF report
 
-The HTML report is implemented and its presentation
-has been validated by the user against Renta WEB.
+The annual IRPF report and its XLSX export are complete
+within the agreed functional scope.
 
-The report is still under development. Property identification,
-annual fiscal data, contracts, rental and vacant periods,
-imputed real-estate income, accounting entries and expense
-allocations are obtained from real data.
+The HTML presentation has been validated by the user
+against Renta WEB.
 
-Property and lifetime usufruct depreciation is calculated
-from real data.
+Both formats use real accounting, contractual and fiscal data
+and share the same report preparation services.
 
-Rental income reductions are calculated using the proposed
-ordinary percentages.
+Property and lifetime usufruct depreciation, ordinary rental
+income reductions, fiscal expense classification, expense
+deduction limits and Annex D supplier breakdown are implemented.
 
-Special reduction regimes are not determined automatically.
+Special fiscal regimes and the limitations documented below
+remain outside the current implementation scope.
 
-Fiscal classification of expenses is implemented through
-an independent configuration in contab.ini.
-
-It must not yet be used to prepare tax returns.
+The user retains responsibility for validating the fiscal
+results against Renta WEB before submitting the tax return.
 
 Route:
 
@@ -1862,6 +1860,7 @@ Implementation:
 - `src/contab/periodos.py`
 - `src/contab/fiscalidad.py`
 - `src/contab/calculos.py`
+- `src/contab/informes/xlsx.py`
 
 Tests:
 
@@ -1879,11 +1878,14 @@ Tests:
 - `_preparar_desglose_proveedores()`
 
 The report uses structured data rather than generated HTML
-inside calculation services. Replace simulated functionality
-incrementally while preserving the report's overall structure.
+inside calculation services.
 
-HTML and future XLSX export must share the same report data
-and calculation logic.
+HTML presentation and XLSX export share the same prepared
+report data and fiscal calculation logic.
+
+Spreadsheet formulas implement simple calculations without
+duplicating accounting allocation or complex fiscal rules.
+
 
 #### Report structure
 
@@ -1947,11 +1949,12 @@ corresponding information in the report.
 - Do not persist calculated depreciation automatically.
 - Do not include documentary references in the report.
 
-The user controls when the report becomes available for
-actual tax preparation. Do not introduce temporary warning
-mechanisms solely for the simulated development stages.
+The user controls the final fiscal adjustments and the
+registration of actually applied depreciation.
 
-No database changes are required by the report skeleton.
+No additional database migrations are required by the
+completed report and XLSX export.
+
 
 #### Rental and vacant periods
 
@@ -2446,6 +2449,7 @@ The annual expense deduction limit is calculated in
 
 `LimiteGastosIRPF` contains:
 
+- `ingresos`: original signed annual rental income.
 - `limite`: maximum deductible amount.
 - `gastos`: expenses subject to the limit.
 - `deducibles`: deductible expenses for the fiscal year.
@@ -2464,6 +2468,12 @@ The calculation is performed for the entire property,
 including all child units of subdivided properties.
 
 The limit is not applied independently to each contract.
+
+The original signed income is preserved independently
+of the deduction limit, which cannot be negative.
+
+Both HTML and XLSX display the actual income rather than
+substituting the deduction limit for negative income.
 
 Accounting expenses, allocation results and Annex D
 supplier amounts remain unchanged.
@@ -2604,8 +2614,16 @@ where practical, including:
 Percentage inputs must be exported as editable numeric
 cells with percentage formatting.
 
-Rental income reduction formulas must use the editable
+Rental income reduction formulas use the editable
 percentage and positive net rental income.
+
+Reduction percentages must be numeric and within the
+range from 0 % to 100 %.
+
+Missing or invalid percentages leave the reduction and
+reduced net income undetermined.
+
+An explicitly entered zero percentage remains valid.
 
 Monetary formulas must preserve cent-level rounding.
 
@@ -2763,15 +2781,67 @@ or withholding is represented by a known zero.
 Withholding attributed by owners' associations is excluded
 from the rental income control totals.
 
+#### Spreadsheet editing boundaries
 
-#### Remaining implementation
+The XLSX export is intended for exceptional fiscal adjustments,
+not as an alternative accounting application.
+
+Ordinary income and expense amounts can be adjusted in the
+corresponding contract details.
+
+For fiscal categories included in Annex D, the fiscal summary
+depends on supplier breakdown amounts, not on the original
+accounting detail.
+
+Supplier amounts are already adjusted to ownership.
+Changes to ownership, property participation, contracts,
+accounting allocations and fiscal calculation inputs must
+therefore be made in Contab before exporting a new workbook.
+
+Spreadsheet adjustments do not modify persistent data.
+
+#### Final verification
+
+The complete pytest suite and the functional and visual
+checks of both report formats have passed.
+
+Additional independent spreadsheet recalculation checks
+using LibreOffice Calc confirmed agreement with Contab
+for six synthetic scenarios:
+
+- Rental property with partial ownership.
+- Missing fiscal depreciation data.
+- Expenses exceeding the annual deduction limit.
+- Negative rental income.
+- Subdivided property with simultaneous uses and vacancy.
+- Property vacant throughout the fiscal year.
+
+Regression tests also cover the preservation of signed
+income in the expense deduction limit section and validation
+of editable rental income reduction percentages.
+
+#### Deferred extensions and fiscal verification
+
+The annual IRPF report and its XLSX export are complete
+within the current functional scope.
+
+Deferred functional extensions:
 
 - Individual fiscal classification overrides on accounting entries.
 - Depreciation of investments, improvements and movable assets.
-- Final validation of fiscal expense treatment.
-- Final validation of depreciation data entry in Renta WEB,
-  particularly for simultaneous property uses.
-- XLSX export.
+- Financing expenses and outstanding expense deductions
+  carried forward between fiscal years.
+
+Fiscal verification still required for exceptional cases:
+
+- Expense treatment, including reimbursed expenses.
+- Depreciation data entry in Renta WEB for simultaneous
+  property uses.
+- Allocation of deductible expenses between contracts
+  when the annual property limit is exceeded.
+
+These limitations do not require changes to the current
+report architecture.
 
 
 ## Bank import and reconciliation

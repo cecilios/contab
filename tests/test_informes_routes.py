@@ -6576,6 +6576,112 @@ def test_irpf_muestra_limite_gastos(
     ] in filas
 
 
+def test_irpf_muestra_limite_gastos_ingresos_negativos(
+    consulta_irpf,
+):
+    """Distingue los ingresos negativos del límite de deducción."""
+
+    client, identificadores = consulta_irpf
+
+    inmueble_id = identificadores["IRPF-PISO"]
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        inmueble.porcentaje_titular = 5000
+
+        # El usuario contabiliza una rectificación
+        # superior a los ingresos del ejercicio.
+        session.add(
+            ApunteContable(
+                inmueble=inmueble,
+                fecha=date(2025, 3, 5),
+                naturaleza="INGRESO",
+                categoria="ING_INGRESOS",
+                subcategoria="ALQUILERES",
+                concepto="Rectificación de alquileres",
+                base=1400000,
+                iva_importe=0,
+                retencion_importe=0,
+                total=1400000,
+                importe_negativo=True,
+                tratamiento="CONTABILIZAR",
+            )
+        )
+
+        # Contabiliza también un gasto de reparación.
+        session.add(
+            ApunteContable(
+                inmueble=inmueble,
+                fecha=date(2025, 4, 5),
+                naturaleza="GASTO",
+                categoria="GAS_REPARACIONES",
+                concepto="Reparación",
+                base=60000,
+                iva_importe=0,
+                retencion_importe=0,
+                total=60000,
+                tratamiento="CONTABILIZAR",
+            )
+        )
+
+        session.commit()
+
+    # El usuario consulta el informe anual.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+        },
+    )
+
+    assert response.status_code == 200
+
+    html = response.text
+
+    inicio = html.index('id="limite-gastos-irpf"')
+    fin = html.index("</section>", inicio)
+
+    filas = _extraer_filas_detalle(
+        html[inicio:fin]
+    )
+
+    # Los ingresos conservan su signo,
+    # pero el límite no puede ser negativo.
+    assert [
+        "Ingresos íntegros",
+        "-1.000,00",
+    ] in filas
+
+    assert [
+        "Gastos de reparación y conservación del ejercicio",
+        "300,00",
+    ] in filas
+
+    assert [
+        "Límite de deducción",
+        "0,00",
+    ] in filas
+
+    assert [
+        "Gastos deducibles en el ejercicio",
+        "0,00",
+    ] in filas
+
+    assert [
+        "Gastos pendientes de deducción",
+        "300,00",
+    ] in filas
+
+
 @pytest.fixture
 def consulta_registro_amortizacion(consulta_irpf):
     """Prepara un inmueble con amortización calculable."""
@@ -7964,13 +8070,16 @@ def test_irpf_xlsx_resumen_contrato(
     assert porcentaje_excel.data_type == "n"
     assert "%" in porcentaje_excel.number_format
 
-    # Excel aplica la reducción únicamente
-    # sobre rendimientos positivos.
+    # Excel solo calcula la reducción si el porcentaje
+    # es numérico y está comprendido entre 0 % y 100 %.
     assert reduccion.value == (
-        f'=IF({porcentaje_excel.coordinate}=0,0,'
+        f'=IF(AND(ISNUMBER({porcentaje_excel.coordinate}),'
+        f'{porcentaje_excel.coordinate}>=0,'
+        f'{porcentaje_excel.coordinate}<=1),'
+        f'IF({porcentaje_excel.coordinate}=0,0,'
         f'IF(ISNUMBER({neto.coordinate}),'
         f'ROUND(MAX(0,{neto.coordinate})'
-        f'*{porcentaje_excel.coordinate},2),""))'
+        f'*{porcentaje_excel.coordinate},2),"")),"")'
     )
 
     assert reducido.value == (

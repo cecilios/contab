@@ -264,6 +264,7 @@ class LimiteGastosIRPF:
     del usuario y se expresan en céntimos de euro.
     """
 
+    ingresos: int
     limite: int
     gastos: int
     deducibles: int
@@ -1065,10 +1066,10 @@ def _calcular_limite_gastos(
     """Determina el importe deducible y el pendiente."""
 
     limite = max(0, ingresos)
-
     deducibles = min(gastos, limite)
 
     return LimiteGastosIRPF(
+        ingresos=ingresos,
         limite=limite,
         gastos=gastos,
         deducibles=deducibles,

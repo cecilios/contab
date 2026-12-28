@@ -2860,10 +2860,13 @@ def _completar_formulas_resumen_irpf_xlsx(
             )
 
             formula_reduccion = (
-                f'=IF({porcentaje}=0,0,'
+                f'=IF(AND(ISNUMBER({porcentaje}),'
+                f'{porcentaje}>=0,'
+                f'{porcentaje}<=1),'
+                f'IF({porcentaje}=0,0,'
                 f'IF(ISNUMBER({neto}),'
                 f'ROUND(MAX(0,{neto})'
-                f'*{porcentaje},2),""))'
+                f'*{porcentaje},2),"")),"")'
             )
 
             _escribir_formula_importe_irpf_xlsx(

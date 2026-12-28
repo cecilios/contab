@@ -89,9 +89,6 @@ los datos fiscales y de titularidad de los inmuebles.
 Facilita la cumplimentación de Renta WEB y la justificación
 de los ingresos y gastos declarados.
 
-Actualmente el informe está en desarrollo y todavía no debe
-utilizarse para confeccionar declaraciones fiscales.
-
 Se obtiene un informe por inmueble independiente o
 subdividido, incluyendo todos sus locales hijos.
 
@@ -106,7 +103,6 @@ de ejercicios no finalizados son provisionales.
 
 Los gastos anuales, como el seguro, el IBI y las tasas,
 deben registrarse indicando como período el ejercicio completo.
-
 Los gastos sin período informado se consideran puntuales.
 
 El informe justifica los repartos entre contratos y excluye
@@ -117,70 +113,59 @@ La clasificación fiscal se configura independientemente del
 plan contable en la sección `[clasificacion_fiscal_irpf]`
 de `contab.ini`.
 
-Los gastos pueden clasificarse como deducibles, amortizables,
-pendientes de revisión o no computables.
-
-Contab valida esta configuración al solicitar el informe.
-La clasificación fiscal no afecta a los demás informes.
-
 Los gastos amortizables y pendientes de revisión se muestran
 separadamente, sin deducirlos del rendimiento.
 
-### Límite de gastos deducibles
+Se calcula el límite de deducción de los gastos de reparación
+y conservación y se identifica el exceso pendiente de deducir.
+No se realiza el seguimiento de estos excesos entre ejercicios.
 
-El informe calcula el límite de deducción de los gastos
-de reparación y conservación para el conjunto del inmueble
-e identifica el exceso pendiente de deducir.
+Si se supera el límite y existen varios contratos, los
+rendimientos por contrato deben determinarse en Renta WEB.
 
-Los gastos pendientes no se registran automáticamente.
+El informe incluye el desglose de gastos por proveedores
+para facilitar la cumplimentación del Anexo D y permite
+acceder a la edición de los apuntes cuando sea necesario.
 
-Si se supera el límite y existen varios contratos,
-los rendimientos netos por contrato deben determinarse
-en Renta WEB.
+### Amortización y reducción por arrendamiento
 
-### Desglose de proveedores
+Contab calcula la amortización del inmueble o del usufructo
+vitalicio utilizando los datos fiscales registrados.
 
-Facilita la cumplimentación del Anexo D, agrupando los
-gastos por contrato, categoría fiscal y NIF del proveedor.
+No incluye la amortización de mejoras ni de bienes muebles.
 
-Los proveedores de mayor importe se presentan individualmente
-y los restantes se agrupan conforme a los límites del Anexo D.
+El cálculo del límite acumulado utiliza exclusivamente las
+amortizaciones de ejercicios anteriores registradas en Contab.
 
-El detalle permite identificar los gastos sin NIF y editar
-sus apuntes. Después de modificarlos, basta con actualizar
-el informe.
+La acción **Registrar** permite guardar la amortización total
+calculada. Si la realmente aplicada es diferente, debe
+introducirse manualmente en **Datos fiscales**.
 
-### Amortización
+Contab propone los porcentajes ordinarios de reducción por
+arrendamiento de vivienda. El usuario debe comprobarlos
+y puede modificarlos mediante la opción **Recalcular**,
+sin alterar los datos almacenados.
 
-Calcula la amortización del inmueble o del usufructo vitalicio,
-aplicando el 3 % y teniendo en cuenta los períodos arrendados,
-la titularidad y los límites correspondientes.
+Los resultados pendientes de cálculo se muestran mediante
+un guion en pantalla y como celdas vacías en Excel.
 
-El límite acumulado se calcula utilizando exclusivamente
-las amortizaciones de ejercicios anteriores registradas
-en Contab, cuyo histórico puede estar incompleto.
+### Exportación a Excel
 
-Una vez comprobada la amortización efectivamente aplicada
-en la declaración, puede utilizarse la acción **Registrar**
-situada junto a la amortización total.
+El informe puede exportarse a XLSX en una única hoja,
+con una estructura similar a la del informe en pantalla.
 
-Se registra el importe completo del inmueble o derecho,
-sin aplicar el porcentaje de titularidad.
+La hoja permite realizar ajustes exclusivamente fiscales,
+sin modificar los datos almacenados en Contab. Los totales,
+porcentajes y resultados derivados se recalculan mediante
+fórmulas.
 
-Si la amortización efectivamente aplicada es diferente
-de la calculada, debe introducirse manualmente en
-**Datos fiscales**.
+Los importes deben modificarse en el detalle correspondiente
+o, para las categorías incluidas en el Anexo D, en el
+desglose por proveedores.
 
-### Reducción por arrendamiento de vivienda
+Las modificaciones de titularidad, participación de locales,
+contratos, datos fiscales de origen y repartos deben
+realizarse en Contab y generar nuevamente el informe.
 
-Contab propone el porcentaje ordinario de reducción
-correspondiente a cada contrato de arrendamiento de vivienda.
-
-El usuario puede modificar los porcentajes y pulsar
-**Recalcular** para actualizar el informe. Pulsando
-**Consultar** se recuperan los porcentajes ordinarios.
-
-Los cambios no se almacenan en Contab.
-
-El usuario debe comprobar que los porcentajes aplicados
-son fiscalmente correctos.
+Excel no reproduce las reglas de cálculo fiscal ni de
+distribución contable de Contab.
