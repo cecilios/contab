@@ -2752,6 +2752,17 @@ summary and do not affect its calculation.
 
 Income and expense tables reuse shared writing functions.
 
+The XLSX export includes the three final IRPF control totals.
+
+These reference the imputed income, reduced net rental income
+and withholding amounts already calculated in the worksheet.
+
+Unknown results remain blank. The absence of rental contracts
+or withholding is represented by a known zero.
+
+Withholding attributed by owners' associations is excluded
+from the rental income control totals.
+
 
 #### Remaining implementation
 

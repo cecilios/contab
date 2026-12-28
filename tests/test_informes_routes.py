@@ -3809,6 +3809,131 @@ def test_irpf_muestra_totales_de_control(
         in texto_resumen
     )
 
+    # El usuario exporta a Excel el informe consultado.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+            "exportar": "xlsx",
+        },
+    )
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    hoja = libro.active
+
+    inicio_totales = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Totales de control IRPF",
+    )
+
+    inicio_detalle = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Detalle por períodos",
+    )
+
+    # El bloque contiene únicamente los tres conceptos
+    # necesarios para realizar el contraste con Renta WEB.
+    assert inicio_totales > inicio_detalle
+
+    assert [
+        hoja.cell(fila, 1).value
+        for fila in range(
+            inicio_totales + 1,
+            hoja.max_row + 1,
+        )
+    ] == [
+        "Renta inmobiliaria imputada",
+        "Rendimiento neto reducido del capital inmobiliario",
+        "Retenciones e ingresos a cuenta",
+    ]
+
+    renta = _celda_dato_irpf_xlsx(
+        hoja,
+        "Renta imputada",
+    )
+
+    renta_control = _celda_dato_irpf_xlsx(
+        hoja,
+        "Renta inmobiliaria imputada",
+    )
+
+    # La renta imputada final depende del apartado
+    # de períodos desalquilados.
+    assert renta_control.value == (
+        f'=IF(ISNUMBER({renta.coordinate}),'
+        f'{renta.coordinate},"")'
+    )
+
+    columna_total = (
+        6 if referencia == "IRPF-PADRE" else 5
+    )
+
+    fila_reducido = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Rendimiento neto reducido",
+    )
+
+    total_reducido = hoja.cell(
+        fila_reducido,
+        columna_total,
+    )
+
+    reducido_control = _celda_dato_irpf_xlsx(
+        hoja,
+        "Rendimiento neto reducido del capital inmobiliario",
+    )
+
+    # El resultado reducido procede de la columna
+    # Total del resumen, no de un cálculo independiente.
+    assert reducido_control.value == (
+        f'=IF(ISNUMBER({total_reducido.coordinate}),'
+        f'{total_reducido.coordinate},"")'
+    )
+
+    retenciones_control = _celda_dato_irpf_xlsx(
+        hoja,
+        "Retenciones e ingresos a cuenta",
+    )
+
+    if referencia == "IRPF-PADRE":
+
+        fila_retenciones = _fila_resumen_irpf_xlsx(
+            hoja,
+            "Retenciones",
+        )
+
+        total_retenciones = hoja.cell(
+            fila_retenciones,
+            columna_total,
+        )
+
+        assert retenciones_control.value == (
+            f'=IF(ISNUMBER({total_retenciones.coordinate}),'
+            f'{total_retenciones.coordinate},"")'
+        )
+
+    else:
+
+        # La inexistencia de retenciones es un cero conocido.
+        assert retenciones_control.value == 0
+        assert retenciones_control.data_type == "n"
+
+    # Los tres importes conservan el formato monetario
+    # y la alineación del resto del informe.
+    for celda in (
+        renta_control,
+        reducido_control,
+        retenciones_control,
+    ):
+        assert "0.00" in celda.number_format
+        assert celda.alignment.horizontal == "right"
+
 
 @pytest.mark.parametrize(
     (
@@ -4465,6 +4590,16 @@ def test_irpf_muestra_ingresos_reales_y_complementarios(
             max_col=1,
         )
     )
+
+    # Las retenciones atribuidas por comunidades
+    # no se trasladan al total de los alquileres.
+    retenciones_control = _celda_dato_irpf_xlsx(
+        hoja,
+        "Retenciones e ingresos a cuenta",
+    )
+
+    assert retenciones_control.value == 0
+    assert retenciones_control.data_type == "n"
 
 
 def test_irpf_oculta_secciones_complementarias_vacias(
@@ -8352,6 +8487,43 @@ def test_irpf_xlsx_resumen_amortizacion_desconocida(
         for celda in fila
     )
 
+    # Los totales finales tampoco convierten
+    # los resultados pendientes de cálculo en ceros.
+    fila_reducido = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Rendimiento neto reducido",
+    )
+
+    reducido = hoja.cell(
+        fila_reducido,
+        5,
+    )
+
+    reducido_control = _celda_dato_irpf_xlsx(
+        hoja,
+        "Rendimiento neto reducido del capital inmobiliario",
+    )
+
+    assert reducido_control.value == (
+        f'=IF(ISNUMBER({reducido.coordinate}),'
+        f'{reducido.coordinate},"")'
+    )
+
+    renta = _celda_dato_irpf_xlsx(
+        hoja,
+        "Renta imputada",
+    )
+
+    renta_control = _celda_dato_irpf_xlsx(
+        hoja,
+        "Renta inmobiliaria imputada",
+    )
+
+    assert renta_control.value == (
+        f'=IF(ISNUMBER({renta.coordinate}),'
+        f'{renta.coordinate},"")'
+    )
+
 
 @pytest.mark.parametrize(
     ("anio", "revision", "porcentaje", "dias_anio"),
@@ -9930,5 +10102,83 @@ def test_irpf_xlsx_ingresos_sin_asignar_iva(
     assert hoja.cell(fila, 6).value == 0
 
     assert hoja.cell(fila, 7).value
+
+
+def test_irpf_xlsx_totales_control_sin_contratos(
+    consulta_registro_amortizacion,
+):
+    """Genera los totales de un inmueble no arrendado."""
+
+    client, inmueble_id = consulta_registro_amortizacion
+
+    # El usuario consulta el ejercicio anterior al
+    # inicio del contrato. Existen datos fiscales de 2024.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2024",
+            "inmueble_id": inmueble_id,
+            "exportar": "xlsx",
+        },
+    )
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    hoja = libro.active
+
+    assert any(
+        celda.value == "No hay contratos en el ejercicio."
+        for fila in hoja.iter_rows()
+        for celda in fila
+    )
+
+    renta = _celda_dato_irpf_xlsx(
+        hoja,
+        "Renta imputada",
+    )
+
+    renta_control = _celda_dato_irpf_xlsx(
+        hoja,
+        "Renta inmobiliaria imputada",
+    )
+
+    # La ausencia de contratos no impide calcular
+    # la renta inmobiliaria imputada.
+    assert renta_control.value == (
+        f'=IF(ISNUMBER({renta.coordinate}),'
+        f'{renta.coordinate},"")'
+    )
+
+    reducido_control = _celda_dato_irpf_xlsx(
+        hoja,
+        "Rendimiento neto reducido del capital inmobiliario",
+    )
+
+    retenciones_control = _celda_dato_irpf_xlsx(
+        hoja,
+        "Retenciones e ingresos a cuenta",
+    )
+
+    # No existen rendimientos por alquiler ni retenciones.
+    assert reducido_control.value == 0
+    assert reducido_control.data_type == "n"
+
+    assert retenciones_control.value == 0
+    assert retenciones_control.data_type == "n"
+
+
+    # Las retenciones atribuidas por comunidades
+    # no se trasladan al total de los alquileres.
+    retenciones_control = _celda_dato_irpf_xlsx(
+        hoja,
+        "Retenciones e ingresos a cuenta",
+    )
+
+    assert retenciones_control.value == 0
+    assert retenciones_control.data_type == "n"
 
 

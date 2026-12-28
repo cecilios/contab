@@ -4401,6 +4401,101 @@ def _escribir_complementarios_irpf_xlsx(
     return fila
 
 
+def _escribir_totales_control_irpf_xlsx(
+    hoja: Worksheet,
+    informe: InformeIRPF,
+    fila: int,
+    ultima_columna: int,
+    filas: dict[str, int],
+    referencia_renta_imputada: str,
+) -> int:
+    """Escribe los totales para el contraste con Renta WEB."""
+
+    _escribir_titulo_irpf_xlsx(
+        hoja,
+        fila,
+        "Totales de control IRPF",
+        ultima_columna,
+    )
+
+    fila += 1
+
+    columna_total = (
+        4 + len(informe.resumen.contratos)
+    )
+
+    conceptos = [
+        (
+            "Rendimiento neto reducido del capital inmobiliario",
+            "Rendimiento neto reducido",
+        ),
+        (
+            "Retenciones e ingresos a cuenta",
+            "Retenciones",
+        ),
+    ]
+
+    referencias: list[tuple[str, str | None]] = [
+        (
+            "Renta inmobiliaria imputada",
+            referencia_renta_imputada,
+        ),
+    ]
+
+    # Obtener las referencias de la columna Total
+    # de los correspondientes conceptos del resumen.
+    for etiqueta, concepto in conceptos:
+
+        fila_resumen = filas.get(concepto)
+
+        referencia = (
+            hoja.cell(
+                fila_resumen,
+                columna_total,
+            ).coordinate
+            if fila_resumen is not None
+            else None
+        )
+
+        referencias.append(
+            (etiqueta, referencia)
+        )
+
+    for etiqueta, referencia in referencias:
+
+        if referencia is None:
+
+            # No existen contratos o retenciones.
+            valor = 0
+
+            formula = False
+
+        else:
+
+            # Mantener vacío un resultado desconocido,
+            # distinguiéndolo de un cero conocido.
+            valor = (
+                f'=IF(ISNUMBER({referencia}),'
+                f'{referencia},"")'
+            )
+
+            formula = True
+
+        _escribir_dato_irpf_xlsx(
+            hoja,
+            fila,
+            etiqueta,
+            valor,
+            ancho_etiqueta=3,
+            formato=_FORMATO_IMPORTE_IRPF,
+            formula=formula,
+        )
+
+        fila += 1
+
+    return fila
+
+
 def generar_xlsx_irpf(
     informe: InformeIRPF,
 ) -> bytes:
@@ -4584,6 +4679,16 @@ def generar_xlsx_irpf(
         fila + 1,
         ultima_columna,
         referencias_datos,
+    )
+
+    # Totales generales de control.
+    fila = _escribir_totales_control_irpf_xlsx(
+        hoja,
+        informe,
+        fila + 1,
+        ultima_columna,
+        filas,
+        referencia_renta_imputada,
     )
 
     # Recalcular las fórmulas al abrir el libro.
