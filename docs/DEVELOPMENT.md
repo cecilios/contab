@@ -2711,6 +2711,27 @@ Common accounting entry cells are merged vertically.
 Row heights are adjusted to accommodate wrapped text
 without changing the common worksheet column widths.
 
+The XLSX export includes accounting details for each rental
+contract, preserving the original full-property amounts.
+
+Vacant periods display only their dates and duration.
+
+Detail totals are calculated using spreadsheet formulas.
+The fiscal summary references income, VAT, withholding
+and expense amounts from the corresponding contract details.
+
+Ownership is applied after aggregating each fiscal category,
+with monetary rounding to two decimal places.
+
+Categories included in Annex D retain their existing formula
+dependencies on the supplier breakdown.
+
+Accounting allocations and fiscal classifications are not
+recalculated in Excel.
+
+Row-height estimation is shared between the allocation
+and accounting detail sections.
+
 
 #### Remaining implementation
 

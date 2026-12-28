@@ -7372,9 +7372,80 @@ def test_irpf_xlsx_resumen_contrato(
         4,
     )
 
-    # Los ingresos y gastos incorporan la titularidad.
-    assert ingresos.value == 6000
-    assert comunidad.value == 500
+    # Los importes contables completos se encuentran
+    # en el detalle del contrato.
+    inicio_detalle = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Detalle por períodos",
+    )
+
+    fila_ingreso_detalle = next(
+        fila[0].row
+        for fila in hoja.iter_rows(
+            min_row=inicio_detalle + 1,
+        )
+        if fila[2].value == "Alquiler de prueba"
+    )
+
+    fila_gasto_detalle = next(
+        fila[0].row
+        for fila in hoja.iter_rows(
+            min_row=inicio_detalle + 1,
+        )
+        if fila[2].value == "Cuota de comunidad"
+    )
+
+    assert hoja.cell(
+        fila_ingreso_detalle,
+        4,
+    ).value == 12000
+
+    assert hoja.cell(
+        fila_gasto_detalle,
+        5,
+    ).value == 1000
+
+    # Los totales del detalle se calculan con fórmulas.
+    fila_total_detalle = next(
+        fila[0].row
+        for fila in hoja.iter_rows(
+            min_row=inicio_detalle + 1,
+            max_col=1,
+        )
+        if fila[0].value == "Total"
+    )
+
+    total_ingresos = hoja.cell(
+        fila_total_detalle,
+        4,
+    )
+
+    total_gastos = hoja.cell(
+        fila_total_detalle,
+        5,
+    )
+
+    assert total_ingresos.value == (
+        f"=ROUND(SUM(D{fila_ingreso_detalle}:"
+        f"D{fila_gasto_detalle}),2)"
+    )
+
+    assert total_gastos.value == (
+        f"=ROUND(SUM(E{fila_ingreso_detalle}:"
+        f"E{fila_gasto_detalle}),2)"
+    )
+
+    # El resumen aplica la titularidad a los
+    # correspondientes importes del detalle.
+    assert ingresos.value == (
+        f"=ROUND({total_ingresos.coordinate}"
+        f"*{referencia_titularidad},2)"
+    )
+
+    assert comunidad.value == (
+        f"=ROUND(SUM(E{fila_gasto_detalle})"
+        f"*{referencia_titularidad},2)"
+    )
 
     # Los gastos totales se calculan mediante una fórmula.
     assert gastos.value == (
@@ -7596,15 +7667,49 @@ def test_irpf_xlsx_resumen_varios_contratos(
         "Ingresos íntegros",
     )
 
-    assert hoja.cell(
-        fila_ingresos,
-        4,
-    ).value == 6000
+    # Se localizan los totales del detalle
+    # de los dos contratos.
+    inicio_detalle = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Detalle por períodos",
+    )
 
-    assert hoja.cell(
-        fila_ingresos,
-        5,
-    ).value == 4000
+    totales = [
+        fila[3]
+        for fila in hoja.iter_rows(
+            min_row=inicio_detalle + 1,
+            max_col=4,
+        )
+        if fila[0].value == "Total"
+    ]
+
+    assert len(totales) == 2
+
+    titularidad = _celda_dato_irpf_xlsx(
+        hoja,
+        "Titularidad",
+    )
+
+    referencia_titularidad = (
+        f"${titularidad.column_letter}"
+        f"${titularidad.row}"
+    )
+
+    # Cada contrato referencia únicamente
+    # su propio total de ingresos.
+    for columna, total in enumerate(
+        totales,
+        start=4,
+    ):
+        assert total.data_type == "f"
+
+        assert hoja.cell(
+            fila_ingresos,
+            columna,
+        ).value == (
+            f"=ROUND({total.coordinate}"
+            f"*{referencia_titularidad},2)"
+        )
 
     fila_neto = _fila_resumen_irpf_xlsx(
         hoja,
@@ -8711,10 +8816,16 @@ def test_irpf_xlsx_proveedores_por_contrato(
     )
 
     # Cada contrato conserva su propio desglose.
+    fin_anexo = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Repartos",
+    ) - 1
+
     filas_contratos = [
         fila[0]
         for fila in hoja.iter_rows(
             min_row=inicio + 1,
+            max_row=fin_anexo,
             max_col=1,
         )
         if fila[0].value in (
@@ -8966,10 +9077,43 @@ def test_irpf_xlsx_reparto_entre_ejercicios(
         "Comunidad",
     )
 
+    inicio_detalle = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Detalle por períodos",
+    )
+
+    fila_gasto = next(
+        fila[0].row
+        for fila in hoja.iter_rows(
+            min_row=inicio_detalle + 1,
+        )
+        if fila[2].value == "Gasto entre ejercicios"
+    )
+
+    # El detalle conserva únicamente la parte imputada
+    # al contrato del ejercicio consultado.
+    assert hoja.cell(
+        fila_gasto,
+        5,
+    ).value == signo * 16
+
+    titularidad = _celda_dato_irpf_xlsx(
+        hoja,
+        "Titularidad",
+    )
+
+    referencia_titularidad = (
+        f"${titularidad.column_letter}"
+        f"${titularidad.row}"
+    )
+
     assert hoja.cell(
         fila_comunidad,
         4,
-    ).value == signo * 8
+    ).value == (
+        f"=ROUND(SUM(E{fila_gasto})"
+        f"*{referencia_titularidad},2)"
+    )
 
 
 def test_irpf_xlsx_sin_repartos(
@@ -9007,5 +9151,336 @@ def test_irpf_xlsx_sin_repartos(
         inicio + 1,
         1,
     ).value == "No hay gastos repartidos."
+
+
+def test_irpf_xlsx_detalle_inmueble_subdividido(
+    consulta_irpf,
+):
+    """Exporta separadamente los períodos de cada local."""
+
+    client, identificadores = consulta_irpf
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+
+        padre = session.get(
+            Inmueble,
+            identificadores["IRPF-PADRE"],
+        )
+
+        padre.porcentaje_titular = 5000
+
+        local2 = session.get(
+            Inmueble,
+            identificadores["IRPF-HIJO-2"],
+        )
+
+        # El usuario contabiliza dos gastos de comunidad
+        # correspondientes únicamente al segundo local.
+        for mes, base in (
+            (3, 10001),
+            (4, 20000),
+        ):
+            session.add(
+                ApunteContable(
+                    inmueble=local2,
+                    fecha=date(2025, mes, 5),
+                    naturaleza="GASTO",
+                    categoria="GAS_COMUNIDAD",
+                    concepto=f"Cuota marzo-abril {mes}",
+                    base=base,
+                    iva_importe=0,
+                    retencion_importe=0,
+                    total=base,
+                    tratamiento="CONTABILIZAR",
+                )
+            )
+
+        session.commit()
+
+    # El usuario exporta el informe del inmueble padre.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": identificadores["IRPF-PADRE"],
+            "exportar": "xlsx",
+        },
+    )
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    hoja = libro.active
+
+    inicio = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Detalle por períodos",
+    )
+
+    periodos = {
+        fila[0].value: fila[0].row
+        for fila in hoja.iter_rows(
+            min_row=inicio + 1,
+            max_col=1,
+        )
+        if fila[0].value in (
+            "IRPF-HIJO-1 — Contrato 1",
+            "IRPF-HIJO-2 — Desalquilado",
+            "IRPF-HIJO-2 — Contrato 1",
+        )
+    }
+
+    assert len(periodos) == 3
+
+    assert list(periodos) == [
+        "IRPF-HIJO-1 — Contrato 1",
+        "IRPF-HIJO-2 — Desalquilado",
+        "IRPF-HIJO-2 — Contrato 1",
+    ]
+
+    # El período desalquilado no contiene
+    # información económica.
+    desalquilado = periodos[
+        "IRPF-HIJO-2 — Desalquilado"
+    ]
+
+    contrato2 = periodos[
+        "IRPF-HIJO-2 — Contrato 1"
+    ]
+
+    assert hoja.cell(
+        desalquilado + 1,
+        1,
+    ).value == (
+        "01/01/2025 – 31/01/2025 · 31 días"
+    )
+
+    for fila in hoja.iter_rows(
+        min_row=desalquilado + 1,
+        max_row=contrato2 - 1,
+        min_col=4,
+        max_col=7,
+    ):
+        assert all(
+            celda.value is None
+            for celda in fila
+        )
+
+    # Los contratos de locales muestran IVA y retenciones.
+    cabeceras = [
+        fila[0].row
+        for fila in hoja.iter_rows(
+            min_row=inicio + 1,
+            max_col=7,
+        )
+        if fila[0].value == "Fecha"
+    ]
+
+    assert len(cabeceras) == 2
+
+    totales = [
+        fila[0].row
+        for fila in hoja.iter_rows(
+            min_row=inicio + 1,
+            max_col=1,
+        )
+        if fila[0].value == "Total"
+    ]
+
+    assert len(totales) == 2
+
+    titularidad = _celda_dato_irpf_xlsx(
+        hoja,
+        "Titularidad",
+    )
+
+    referencia_titularidad = (
+        f"${titularidad.column_letter}"
+        f"${titularidad.row}"
+    )
+
+    for columna_resumen, cabecera, total in zip(
+        (4, 5),
+        cabeceras,
+        totales,
+    ):
+        assert [
+            hoja.cell(cabecera, columna).value
+            for columna in range(1, 8)
+        ] == [
+            "Fecha",
+            "Categoría",
+            "Concepto",
+            "Ingresos (€)",
+            "Gastos (€)",
+            "IVA (€)",
+            "Retención (€)",
+        ]
+
+        primera = cabecera + 1
+
+        # Los ingresos y sus componentes fiscales
+        # se exportan antes de aplicar la titularidad.
+        assert hoja.cell(primera, 4).value == 12000
+        assert hoja.cell(primera, 6).value == 2520
+        assert hoja.cell(primera, 7).value == 2280
+
+        for concepto, letra in (
+            ("Ingresos íntegros", "D"),
+            ("IVA repercutido", "F"),
+            ("Retenciones", "G"),
+        ):
+            fila_resumen = _fila_resumen_irpf_xlsx(
+                hoja,
+                concepto,
+            )
+
+            assert hoja.cell(
+                fila_resumen,
+                columna_resumen,
+            ).value == (
+                f"=ROUND({letra}{total}"
+                f"*{referencia_titularidad},2)"
+            )
+
+    # Los gastos del segundo local se acumulan
+    # antes de aplicar la titularidad y redondear.
+    filas_gastos = [
+        fila[0].row
+        for fila in hoja.iter_rows(
+            min_row=contrato2 + 1,
+            max_col=5,
+        )
+        if fila[2].value in (
+            "Cuota marzo-abril 3",
+            "Cuota marzo-abril 4",
+        )
+    ]
+
+    assert len(filas_gastos) == 2
+
+    assert [
+        hoja.cell(fila, 5).value
+        for fila in filas_gastos
+    ] == [
+        100.01,
+        200,
+    ]
+
+    fila_comunidad = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Comunidad",
+    )
+
+    assert hoja.cell(
+        fila_comunidad,
+        4,
+    ).value == 0
+
+    referencias = ",".join(
+        f"E{fila}"
+        for fila in filas_gastos
+    )
+
+    assert hoja.cell(
+        fila_comunidad,
+        5,
+    ).value == (
+        f"=ROUND(SUM({referencias})"
+        f"*{referencia_titularidad},2)"
+    )
+
+
+def test_irpf_xlsx_detalle_contrato_sin_apuntes(
+    consulta_irpf,
+):
+    """Un contrato sin apuntes conserva totales conocidos."""
+
+    client, identificadores = consulta_irpf
+
+    inmueble_id = identificadores["IRPF-PISO"]
+
+    session_factory = client.application.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+
+        inmueble = session.get(
+            Inmueble,
+            inmueble_id,
+        )
+
+        # El contrato existe, pero todavía no se han
+        # contabilizado ingresos ni gastos.
+        for apunte in list(inmueble.apuntes_contables):
+            session.delete(apunte)
+
+        session.commit()
+
+    # El usuario exporta el informe de ese inmueble.
+    response = client.get(
+        "/informes/irpf",
+        query_string={
+            "anio": "2025",
+            "inmueble_id": inmueble_id,
+            "exportar": "xlsx",
+        },
+    )
+
+    assert response.status_code == 200
+
+    libro = load_workbook(
+        BytesIO(response.data)
+    )
+
+    hoja = libro.active
+
+    inicio = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Detalle por períodos",
+    )
+
+    fila_total = next(
+        fila[0].row
+        for fila in hoja.iter_rows(
+            min_row=inicio + 1,
+            max_col=1,
+        )
+        if fila[0].value == "Total"
+    )
+
+    assert hoja.cell(fila_total, 4).value == 0
+    assert hoja.cell(fila_total, 5).value == 0
+
+    titularidad = _celda_dato_irpf_xlsx(
+        hoja,
+        "Titularidad",
+    )
+
+    referencia_titularidad = (
+        f"${titularidad.column_letter}"
+        f"${titularidad.row}"
+    )
+
+    fila_ingresos = _fila_resumen_irpf_xlsx(
+        hoja,
+        "Ingresos íntegros",
+    )
+
+    assert hoja.cell(
+        fila_ingresos,
+        4,
+    ).value == (
+        f"=ROUND(D{fila_total}"
+        f"*{referencia_titularidad},2)"
+    )
 
 

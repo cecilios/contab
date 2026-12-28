@@ -23,6 +23,7 @@ from contab.informes.detalle_ingresos_gastos import (
 )
 from contab.informes.irpf import (
     DesgloseProveedoresIRPF,
+    DetallePeriodoIRPF,
     InformeIRPF,
 )
 
@@ -3246,6 +3247,20 @@ def _escribir_desglose_proveedores_irpf_xlsx(
     return fila
 
 
+def _altura_texto_irpf_xlsx(
+    texto: str,
+    anchura: int,
+) -> int:
+    """Estima la altura necesaria para un texto multilínea."""
+
+    numero_lineas = sum(
+        max(1, len(wrap(linea, width=anchura)))
+        for linea in texto.splitlines()
+    )
+
+    return max(17, numero_lineas * 15 + 2)
+
+
 def _escribir_repartos_irpf_xlsx(
     hoja: Worksheet,
     informe: InformeIRPF,
@@ -3401,14 +3416,8 @@ def _escribir_repartos_irpf_xlsx(
 
             # Reservar altura suficiente para el destino
             # y su intervalo cuando sea necesario.
-            numero_lineas = sum(
-                max(1, len(wrap(linea, width=33)))
-                for linea in destino.splitlines()
-            )
-
-            hoja.row_dimensions[fila].height = max(
-                17,
-                numero_lineas * 15 + 2,
+            hoja.row_dimensions[fila].height = (
+                _altura_texto_irpf_xlsx(destino, 33)
             )
 
             fila += 1
@@ -3465,12 +3474,9 @@ def _escribir_repartos_irpf_xlsx(
 
         # Asegurar que el conjunto de filas dispone
         # de altura suficiente para el concepto.
-        numero_lineas = sum(
-            max(1, len(wrap(linea, width=20)))
-            for linea in concepto.splitlines()
+        altura_necesaria = (
+            _altura_texto_irpf_xlsx(concepto, 20)
         )
-
-        altura_necesaria = numero_lineas * 15 + 2
 
         altura_disponible = sum(
             hoja.row_dimensions[numero_fila].height or 17
@@ -3489,6 +3495,390 @@ def _escribir_repartos_irpf_xlsx(
                 + altura_necesaria
                 - altura_disponible
             )
+
+    return fila
+
+
+def _escribir_detalle_contrato_irpf_xlsx(
+    hoja: Worksheet,
+    detalle: DetallePeriodoIRPF,
+    fila: int,
+    mostrar_iva: bool,
+    mostrar_retenciones: bool,
+) -> tuple[int, dict[str, str], dict[str, list[str]]]:
+    """Escribe los apuntes de un contrato y sus totales."""
+
+    conceptos = [
+        ("Ingresos íntegros", "Ingresos (€)"),
+        ("Total gastos contabilizados", "Gastos (€)"),
+    ]
+
+    if mostrar_iva:
+        conceptos.append(
+            ("IVA repercutido", "IVA (€)")
+        )
+
+    if mostrar_retenciones:
+        conceptos.append(
+            ("Retenciones", "Retención (€)")
+        )
+
+    columnas_importes = {
+        concepto: columna
+        for columna, (concepto, _) in enumerate(
+            conceptos,
+            start=4,
+        )
+    }
+
+    encabezados = [
+        "Fecha",
+        "Categoría",
+        "Concepto",
+        *[etiqueta for _, etiqueta in conceptos],
+    ]
+
+    for columna, etiqueta in enumerate(
+        encabezados,
+        start=1,
+    ):
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            columna,
+            etiqueta,
+            negrita=True,
+            alineacion=(
+                "left"
+                if columna in (2, 3)
+                else "right"
+            ),
+        )
+
+    fila += 1
+
+    primera_fila = fila
+
+    gastos_por_categoria: dict[str, list[str]] = {}
+
+    for linea in detalle.lineas:
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            1,
+            linea.fecha,
+            formato=_FORMATO_FECHA_IRPF,
+        )
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            2,
+            linea.categoria,
+        )
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            3,
+            linea.concepto,
+        )
+
+        # Los importes corresponden al inmueble completo,
+        # antes de aplicar el porcentaje de titularidad.
+        importes = {
+            "Ingresos íntegros": (
+                linea.importe
+                if linea.es_ingreso
+                else None
+            ),
+            "Total gastos contabilizados": (
+                linea.importe
+                if not linea.es_ingreso
+                else None
+            ),
+            "IVA repercutido": (
+                linea.iva_importe
+                if linea.es_ingreso and linea.iva_importe
+                else None
+            ),
+            "Retenciones": (
+                linea.retencion_importe
+                if linea.es_ingreso and linea.retencion_importe
+                else None
+            ),
+        }
+
+        for concepto, columna in columnas_importes.items():
+
+            _escribir_celda_irpf_xlsx(
+                hoja,
+                fila,
+                columna,
+                _importe_irpf_xlsx(
+                    importes[concepto]
+                ),
+                formato=_FORMATO_IMPORTE_IRPF,
+            )
+
+        # Conservar las referencias de los gastos
+        # mediante su código fiscal, no su descripción.
+        if (
+            not linea.es_ingreso
+            and linea.codigo_fiscal is not None
+        ):
+
+            referencia = hoja.cell(
+                fila,
+                columnas_importes[
+                    "Total gastos contabilizados"
+                ],
+            ).coordinate
+
+            gastos_por_categoria.setdefault(
+                linea.codigo_fiscal,
+                [],
+            ).append(referencia)
+
+        hoja.row_dimensions[fila].height = max(
+            _altura_texto_irpf_xlsx(
+                linea.categoria,
+                20,
+            ),
+            _altura_texto_irpf_xlsx(
+                linea.concepto,
+                33,
+            ),
+        )
+
+        fila += 1
+
+    # Totales contables del contrato.
+    _escribir_celda_irpf_xlsx(
+        hoja,
+        fila,
+        1,
+        "Total",
+        hasta_columna=3,
+        negrita=True,
+    )
+
+    totales: dict[str, str] = {}
+
+    for concepto, columna in columnas_importes.items():
+
+        letra = get_column_letter(columna)
+
+        if detalle.lineas:
+
+            valor = (
+                f"=ROUND(SUM({letra}{primera_fila}:"
+                f"{letra}{fila - 1}),2)"
+            )
+
+            formula = True
+
+        else:
+
+            # La ausencia de apuntes representa
+            # un importe conocido de cero euros.
+            valor = 0
+
+            formula = False
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            columna,
+            valor,
+            formato=_FORMATO_IMPORTE_IRPF,
+            negrita=True,
+            formula=formula,
+        )
+
+        totales[concepto] = hoja.cell(
+            fila,
+            columna,
+        ).coordinate
+
+    return fila + 1, totales, gastos_por_categoria
+
+def _escribir_detalle_periodos_irpf_xlsx(
+    hoja: Worksheet,
+    informe: InformeIRPF,
+    fila: int,
+    ultima_columna: int,
+    referencias_datos: dict[str, str],
+    filas: dict[str, int],
+    categorias: dict[str, int],
+) -> int:
+    """Escribe el detalle por períodos y lo vincula al resumen."""
+
+    _escribir_titulo_irpf_xlsx(
+        hoja,
+        fila,
+        "Detalle por períodos",
+        ultima_columna,
+    )
+
+    fila += 1
+
+    _escribir_celda_irpf_xlsx(
+        hoja,
+        fila,
+        1,
+        "Importes contables antes de aplicar la titularidad.",
+        hasta_columna=ultima_columna,
+    )
+
+    fila += 1
+
+    titularidad = absolute_coordinate(
+        referencias_datos["Titularidad"]
+    )
+
+    # Identificar los gastos que ya se encuentran
+    # vinculados al resumen mediante el Anexo D.
+    categorias_anexo_d = {
+        (
+            desglose.periodo.contrato.id,
+            desglose.codigo_fiscal,
+        )
+        for desglose in informe.desglose_proveedores
+    }
+
+    columna_contrato = {
+        periodo.contrato.id: columna
+        for columna, periodo in enumerate(
+            informe.resumen.contratos,
+            start=4,
+        )
+    }
+
+    for detalle in informe.detalle:
+
+        periodo = detalle.periodo
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            1,
+            periodo.etiqueta,
+            hasta_columna=ultima_columna,
+            negrita=True,
+        )
+
+        fila += 1
+
+        # Intervalo efectivo dentro del ejercicio.
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            1,
+            (
+                f"{periodo.desde:%d/%m/%Y} – "
+                f"{periodo.hasta:%d/%m/%Y} · "
+                f"{periodo.dias} días"
+            ),
+            hasta_columna=ultima_columna,
+        )
+
+        fila += 1
+
+        if periodo.desalquilado:
+
+            # Los períodos sin alquilar no contienen
+            # tablas de ingresos ni de gastos.
+            fila += 1
+            continue
+
+        # Datos identificativos del contrato.
+        datos_contrato = (
+            f"NIF: {', '.join(periodo.nifs)}"
+            f" · Inicio del contrato: "
+            f"{periodo.inicio_contrato:%d/%m/%Y}"
+        )
+
+        if periodo.fin_contrato is not None:
+            datos_contrato += (
+                f" · Fin del contrato: "
+                f"{periodo.fin_contrato:%d/%m/%Y}"
+            )
+
+        _escribir_celda_irpf_xlsx(
+            hoja,
+            fila,
+            1,
+            datos_contrato,
+            hasta_columna=ultima_columna,
+        )
+
+        fila += 1
+
+        # Tabla de apuntes y referencias a sus importes.
+        fila, totales, gastos = (
+            _escribir_detalle_contrato_irpf_xlsx(
+                hoja,
+                detalle,
+                fila,
+                informe.resumen.mostrar_iva,
+                informe.resumen.mostrar_retenciones,
+            )
+        )
+
+        columna = columna_contrato[
+            periodo.contrato.id
+        ]
+
+        # Vincular los ingresos, IVA y retenciones
+        # del resumen con los totales del detalle.
+        for concepto in (
+            "Ingresos íntegros",
+            "IVA repercutido",
+            "Retenciones",
+        ):
+
+            if concepto not in totales:
+                continue
+
+            referencia = totales[concepto]
+
+            _escribir_formula_importe_irpf_xlsx(
+                hoja,
+                filas[concepto],
+                columna,
+                (
+                    f"=ROUND({referencia}"
+                    f"*{titularidad},2)"
+                ),
+            )
+
+        # Vincular los gastos de cada categoría fiscal
+        # que no se obtienen del Anexo D.
+        for codigo, referencias in gastos.items():
+
+            if (
+                periodo.contrato.id,
+                codigo,
+            ) in categorias_anexo_d:
+                continue
+
+            referencias_gastos = ",".join(
+                referencias
+            )
+
+            _escribir_formula_importe_irpf_xlsx(
+                hoja,
+                categorias[codigo],
+                columna,
+                (
+                    f"=ROUND(SUM({referencias_gastos})"
+                    f"*{titularidad},2)"
+                ),
+            )
+
+        fila += 1
 
     return fila
 
@@ -3656,6 +4046,17 @@ def generar_xlsx_irpf(
         informe,
         fila + 1,
         ultima_columna,
+    )
+
+    # Detalle de ingresos y gastos por períodos.
+    fila = _escribir_detalle_periodos_irpf_xlsx(
+        hoja,
+        informe,
+        fila + 1,
+        ultima_columna,
+        referencias_datos,
+        filas,
+        categorias,
     )
 
     # Recalcular las fórmulas al abrir el libro.
