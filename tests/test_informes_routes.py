@@ -10480,3 +10480,178 @@ def test_irnr_muestra_alquileres_antes_de_rentas_imputadas():
     ]
 
 
+@pytest.mark.parametrize(
+    "situacion, con_otras, grupos",
+    [
+        ("sin_inmuebles", False, ()),
+        ("arrendado", False, ("alquiler",)),
+        ("desalquilado", False, ("imputada",)),
+        ("parcial", False, ("alquiler", "imputada")),
+        ("arrendado", True, ("alquiler", "otras")),
+        ("desalquilado", True, ("imputada", "otras")),
+        ("parcial", True, ("alquiler", "imputada", "otras")),
+        ("solo_otras", True, ("otras",)),
+    ],
+)
+def test_irnr_presentacion_y_separadores(
+    situacion, con_otras, grupos
+):
+    """Separa los tipos de renta y presenta los datos como informe."""
+
+    app = _crear_app_test()
+    session_factory = app.extensions["contab_databases"]["test"]
+
+    with session_factory() as session:
+
+        # El usuario dispone de dos inmuebles en la misma
+        # situación de arrendamiento durante el ejercicio.
+        if situacion != "sin_inmuebles":
+            for letra in ("A", "B"):
+                inmueble = _crear_inmueble_prueba(
+                    referencia=f"PISO-{letra}",
+                    tipo="P",
+                    codigo_facturacion=f"P{letra}",
+                    descripcion=f"Piso {letra}",
+                    direccion="Calle Mayor",
+                    poblacion="Madrid",
+                    provincia="Madrid",
+                )
+
+                session.add(inmueble)
+
+                session.add(DatosFiscalesInmueble(
+                    inmueble=inmueble,
+                    ejercicio=2025,
+                    valor_catastral=10000000,
+                    valor_suelo=3000000,
+                    valor_construccion=7000000,
+                    amortizacion_aplicada=0,
+                ))
+
+                # Registra el contrato, si existe.
+                if situacion in (
+                    "arrendado", "parcial", "solo_otras"
+                ):
+                    fecha_fin = (
+                        date(2025, 11, 30)
+                        if situacion == "parcial"
+                        else date(2025, 12, 31)
+                    )
+
+                    contrato = Contrato(
+                        inmueble=inmueble,
+                        fecha_inicio=date(2025, 1, 1),
+                        fecha_fin=fecha_fin,
+                        fecha_vencimiento=date(2030, 12, 31),
+                        genera_factura=False,
+                        fecha_inicio_facturacion=date(2025, 1, 1),
+                        fianza=0,
+                        direccion_facturacion="",
+                        poblacion_facturacion="",
+                        provincia_facturacion="",
+                        concepto_factura="",
+                    )
+
+                    session.add(contrato)
+
+                # Contabiliza los ingresos por alquiler.
+                if situacion in ("arrendado", "parcial"):
+                    session.add(ApunteContable(
+                        inmueble=inmueble,
+                        fecha=date(2025, 1, 5),
+                        naturaleza="INGRESO",
+                        categoria="ING_INGRESOS",
+                        subcategoria="ALQUILERES",
+                        concepto="Alquiler enero",
+                        base=100000,
+                        iva_importe=0,
+                        retencion_importe=0,
+                        total=100000,
+                        tratamiento="CONTABILIZAR",
+                    ))
+
+                # Contabiliza otras rentas inmobiliarias,
+                # cuando corresponde.
+                if con_otras:
+                    session.add(ApunteContable(
+                        inmueble=inmueble,
+                        fecha=date(2025, 12, 15),
+                        naturaleza="INGRESO",
+                        categoria="ING_INGRESOS",
+                        subcategoria="RENTAS_COMUNIDAD",
+                        concepto="Antena comunitaria",
+                        base=20000,
+                        iva_importe=0,
+                        retencion_importe=0,
+                        total=20000,
+                        tratamiento="CONTABILIZAR",
+                    ))
+
+        session.commit()
+
+    client = app.test_client()
+    client.post("/", data={"database": "test"})
+
+    # El usuario consulta el informe del ejercicio.
+    response = client.get(
+        "/informes/irnr",
+        query_string={"anio": "2025"},
+    )
+
+    assert response.status_code == 200
+    html = response.text
+
+    # Los encabezados y separadores deben aparecer
+    # en el orden correspondiente a cada tipo de renta.
+    separador = '<hr class="irnr-separador">'
+
+    encabezados = {
+        "alquiler": [
+            '<h2 class="irnr-titulo-seccion">'
+            'Rendimientos del alquiler</h2>',
+            "<h2>Inmueble PISO-A — Rendimientos del alquiler</h2>",
+            "<h2>Inmueble PISO-B — Rendimientos del alquiler</h2>",
+        ],
+        "imputada": [
+            '<h2 class="irnr-titulo-seccion">'
+            'Rentas imputadas</h2>',
+            "<h2>Inmueble PISO-A — Renta inmobiliaria imputada</h2>",
+            "<h2>Inmueble PISO-B — Renta inmobiliaria imputada</h2>",
+        ],
+        "otras": [
+            '<h2 class="irnr-titulo-seccion">'
+            'Otras rentas inmobiliarias — 2025</h2>',
+        ],
+    }
+
+    elementos_esperados = []
+
+    for indice, grupo in enumerate(grupos):
+        if indice > 0:
+            elementos_esperados.append(separador)
+
+        elementos_esperados.extend(encabezados[grupo])
+
+    elementos = re.findall(
+        r'<hr class="irnr-separador">'
+        r'|<h2 class="irnr-titulo-seccion[^"]*">[^<]+</h2>'
+        r'|<h2>Inmueble [^<]+</h2>',
+        html,
+    )
+
+    assert elementos == elementos_esperados
+
+    # Cada declaración o registro de otras rentas
+    # dispone de su propia banda de resultados económicos.
+    assert html.count('class="irnr-resultados"') == 2 * len(grupos)
+
+    # El informe muestra texto, no campos de formulario
+    # de solo lectura.
+    assert "readonly" not in html
+
+    # Los selectores superiores siguen disponibles.
+    assert 'name="anio"' in html
+    assert 'name="tipo_gravamen"' in html
+    assert 'name="tipo_imputacion"' in html
+
+

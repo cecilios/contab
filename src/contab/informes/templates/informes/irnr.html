@@ -11,34 +11,25 @@
 {%- endmacro %}
 
 {% macro campo(id, etiqueta, valor, clase='') %}
-    <div class="form-field">
-        <label for="{{ id }}">{{ etiqueta }}:</label>
-        <input type="text" id="{{ id }}"{% if clase %} class="{{ clase }}"{% endif %}
-               value="{{ valor }}" readonly>
+    <div class="irnr-campo{% if clase %} {{ clase }}{% endif %}">
+        <dt>{{ etiqueta }}</dt>
+        <dd id="{{ id }}">{{ valor }}</dd>
     </div>
 {% endmacro %}
 
-{% macro inmueble_datos(d, prefijo) %}
-    <div class="form-fila">
-        {{ campo(prefijo ~ '-direccion', 'Dirección', d.inmueble.direccion, 'campo-direccion') }}
-    </div>
-    <div class="form-fila">
-        {{ campo(prefijo ~ '-cp', 'CP', d.inmueble.codigo_postal or '', 'campo-codigo-postal') }}
-        {{ campo(prefijo ~ '-poblacion', 'Localidad', d.inmueble.poblacion, 'campo-poblacion') }}
-        {{ campo(prefijo ~ '-provincia', 'Provincia', d.inmueble.provincia, 'campo-provincia') }}
-    </div>
-    <div class="form-fila">
-        {{ campo(prefijo ~ '-catastral', 'Ref. catastral', d.inmueble.ref_catastral or 'No registrada', 'campo-ref-catastral') }}
-        {{ campo(prefijo ~ '-titularidad', 'Titularidad', porcentaje(d.porcentaje_titular), 'campo-porcentaje') }}
-        {% if d.tipo_renta != '02' %}
-            {{ campo(prefijo ~ '-dias', 'Días arrendado', d.dias_arrendado, 'ch3') }}
-        {% endif %}
-    </div>
+{% macro inmueble_localizacion(d, prefijo) %}
+    <dl class="irnr-fila">
+        {{ campo(prefijo ~ '-cp', 'CP', d.inmueble.codigo_postal or '') }}
+        {{ campo(prefijo ~ '-poblacion', 'Localidad', d.inmueble.poblacion) }}
+        {{ campo(prefijo ~ '-provincia', 'Provincia', d.inmueble.provincia) }}
+        {{ campo(prefijo ~ '-catastral', 'Ref. catastral', d.inmueble.ref_catastral or 'No registrada', 'irnr-campo--largo') }}
+    </dl>
 {% endmacro %}
 
 {% block content %}
 <section class="irnr formulario-compacto">
     <h1>IRNR. Modelo 210</h1>
+
     <form method="get" class="formulario-compacto no-imprimir">
         <div class="form-fila">
             <div class="form-field">
@@ -49,6 +40,7 @@
                     {% endfor %}
                 </select>
             </div>
+
             <div class="form-field">
                 <label for="tipo_gravamen">Gravamen:</label>
                 <select id="tipo_gravamen" name="tipo_gravamen" class="campo-porcentaje" onchange="this.form.submit()">
@@ -57,6 +49,7 @@
                     {% endfor %}
                 </select>
             </div>
+
             <div class="form-field">
                 <label for="tipo_imputacion">Imputación:</label>
                 <select id="tipo_imputacion" name="tipo_imputacion" class="campo-porcentaje" onchange="this.form.submit()">
@@ -65,6 +58,7 @@
                     {% endfor %}
                 </select>
             </div>
+
             <a href="#" onclick="window.print(); return false;">Imprimir</a>
         </div>
     </form>
@@ -79,91 +73,142 @@
 
     {% for d in declaraciones %}
         {% set prefijo = 'declaracion-' ~ loop.index %}
-        <article class="irnr-declaracion">
-            {% if d.tipo_renta == '02' %}
-                <h2>Inmueble {{ d.inmueble.referencia }} — Renta inmobiliaria imputada</h2>
-                <div class="form-fila">
-                    {{ campo(prefijo ~ '-ejercicio', 'Ejercicio', anio, 'campo-ejercicio') }}
-                    {{ campo(prefijo ~ '-devengo', 'Devengo', '31/12/' ~ anio, 'campo-fecha') }}
-                    {{ campo(prefijo ~ '-tipo', 'Tipo de renta', '02', 'ch3') }}
-                </div>
-                {{ inmueble_datos(d, prefijo) }}
-                <div class="form-fila">
-                    {% set dias = d.dias_desalquilado|string|replace('.', ',') if d.dias_desalquilado is not none else 'No calculados' %}
-                    {{ campo(prefijo ~ '-dias', 'Días equivalentes' if d.inmueble.tipo == 'T' else 'Días desalquilado', dias, ('campo-corto' if d.inmueble.tipo == 'T' else 'ch3') if d.dias_desalquilado is not none else '') }}
-                    {{ campo(prefijo ~ '-valor-catastral', 'Valor catastral', importe(d.valor_catastral), 'campo-importe') }}
-                    {{ campo(prefijo ~ '-imputacion', 'Imputación', porcentaje(d.tipo_imputacion), 'campo-porcentaje') }}
-                </div>
-                <div class="form-fila">
-                    {{ campo(prefijo ~ '-renta-imputada', 'Renta imputada', importe(d.renta_imputada), 'campo-importe') }}
-                    {{ campo(prefijo ~ '-gravamen', 'Gravamen', porcentaje(d.tipo_gravamen), 'campo-porcentaje') }}
-                    {{ campo(prefijo ~ '-cuota', 'Cuota íntegra', importe(d.cuota_integra), 'campo-importe') }}
-                </div>
-                {% if d.aviso %}<p class="irnr-aviso">{{ d.aviso }}</p>{% endif %}
-            {% else %}
-                <h2>Inmueble {{ d.inmueble.referencia }} — Rendimientos del alquiler</h2>
-                <div class="form-fila">
-                    {{ campo(prefijo ~ '-ejercicio', 'Ejercicio', anio, 'campo-ejercicio') }}
-                    {{ campo(prefijo ~ '-periodo', 'Período', '0A', 'ch3') }}
-                    {{ campo(prefijo ~ '-tipo', 'Tipo de renta', d.tipo_renta or 'Pendiente de revisar', 'ch3' if d.tipo_renta else '') }}
-                    {{ campo(prefijo ~ '-agrupacion', 'Agrupación', 'Sí', 'ch3') }}
-                </div>
-                <div class="form-fila">
-                    {% if d.tipo_renta == '01' %}
-                        {{ campo(prefijo ~ '-nif', 'NIF', d.pagador_nif, 'campo-nif') }}
-                        {{ campo(prefijo ~ '-nombre', 'Nombre', d.pagador_nombre, 'campo-nombre') }}
-                    {% elif d.tipo_renta == '35' %}
-                        {{ campo(prefijo ~ '-pagador', 'Pagador', 'No cumplimentar (varios pagadores)', 'campo-nombre') }}
-                    {% else %}
-                        {{ campo(prefijo ~ '-pagador', 'Pagador', 'No identificado. Revisar los contratos.', 'campo-nombre') }}
-                    {% endif %}
-                </div>
-                {{ inmueble_datos(d, prefijo) }}
-                <div class="form-fila">
-                    {{ campo(prefijo ~ '-rendimientos', 'Rendimientos íntegros', importe(d.rendimientos_integros), 'campo-importe') }}
-                    {{ campo(prefijo ~ '-gastos', 'Gastos deducibles', importe(d.gastos_deducibles), 'campo-importe') }}
-                </div>
-                <div class="form-fila">
-                    {{ campo(prefijo ~ '-base', 'Base imponible', importe(d.base_imponible), 'campo-importe') }}
-                    {{ campo(prefijo ~ '-gravamen', 'Gravamen', porcentaje(d.tipo_gravamen), 'campo-porcentaje') }}
-                    {{ campo(prefijo ~ '-cuota', 'Cuota íntegra', importe(d.cuota_integra), 'campo-importe') }}
-                </div>
+
+        {# Encabezado al comenzar cada tipo de renta. #}
+        {% if loop.first or (d.tipo_renta == '02' and loop.previtem.tipo_renta != '02') %}
+
+            {% if not loop.first %}
+                <hr class="irnr-separador">
             {% endif %}
+
+            {% if d.tipo_renta == '02' %}
+                <h2 class="irnr-titulo-seccion">Rentas imputadas</h2>
+            {% else %}
+                <h2 class="irnr-titulo-seccion">Rendimientos del alquiler</h2>
+            {% endif %}
+
+        {% endif %}
+
+        <article class="irnr-declaracion">
+
+            {% if d.tipo_renta == '02' %}
+
+                <h2>Inmueble {{ d.inmueble.referencia }} — Renta inmobiliaria imputada</h2>
+
+                <dl class="irnr-fila">
+                    {{ campo(prefijo ~ '-ejercicio', 'Ejercicio', anio) }}
+                    {{ campo(prefijo ~ '-devengo', 'Devengo', '31/12/' ~ anio) }}
+                    {{ campo(prefijo ~ '-tipo', 'Tipo de renta', '02') }}
+                    {{ campo(prefijo ~ '-titularidad', 'Titularidad', porcentaje(d.porcentaje_titular)) }}
+
+                    {% set dias = d.dias_desalquilado|string|replace('.', ',') if d.dias_desalquilado is not none else 'No calculados' %}
+                    {{ campo(prefijo ~ '-dias', 'Días equivalentes' if d.inmueble.tipo == 'T' else 'Días desalquilado', dias) }}
+                </dl>
+
+                <dl class="irnr-fila">
+                    {{ campo(prefijo ~ '-direccion', 'Dirección', d.inmueble.direccion) }}
+                </dl>
+
+                {{ inmueble_localizacion(d, prefijo) }}
+
+                <dl class="irnr-resultados">
+                    {{ campo(prefijo ~ '-valor-catastral', 'Valor catastral', importe(d.valor_catastral)) }}
+                    {{ campo(prefijo ~ '-imputacion', 'Imputación', porcentaje(d.tipo_imputacion)) }}
+                    {{ campo(prefijo ~ '-renta-imputada', 'Renta imputada', importe(d.renta_imputada)) }}
+                    {{ campo(prefijo ~ '-gravamen', 'Gravamen', porcentaje(d.tipo_gravamen)) }}
+                    {{ campo(prefijo ~ '-cuota', 'Cuota íntegra', importe(d.cuota_integra), 'irnr-campo--cuota') }}
+                </dl>
+
+                {% if d.aviso %}
+                    <p class="irnr-aviso">{{ d.aviso }}</p>
+                {% endif %}
+
+            {% else %}
+
+                <h2>Inmueble {{ d.inmueble.referencia }} — Rendimientos del alquiler</h2>
+
+                <dl class="irnr-fila">
+                    {{ campo(prefijo ~ '-ejercicio', 'Ejercicio', anio) }}
+                    {{ campo(prefijo ~ '-periodo', 'Período', '0A') }}
+                    {{ campo(prefijo ~ '-tipo', 'Tipo de renta', d.tipo_renta or 'Pendiente de revisar') }}
+                    {{ campo(prefijo ~ '-agrupacion', 'Agrupación', 'Sí') }}
+                    {{ campo(prefijo ~ '-titularidad', 'Titularidad', porcentaje(d.porcentaje_titular)) }}
+                    {{ campo(prefijo ~ '-dias', 'Días arrendado', d.dias_arrendado) }}
+                </dl>
+
+                <dl class="irnr-fila">
+                    {% if d.tipo_renta == '01' %}
+                        {{ campo(prefijo ~ '-nif', 'NIF', d.pagador_nif) }}
+                        {{ campo(prefijo ~ '-nombre', 'Nombre', d.pagador_nombre, 'irnr-campo--largo') }}
+                    {% elif d.tipo_renta == '35' %}
+                        {{ campo(prefijo ~ '-pagador', 'Pagador', 'No cumplimentar (varios pagadores)', 'irnr-campo--largo') }}
+                    {% else %}
+                        {{ campo(prefijo ~ '-pagador', 'Pagador', 'No identificado. Revisar los contratos.', 'irnr-campo--largo') }}
+                    {% endif %}
+
+                    {{ campo(prefijo ~ '-direccion', 'Dirección', d.inmueble.direccion, 'irnr-campo--largo') }}
+                </dl>
+
+                {{ inmueble_localizacion(d, prefijo) }}
+
+                <dl class="irnr-resultados">
+                    {{ campo(prefijo ~ '-rendimientos', 'Rendimientos íntegros', importe(d.rendimientos_integros)) }}
+                    {{ campo(prefijo ~ '-gastos', 'Gastos deducibles', importe(d.gastos_deducibles)) }}
+                    {{ campo(prefijo ~ '-base', 'Base imponible', importe(d.base_imponible)) }}
+                    {{ campo(prefijo ~ '-gravamen', 'Gravamen', porcentaje(d.tipo_gravamen)) }}
+                    {{ campo(prefijo ~ '-cuota', 'Cuota íntegra', importe(d.cuota_integra), 'irnr-campo--cuota') }}
+                </dl>
+
+            {% endif %}
+
         </article>
     {% endfor %}
 
     {% if otras_rentas %}
+
+        {% if declaraciones %}
+            <hr class="irnr-separador">
+        {% endif %}
+
         <section class="irnr-otras-rentas">
-            <h2>Otras rentas inmobiliarias — {{ anio }}</h2>
+
+            <h2 class="irnr-titulo-seccion">Otras rentas inmobiliarias — {{ anio }}</h2>
+
             <p class="irnr-aviso">Comprobar los certificados de atribución de rentas y los ingresos a cuenta antes de presentar el modelo 210.</p>
+
             {% for d in otras_rentas %}
                 {% set prefijo = 'otra-renta-' ~ loop.index %}
+
                 <div class="irnr-otra-renta">
+
                     <h3>Inmueble {{ d.inmueble.referencia }}</h3>
-                    <div class="form-fila">
-                        {{ campo(prefijo ~ '-concepto', 'Concepto', d.apunte.concepto, 'campo-concepto') }}
-                        {{ campo(prefijo ~ '-fecha', 'Fecha', d.apunte.fecha.strftime('%d/%m/%Y'), 'campo-fecha') }}
-                    </div>
-                    <div class="form-fila">
-                        {{ campo(prefijo ~ '-nif', 'NIF', d.apunte.tercero_nif or '', 'campo-nif') }}
-                        {{ campo(prefijo ~ '-comunidad', 'Comunidad', d.apunte.tercero_nombre or 'No identificada', 'campo-nombre') }}
-                    </div>
-                    {% if d.apunte.referencia_documento %}
-                        <div class="form-fila">
+
+                    <dl class="irnr-fila">
+                        {{ campo(prefijo ~ '-concepto', 'Concepto', d.apunte.concepto, 'irnr-campo--largo') }}
+                        {{ campo(prefijo ~ '-fecha', 'Fecha', d.apunte.fecha.strftime('%d/%m/%Y')) }}
+                        {{ campo(prefijo ~ '-titularidad', 'Titularidad', porcentaje(d.porcentaje_titular)) }}
+                    </dl>
+
+                    <dl class="irnr-fila">
+                        {{ campo(prefijo ~ '-nif', 'NIF', d.apunte.tercero_nif or '') }}
+                        {{ campo(prefijo ~ '-comunidad', 'Comunidad', d.apunte.tercero_nombre or 'No identificada', 'irnr-campo--largo') }}
+
+                        {% if d.apunte.referencia_documento %}
                             {{ campo(prefijo ~ '-certificado', 'Certificado', d.apunte.referencia_documento) }}
-                        </div>
-                    {% endif %}
-                    <div class="form-fila">
-                        {{ campo(prefijo ~ '-titularidad', 'Titularidad', porcentaje(d.porcentaje_titular), 'campo-porcentaje') }}
-                        {{ campo(prefijo ~ '-rendimientos', 'Rendimientos íntegros', importe(d.rendimientos_integros), 'campo-importe') }}
-                    </div>
-                    <div class="form-fila">
-                        {{ campo(prefijo ~ '-gravamen', 'Gravamen', porcentaje(d.tipo_gravamen), 'campo-porcentaje') }}
-                        {{ campo(prefijo ~ '-cuota', 'Cuota estimada', importe(d.cuota_integra), 'campo-importe') }}
-                    </div>
+                        {% endif %}
+                    </dl>
+
+                    <dl class="irnr-resultados">
+                        {{ campo(prefijo ~ '-rendimientos', 'Rendimientos íntegros', importe(d.rendimientos_integros)) }}
+                        {{ campo(prefijo ~ '-gravamen', 'Gravamen', porcentaje(d.tipo_gravamen)) }}
+                        {{ campo(prefijo ~ '-cuota', 'Cuota estimada', importe(d.cuota_integra), 'irnr-campo--cuota') }}
+                    </dl>
+
                 </div>
             {% endfor %}
+
         </section>
     {% endif %}
+
 </section>
 {% endblock %}

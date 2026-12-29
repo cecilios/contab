@@ -2042,46 +2042,152 @@ tbody tr:has(.acciones-factura details[open]) {
    21. Informes: IRNR. Modelo 210
    ========================================================== */
 
-.irnr-declaracion {
-    margin-bottom: 4.5rem;
+/* Bloques individuales. */
+
+.irnr-declaracion,
+.irnr-otra-renta {
+    margin-bottom: 1.5rem;
 }
 
-.irnr-declaracion h2 {
-    font-size: 1.5rem;
+.irnr-declaracion,
+.irnr-otras-rentas {
+    font-size: 0.9rem;
+}
+
+.irnr-declaracion h2,
+.irnr-otras-rentas h2 {
+    font-size: 1.25em;
     border-bottom: 1px solid var(--color-borde-separador);
-    margin: 0 0 1.0rem;
+    margin: 0 0 0.65rem;
+    padding-bottom: 0.2rem;
 }
 
 .irnr-otra-renta h3 {
-    font-size: 1.1rem;
-    margin: 0 0 0.4rem;
+    font-size: 1.15em;
+    margin: 0.75rem 0 0.5rem;
+    border-bottom: 1px solid var(--color-borde-suave);
+    padding-bottom: 0.2rem;
 }
+
+/* Filas de datos: etiquetas encima de los valores. */
+
+.irnr-fila,
+.irnr-resultados {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: stretch;
+    gap: 0.4rem 1rem;
+}
+
+.irnr-fila {
+    margin: 0.4rem 0;
+}
+
+.irnr-campo {
+    flex: 1 1 6rem;
+    min-width: 0;
+}
+
+.irnr-fila .irnr-campo--largo {
+    flex: 3 1 15rem;
+}
+
+.irnr-campo dt {
+    font-size: 0.85em;
+    color: var(--color-texto-secundario);
+    line-height: 1.25;
+}
+
+.irnr-campo dd {
+    margin: 0.15rem 0 0;
+    font-weight: 600;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+}
+
+/* Banda de resultados económicos. */
+
+.irnr-resultados {
+    margin: 0.65rem 0 0;
+    padding: 0.5rem 0.75rem;
+    background-color: var(--color-fondo-cabecera-tabla);
+    border-top: 1px solid var(--color-borde-suave);
+    border-bottom: 1px solid var(--color-borde-suave);
+}
+
+.irnr-resultados .irnr-campo {
+    flex: 1 1 7rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    text-align: right;
+}
+
+.irnr-resultados dd {
+    font-size: 1.05em;
+    font-variant-numeric: tabular-nums;
+}
+
+.irnr-resultados .irnr-campo--cuota dd {
+    font-size: 1.3em;
+    font-weight: bold;
+}
+
+/* Encabezados y separación entre tipos de renta. */
+
+.irnr .irnr-titulo-seccion {
+    font-size: 1.4rem;
+    font-weight: bold;
+    text-align: center;
+    text-transform: uppercase;
+    background-color: var(--color-fondo-cabecera-destacada);
+    border-bottom: 7px double var(--color-borde-separador);
+    margin: 0.65rem 0 1rem;
+    padding: 0.75rem 0.5rem;
+}
+
+.irnr-separador {
+    border: 0;
+    border-top: 7px double var(--color-borde-separador);
+    margin: 1.75rem 0 0;
+}
+
+/* Avisos. */
 
 .irnr-declaracion p,
 .irnr-otra-renta p {
-    margin: 0.2rem 0;
+    margin: 0.3rem 0;
 }
 
 .irnr-aviso {
     color: var(--color-aviso);
 }
 
-.irnr input[readonly] {
-    background-color: transparent;
-    color: inherit;
-    border-color: var(--color-borde-separador);
-}
-
 /* Impresión. */
 
 @media print {
-    .irnr {
+    .irnr,
+    .irnr-declaracion,
+    .irnr-otras-rentas {
         font-size: 10pt;
     }
 
     .irnr-declaracion,
     .irnr-otra-renta {
         break-inside: avoid;
+        margin-bottom: 1rem;
+    }
+
+    .irnr-separador,
+    .irnr-titulo-seccion,
+    .irnr-declaracion h2,
+    .irnr-otras-rentas h2,
+    .irnr-otra-renta h3 {
+        break-after: avoid;
+    }
+
+    .irnr-resultados {
+        padding: 0.4rem 0.5rem;
     }
 }
 
