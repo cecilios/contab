@@ -464,7 +464,9 @@ Actualmente Contab permite:
 
 ## Situación económica de los contratos
 
-Desde el listado de contratos se puede acceder a dos consultas:
+Desde **Informes** se puede acceder a las siguientes consultas.
+La situación económica individual también está accesible desde
+**Contratos**:
 
 - **Situación económica:** muestra las obligaciones, los cobros,
   las devoluciones y el saldo de un contrato entre dos fechas.

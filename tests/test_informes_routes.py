@@ -10678,3 +10678,23 @@ def test_irnr_presentacion_y_separadores(
     assert 'name="tipo_imputacion"' in html
 
 
+def test_indice_informes_enlaza_situacion_contrato():
+    """La situación económica individual está disponible en Informes."""
+
+    app = _crear_app_test()
+    client = app.test_client()
+    client.post("/", data={"database": "test"})
+
+    # El usuario abre el índice de informes.
+    response = client.get("/informes/")
+
+    assert response.status_code == 200
+    assert "Situación económica de un contrato" in response.text
+    assert 'href="/contratos/situacion"' in response.text
+
+    # El usuario accede al informe desde el enlace.
+    response = client.get("/contratos/situacion")
+
+    assert response.status_code == 200
+    assert "Situación económica del contrato" in response.text
+
