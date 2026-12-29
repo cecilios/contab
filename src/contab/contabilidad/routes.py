@@ -704,6 +704,7 @@ def _mostrar_formulario_apunte(
     status_code: int = 200,
     permitir_movimiento: bool = False,
     aviso: str | None = None,
+    aviso_continuidad: tuple[str, int] | None = None,
     apunte_id: int | None = None,
 ):
     """Muestra el formulario con sus opciones y restricciones."""
@@ -805,6 +806,7 @@ def _mostrar_formulario_apunte(
             database_name=get_database_name(),
             permitir_movimiento=permitir_movimiento,
             aviso=aviso,
+            aviso_continuidad=aviso_continuidad,
             campos_bloqueados=campos_bloqueados,
             avisos_restricciones=avisos_restricciones,
             naturaleza_seleccionada=naturaleza_seleccionada,
@@ -879,8 +881,8 @@ def _comprobar_continuidad_suministro(
     periodo_hasta: date | None,
     dia_hasta_incluido: bool | None,
     excluir_id: int | None = None,
-) -> str | None:
-    """Avisa de huecos o solapamientos con el recibo anterior."""
+) -> tuple[str, int] | None:
+    """Devuelve el aviso de continuidad y el ID del recibo anterior."""
 
     if (
         naturaleza != "GASTO"
@@ -944,7 +946,7 @@ def _comprobar_continuidad_suministro(
             primer_dia_nuevo - timedelta(days=1)
         )
 
-        return (
+        mensaje = (
             f"Posible discontinuidad en los recibos de "
             f"{suministro}. El recibo anterior cubre hasta "
             f"{fecha_a_texto(ultimo_dia)}. "
@@ -953,12 +955,15 @@ def _comprobar_continuidad_suministro(
             f"{fecha_a_texto(ultimo_dia_sin_cubrir)}."
         )
 
-    return (
-        f"Posible solapamiento en los recibos de "
-        f"{suministro}. El recibo anterior cubre hasta "
-        f"{fecha_a_texto(ultimo_dia)}, pero el nuevo "
-        f"comienza el {fecha_a_texto(primer_dia_nuevo)}."
-    )
+    else:
+        mensaje = (
+            f"Posible solapamiento en los recibos de "
+            f"{suministro}. El recibo anterior cubre hasta "
+            f"{fecha_a_texto(ultimo_dia)}, pero el nuevo "
+            f"comienza el {fecha_a_texto(primer_dia_nuevo)}."
+        )
+
+    return mensaje, anterior.id
 
 
 def _datos_apunte_formulario(
@@ -1285,13 +1290,6 @@ def nuevo_apunte():
                     dia_hasta_incluido=valores["dia_hasta_incluido"],
                 )
 
-                if aviso_continuidad:
-                    aviso = (
-                        f"{aviso} {aviso_continuidad}"
-                        if aviso
-                        else aviso_continuidad
-                    )
-
                 datos_formulario["nombre_documento"] = (
                     apunte.nombre_documento
                 )
@@ -1320,6 +1318,7 @@ def nuevo_apunte():
                     error=None,
                     permitir_movimiento=True,
                     aviso=aviso,
+                    aviso_continuidad=aviso_continuidad,
                 )
 
         with session_factory() as session:
@@ -1552,13 +1551,6 @@ def editar_apunte(apunte_id: int):
                     excluir_id=apunte_id,
                 )
 
-                if aviso_continuidad:
-                    aviso = (
-                        f"{aviso} {aviso_continuidad}"
-                        if aviso
-                        else aviso_continuidad
-                    )
-
                 datos_formulario["nombre_documento"] = (
                     datos_validados["nombre_documento"]
                 )
@@ -1586,6 +1578,7 @@ def editar_apunte(apunte_id: int):
                     datos=datos_formulario,
                     error=None,
                     aviso=aviso,
+                    aviso_continuidad=aviso_continuidad,
                     apunte_id=apunte_id,
                 )
 

@@ -4171,7 +4171,11 @@ def test_validar_continuidad_periodo_suministro(
         assert aviso is None
     else:
         assert aviso is not None
-        assert tipo_aviso in aviso.lower()
+
+        mensaje, recibo_id = aviso
+
+        assert tipo_aviso in mensaje.lower()
+        assert recibo_id == anterior.id
 
 
 def test_continuidad_suministro_ignora_otros_suministros(
@@ -4254,12 +4258,22 @@ def test_continuidad_suministro_excluye_apunte_editado(
 
 
 @pytest.mark.parametrize("editar", [False, True])
-def test_validar_apunte_agua_avisa_de_discontinuidad(
+@pytest.mark.parametrize(
+    "periodo_desde, tipo_aviso",
+    [
+        ("01/09/2026", None),
+        ("15/09/2026", "discontinuidad"),
+        ("31/08/2026", "solapamiento"),
+    ],
+)
+def test_validar_apunte_agua_avisa_continuidad(
     tmp_path,
     monkeypatch,
     editar,
+    periodo_desde,
+    tipo_aviso,
 ) -> None:
-    """Alta y edición avisan si falta un período de agua."""
+    """Alta y edición permiten consultar el recibo anterior."""
 
     ruta = tmp_path / "contab.ini"
     ruta.write_text(
@@ -4280,6 +4294,8 @@ GAS_SUMINISTROS.AGUA = 01 | Agua
     ]["test"]
 
     with session_factory() as session:
+
+        # El usuario dispone de un inmueble.
         inmueble = _crear_inmueble_prueba(
             referencia="LOCAL-1",
             tipo="L",
@@ -4290,6 +4306,7 @@ GAS_SUMINISTROS.AGUA = 01 | Agua
             provincia="Pontevedra",
         )
 
+        # Contabiliza un recibo de agua anterior.
         anterior = ApunteContable(
             inmueble=inmueble,
             fecha=date(2026, 9, 5),
@@ -4310,6 +4327,8 @@ GAS_SUMINISTROS.AGUA = 01 | Agua
 
         session.add_all([inmueble, anterior])
 
+        # Si está editando un recibo existente,
+        # este ya está contabilizado.
         if editar:
             actual = ApunteContable(
                 inmueble=inmueble,
@@ -4332,6 +4351,7 @@ GAS_SUMINISTROS.AGUA = 01 | Agua
 
         session.commit()
         inmueble_id = inmueble.id
+        anterior_id = anterior.id
         apunte_id = actual.id if editar else None
 
     client = app.test_client()
@@ -4343,16 +4363,16 @@ GAS_SUMINISTROS.AGUA = 01 | Agua
         else "/contabilidad/nuevo"
     )
 
+    # El usuario introduce las fechas de un recibo
+    # y pulsa Validar.
     response = client.post(
         url,
         data={
             "inmueble_id": str(inmueble_id),
             "fecha": "01/10/2026",
-            "clasificacion": (
-                "GAS_SUMINISTROS.AGUA"
-            ),
+            "clasificacion": "GAS_SUMINISTROS.AGUA",
             "concepto": "Agua actual",
-            "periodo_desde": "15/09/2026",
+            "periodo_desde": periodo_desde,
             "periodo_hasta": "31/10/2026",
             "dia_hasta_incluido": "1",
             "tratamiento": "CONTABILIZAR",
@@ -4368,11 +4388,63 @@ GAS_SUMINISTROS.AGUA = 01 | Agua
     )
 
     assert response.status_code == 200
-    assert "Posible discontinuidad" in response.text
-    assert "01/09/2026" in response.text
-    assert "14/09/2026" in response.text
-    assert 'class="warning"' in response.text
     assert _valor_input(response, "firma_validacion")
+
+    # Los datos introducidos permanecen en el formulario.
+    assert _valor_input(
+        response, "periodo_desde"
+    ) == periodo_desde
+
+    # Localizamos los avisos y el posible enlace
+    # al formulario del recibo anterior.
+    avisos = " ".join(
+        re.findall(
+            r'<p class="warning">(.*?)</p>',
+            response.text,
+            re.DOTALL,
+        )
+    )
+
+    destino = f"/contabilidad/{anterior_id}/editar"
+
+    enlace = re.search(
+        rf'<a\b[^>]*\bhref="{re.escape(destino)}"[^>]*>',
+        avisos,
+        re.DOTALL,
+    )
+
+    if tipo_aviso is None:
+        # Si las fechas son correctas, no hay aviso
+        # de continuidad ni enlace al recibo anterior.
+        assert "Posible discontinuidad" not in avisos
+        assert "Posible solapamiento" not in avisos
+        assert enlace is None
+
+    else:
+        # Se muestra el aviso correspondiente.
+        assert f"Posible {tipo_aviso}" in avisos
+
+        if tipo_aviso == "discontinuidad":
+            assert "01/09/2026" in avisos
+            assert "14/09/2026" in avisos
+
+        else:
+            assert "31/08/2026" in avisos
+
+        # El enlace apunta al recibo anterior y se abre
+        # en otra pestaña de forma segura.
+        assert enlace is not None
+        assert 'target="_blank"' in enlace.group(0)
+        assert 'rel="noopener"' in enlace.group(0)
+
+        # El usuario puede abrir el formulario
+        # de edición del recibo anterior.
+        response_anterior = client.get(destino)
+
+        assert response_anterior.status_code == 200
+        assert _valor_input(
+            response_anterior, "concepto"
+        ) == "Agua anterior"
 
 
 @pytest.mark.parametrize(

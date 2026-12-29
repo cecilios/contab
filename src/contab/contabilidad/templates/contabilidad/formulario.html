@@ -45,6 +45,16 @@
         <p class="warning">{{ aviso }}</p>
     {% endif %}
 
+    {% if aviso_continuidad %}
+        {% set mensaje, recibo_id = aviso_continuidad %}
+        <p class="warning">
+            {{ mensaje }}
+            <a href="{{ url_for('contabilidad.editar_apunte', apunte_id=recibo_id) }}"
+               target="_blank"
+               rel="noopener">Ver/editar recibo anterior (nueva pestaña)</a>
+        </p>
+    {% endif %}
+
     {% if avisos_restricciones %}
         <div
             id="restricciones_edicion"
