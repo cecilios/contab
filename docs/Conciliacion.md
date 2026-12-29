@@ -164,6 +164,19 @@ Aceptar una diferencia no significa perdonarla, reclamarla ni
 compensarla. Esas decisiones no corresponden a la conciliación bancaria.
 
 
+## Histórico de conciliaciones
+
+Desde el listado de movimientos bancarios se accede al
+**Histórico de conciliaciones**, que muestra los movimientos
+bancarios ordenados por fecha descendente junto a los previstos
+con los que están asociados.
+
+Incluye las conciliaciones individuales, agrupadas y parciales,
+mostrando los importes asociados y las diferencias aceptadas.
+
+La consulta está paginada, permite imprimir la página consultada
+y acceder a las relaciones de cada movimiento bancario.
+
 
 ## Relaciones entre registros
 

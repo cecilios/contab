@@ -3074,6 +3074,31 @@ within the current session without changing the database.
 The review screen also retains bank discard actions
 and access to manual reconciliation without a bank movement.
 
+
+### Reconciliation history
+
+Route: `GET /conciliacion/historico`.
+
+Implementation:
+- `conciliacion/routes.py`: `historico_conciliaciones()`.
+- `conciliacion/templates/conciliacion/historico.html`.
+
+This read-only screen displays bank movements with at least
+one persisted Conciliacion, including partial reconciliations.
+
+Pagination operates on bank movements, not associations.
+Successive progressive reconciliations may produce m:n
+relationships, which require no special grouping.
+
+Accepted differences use the persisted closure flags and
+the existing balance helpers.
+
+The history reflects current associations, not an audit
+log of reconciliation operations.
+
+Tests: `tests/test_conciliacion_routes.py`.
+
+
 ### Manual reconciliation without bank
 
 `conciliar_movimiento_previsto_manualmente(movimiento, notas)`

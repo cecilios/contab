@@ -1,0 +1,172 @@
+{% extends "base.html" %}
+
+{% block title %}Histórico de conciliaciones - Contab{% endblock %}
+
+{% block content %}
+
+    <h1>Histórico de conciliaciones</h1>
+
+    <p class="enlaces-acciones no-imprimir">
+        <a href="{{ url_for(
+            'conciliacion.listar_movimientos_bancarios'
+        ) }}">
+            Movimientos bancarios
+        </a>
+
+        {% if movimientos %}
+            <a href="#" onclick="window.print(); return false;">
+                Imprimir
+            </a>
+        {% endif %}
+    </p>
+
+    {% if movimientos %}
+
+        <table class="movimientos-bancarios historico-conciliaciones">
+            <thead>
+                <tr>
+                    <th>Movimiento bancario</th>
+                    <th>Movimientos previstos</th>
+                </tr>
+            </thead>
+
+            <tbody>
+                {% for movimiento in movimientos %}
+                    <tr>
+                        <td>
+                            <div>
+                                {{ fecha_a_texto(movimiento.fecha) }}
+                                · {{ naturalezas[movimiento.naturaleza] }}
+                                · <strong>
+                                    {{ importe_a_texto(movimiento.importe) }}
+                                </strong>
+
+                                {% if movimiento.estado == "PARCIAL" %}
+                                    {% set saldo = saldo_movimiento_bancario(
+                                        movimiento
+                                    )[1] %}
+
+                                    · <span class="historico-conciliaciones__aviso">
+                                        Parcial.
+                                        Sin asociar: {{ importe_a_texto(saldo) }}
+                                    </span>
+
+                                {% elif movimiento.conciliaciones
+                                    | selectattr("cierra_bancario")
+                                    | list
+                                %}
+                                    {% set diferencia = saldo_movimiento_bancario(
+                                        movimiento
+                                    )[1] %}
+
+                                    · <span class="historico-conciliaciones__aviso">
+                                        Diferencia aceptada:
+                                        {{ importe_a_texto(diferencia) }}
+                                    </span>
+                                {% endif %}
+                            </div>
+
+                            <div>
+                                {{ movimiento.tipo_original }}
+
+                                {% if movimiento.descripcion_original %}
+                                    · {{ movimiento.descripcion_original }}
+                                {% endif %}
+
+                                <span class="no-imprimir">
+                                    · <a href="{{ url_for(
+                                        'conciliacion.ver_relaciones',
+                                        tipo='bancario',
+                                        identificador=movimiento.id
+                                    ) }}">
+                                        Relaciones
+                                    </a>
+                                </span>
+                            </div>
+                        </td>
+
+                        <td>
+                            {% for conciliacion in movimiento.conciliaciones
+                                | sort(attribute="id")
+                            %}
+                                {% set previsto = conciliacion.movimiento_previsto %}
+
+                                <div class="historico-conciliaciones__previsto">
+                                    {{ previsto.inmueble.referencia }}
+                                    · {{ previsto.concepto }}
+
+                                    {% if conciliacion.importe_asociado
+                                        == previsto.importe_esperado
+                                    %}
+                                        · <strong>
+                                            {{ importe_a_texto(
+                                                conciliacion.importe_asociado
+                                            ) }}
+                                        </strong>
+                                    {% else %}
+                                        · Asociado:
+                                        <strong>
+                                            {{ importe_a_texto(
+                                                conciliacion.importe_asociado
+                                            ) }}
+                                        </strong>
+
+                                        · Previsto:
+                                        {{ importe_a_texto(
+                                            previsto.importe_esperado
+                                        ) }}
+                                    {% endif %}
+
+                                    {% if previsto.estado == "PARCIAL" %}
+                                        · <span class="historico-conciliaciones__aviso">
+                                            Parcial
+                                        </span>
+                                    {% endif %}
+
+                                    {% if conciliacion.cierra_previsto %}
+                                        {% set diferencia = saldo_movimiento_previsto(
+                                            previsto
+                                        )[1] %}
+
+                                        · <span class="historico-conciliaciones__aviso">
+                                            Diferencia aceptada:
+                                            {{ importe_a_texto(diferencia) }}
+                                        </span>
+                                    {% endif %}
+                                </div>
+                            {% endfor %}
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+
+        {% if total_paginas > 1 %}
+            <nav class="no-imprimir">
+                {% if pagina > 1 %}
+                    <a href="{{ url_for(
+                        'conciliacion.historico_conciliaciones',
+                        pagina=pagina - 1
+                    ) }}">
+                        Página anterior
+                    </a>
+                {% endif %}
+
+                <span>Página {{ pagina }} de {{ total_paginas }}</span>
+
+                {% if pagina < total_paginas %}
+                    <a href="{{ url_for(
+                        'conciliacion.historico_conciliaciones',
+                        pagina=pagina + 1
+                    ) }}">
+                        Página siguiente
+                    </a>
+                {% endif %}
+            </nav>
+        {% endif %}
+
+    {% else %}
+        <p>No hay conciliaciones registradas.</p>
+    {% endif %}
+
+{% endblock %}

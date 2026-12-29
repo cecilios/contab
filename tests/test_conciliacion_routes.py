@@ -1,8 +1,8 @@
 import pytest
 import re
 
-from io import BytesIO
 from datetime import date
+from io import BytesIO
 from sqlalchemy import select
 
 import contab.conciliacion.routes as rutas_conciliacion
@@ -10,6 +10,8 @@ from contab.app import create_app
 from contab.conciliacion.services import (
     PropuestaConciliacion,
     buscar_propuestas_conciliacion,
+    conciliar_movimiento_previsto_manualmente,
+    confirmar_grupo_conciliacion,
 )
 from contab.database import Base
 from contab.models import (
@@ -526,6 +528,71 @@ def crear_escenario_movimientos_parciales():
     client.post("/", data={"database": "test"})
 
     return client, session_factory, ids
+
+
+def _crear_inmueble_historico():
+    """Construye el inmueble utilizado en las pruebas del histórico."""
+
+    return crear_inmueble_prueba(
+        referencia="LOCAL-HISTORICO",
+        tipo="L",
+        codigo_facturacion="LH",
+        descripcion="Local comercial",
+        direccion="Dirección",
+        poblacion="Madrid",
+        provincia="Madrid",
+    )
+
+
+def _crear_bancario_historico(
+    descripcion,
+    fecha,
+    importe,
+    naturaleza="INGRESO",
+    estado="PENDIENTE",
+):
+    """Construye un movimiento bancario para el histórico."""
+
+    return MovimientoBancario(
+        fecha=fecha,
+        naturaleza=naturaleza,
+        importe=importe,
+        tipo_original="TRANSFERENCIA",
+        descripcion_original=descripcion,
+        huella_importacion=f"historico-{descripcion}",
+        estado=estado,
+    )
+
+
+def _filas_historico(html):
+    """Obtiene las dos celdas de cada fila de movimientos."""
+
+    filas = []
+
+    for fila in re.findall(
+        r"<tr\b[^>]*>(.*?)</tr>",
+        html,
+        re.DOTALL,
+    ):
+        celdas = re.findall(
+            r"<td\b[^>]*>(.*?)</td>",
+            fila,
+            re.DOTALL,
+        )
+
+        if celdas:
+            assert len(celdas) == 2
+
+            textos = [
+                " ".join(
+                    re.sub(r"<[^>]+>", " ", celda).split()
+                )
+                for celda in celdas
+            ]
+
+            filas.append(tuple(textos))
+
+    return filas
 
 
 
@@ -6006,4 +6073,448 @@ def test_revision_no_ofrece_descartar_bancario_parcial(
         f"/conciliacion/movimientos/{parcial_id}/descartar"
         not in html
     )
+
+
+def test_historico_conciliaciones_vacio():
+    """Permite acceder al histórico aunque no haya conciliaciones."""
+
+    app = crear_app_test()
+
+    client = app.test_client()
+    client.post("/", data={"database": "test"})
+
+    # El usuario accede al listado de movimientos bancarios.
+    response = client.get("/conciliacion/")
+
+    assert response.status_code == 200
+    assert "Histórico de conciliaciones" in response.text
+    assert 'href="/conciliacion/historico"' in response.text
+
+    # Abre el histórico sin que existan asociaciones registradas.
+    response = client.get("/conciliacion/historico")
+
+    assert response.status_code == 200
+    assert "Histórico de conciliaciones" in response.text
+    assert "No hay conciliaciones registradas." in response.text
+    assert _filas_historico(response.text) == []
+
+    assert "Página siguiente" not in response.text
+    assert "Página anterior" not in response.text
+
+
+def test_historico_conciliaciones_muestra_asociaciones():
+    """Muestra las asociaciones existentes junto a cada bancario."""
+
+    app = crear_app_test()
+    session_factory = app.extensions["contab_databases"]["test"]
+
+    with session_factory() as session:
+        inmueble = _crear_inmueble_historico()
+        session.add(inmueble)
+
+        def crear_previsto(concepto, importe, naturaleza="INGRESO"):
+            previsto = crear_previsto_prueba(
+                inmueble=inmueble,
+                naturaleza=naturaleza,
+                concepto=concepto,
+                importe_esperado=importe,
+            )
+            session.add(previsto)
+            return previsto
+
+        def crear_bancario(
+            descripcion,
+            dia,
+            importe,
+            naturaleza="INGRESO",
+            estado="PENDIENTE",
+        ):
+            bancario = _crear_bancario_historico(
+                descripcion,
+                date(2026, 12, dia),
+                importe,
+                naturaleza,
+                estado,
+            )
+            session.add(bancario)
+            return bancario
+
+        def confirmar(asociaciones, cerrar_diferencia=False):
+            session.flush()
+
+            resultado = confirmar_grupo_conciliacion(
+                asociaciones,
+                cerrar_diferencia=cerrar_diferencia,
+            )
+
+            session.add_all(resultado)
+            session.flush()
+
+            return resultado
+
+        # El usuario concilia un ingreso con dos previstos.
+        previsto_a = crear_previsto("Alquiler A", 5000)
+        previsto_b = crear_previsto("Alquiler B", 5000)
+
+        bancario_1 = crear_bancario("Transferencia agrupada", 5, 6000)
+
+        confirmar([
+            (bancario_1, previsto_a, 5000),
+            (bancario_1, previsto_b, 1000),
+        ])
+
+        # Completa el segundo previsto con otra transferencia.
+        bancario_2 = crear_bancario("Transferencia restante", 6, 4000)
+
+        asociaciones_2 = confirmar([
+            (bancario_2, previsto_b, 4000),
+        ])
+
+        # Concilia un gasto individual con importe exacto.
+        previsto_c = crear_previsto(
+            "Electricidad diciembre",
+            8540,
+            naturaleza="GASTO",
+        )
+
+        bancario_3 = crear_bancario(
+            "Recibo electricidad",
+            7,
+            8540,
+            naturaleza="GASTO",
+        )
+
+        confirmar([
+            (bancario_3, previsto_c, 8540),
+        ])
+
+        # Acepta una diferencia por defecto en el cobro.
+        previsto_d = crear_previsto("Alquiler con diferencia", 100000)
+
+        bancario_4 = crear_bancario(
+            "Transferencia inferior",
+            8,
+            99500,
+        )
+
+        confirmar(
+            [(bancario_4, previsto_d, 99500)],
+            cerrar_diferencia=True,
+        )
+
+        # Concilia parcialmente un movimiento bancario.
+        previsto_e = crear_previsto("Reembolso de agua", 6000)
+
+        bancario_5 = crear_bancario(
+            "Transferencia parcialmente aplicada",
+            9,
+            10000,
+        )
+
+        confirmar([
+            (bancario_5, previsto_e, 6000),
+        ])
+
+        # Recibe un cobro parcial de un previsto.
+        previsto_f = crear_previsto("Alquiler pendiente de completar", 6000)
+
+        bancario_6 = crear_bancario(
+            "Transferencia parcial",
+            10,
+            3000,
+        )
+
+        confirmar([
+            (bancario_6, previsto_f, 3000),
+        ])
+
+        # Acepta una diferencia por exceso en el cobro.
+        previsto_g = crear_previsto("Alquiler con exceso", 10000)
+
+        bancario_7 = crear_bancario(
+            "Transferencia superior",
+            11,
+            11000,
+        )
+
+        confirmar(
+            [(bancario_7, previsto_g, 10000)],
+            cerrar_diferencia=True,
+        )
+
+        # Existen también movimientos bancarios sin asociaciones.
+        crear_bancario("Movimiento pendiente excluido", 12, 2500)
+
+        crear_bancario(
+            "Movimiento descartado excluido",
+            13,
+            3500,
+            estado="DESCARTADO",
+        )
+
+        # El usuario confirma un cobro sin movimiento bancario.
+        previsto_manual = crear_previsto(
+            "Cobro en metálico excluido",
+            2000,
+        )
+
+        session.flush()
+
+        conciliar_movimiento_previsto_manualmente(
+            previsto_manual,
+            notas="Cobrado en efectivo.",
+        )
+
+        session.commit()
+
+        bancario_1_id = bancario_1.id
+        bancario_2_id = bancario_2.id
+        previsto_b_id = previsto_b.id
+        asociacion_2_id = asociaciones_2[0].id
+
+    client = app.test_client()
+    client.post("/", data={"database": "test"})
+
+    # El usuario consulta el histórico.
+    response = client.get("/conciliacion/historico")
+
+    assert response.status_code == 200
+    assert "Movimiento bancario" in response.text
+    assert "Movimientos previstos" in response.text
+    assert "Imprimir" in response.text
+    assert "window.print()" in response.text
+
+    filas = _filas_historico(response.text)
+
+    assert len(filas) == 7
+
+    # Los bancarios aparecen del más reciente al más antiguo.
+    descripciones = [
+        "Transferencia superior",
+        "Transferencia parcial",
+        "Transferencia parcialmente aplicada",
+        "Transferencia inferior",
+        "Recibo electricidad",
+        "Transferencia restante",
+        "Transferencia agrupada",
+    ]
+
+    for fila, descripcion in zip(filas, descripciones):
+        assert descripcion in fila[0]
+
+    # Diferencia aceptada en el lado bancario.
+    bancario, previstos = filas[0]
+
+    assert "110,00" in bancario
+    assert "Diferencia aceptada: 10,00" in bancario
+    assert "Alquiler con exceso" in previstos
+    assert "100,00" in previstos
+
+    # Previsto parcialmente conciliado.
+    bancario, previstos = filas[1]
+
+    assert "30,00" in bancario
+    assert "Alquiler pendiente de completar" in previstos
+    assert "Asociado: 30,00" in previstos
+    assert "Previsto: 60,00" in previstos
+    assert "Parcial" in previstos
+
+    # Bancario parcialmente conciliado.
+    bancario, previstos = filas[2]
+
+    assert "100,00" in bancario
+    assert "Parcial" in bancario
+    assert "Reembolso de agua" in previstos
+    assert "60,00" in previstos
+
+    # Diferencia aceptada en el lado previsto.
+    bancario, previstos = filas[3]
+
+    assert "995,00" in bancario
+    assert "Alquiler con diferencia" in previstos
+    assert "Asociado: 995,00" in previstos
+    assert "Previsto: 1.000,00" in previstos
+    assert "Diferencia aceptada: 5,00" in previstos
+
+    # Conciliación individual exacta.
+    bancario, previstos = filas[4]
+
+    assert "07/12/2026" in bancario
+    assert "Gasto" in bancario
+    assert "85,40" in bancario
+    assert "LOCAL-HISTORICO" in previstos
+    assert "Electricidad diciembre" in previstos
+    assert "85,40" in previstos
+
+    # Varias transferencias asociadas al mismo previsto.
+    bancario, previstos = filas[5]
+
+    assert "40,00" in bancario
+    assert "Alquiler B" in previstos
+    assert "Asociado: 40,00" in previstos
+    assert "Previsto: 50,00" in previstos
+    assert "Alquiler A" not in previstos
+
+    # Una transferencia asociada a varios previstos.
+    bancario, previstos = filas[6]
+
+    assert "60,00" in bancario
+    assert "Alquiler A" in previstos
+    assert "Alquiler B" in previstos
+    assert "Asociado: 10,00" in previstos
+
+    # No se confunde una asociación parcial con una diferencia aceptada.
+    assert "Diferencia aceptada" not in previstos
+    assert "Diferencia aceptada" not in filas[5][1]
+
+    # No aparecen movimientos sin asociaciones bancarias.
+    assert "Movimiento pendiente excluido" not in response.text
+    assert "Movimiento descartado excluido" not in response.text
+    assert "Cobro en metálico excluido" not in response.text
+
+    # Se puede acceder a las relaciones de cada bancario.
+    assert (
+        f'href="/conciliacion/relaciones/bancario/{bancario_1_id}"'
+        in response.text
+    )
+    assert (
+        f'href="/conciliacion/relaciones/bancario/{bancario_2_id}"'
+        in response.text
+    )
+
+    # El usuario deshace solamente la segunda transferencia.
+    response = client.post(
+        f"/conciliacion/previstos/{previsto_b_id}"
+        f"/asociaciones/{asociacion_2_id}/deshacer",
+    )
+
+    assert response.status_code == 302
+
+    # Vuelve al histórico y comprueba la situación actual.
+    response = client.get("/conciliacion/historico")
+
+    assert response.status_code == 200
+    assert "Transferencia restante" not in response.text
+
+    filas = _filas_historico(response.text)
+
+    assert len(filas) == 6
+
+    bancario, previstos = filas[-1]
+
+    assert "Transferencia agrupada" in bancario
+    assert "Alquiler A" in previstos
+    assert "Alquiler B" in previstos
+    assert "Asociado: 10,00" in previstos
+
+
+def test_historico_conciliaciones_paginacion():
+    """Pagina por bancarios, sin dividir sus asociaciones."""
+
+    app = crear_app_test()
+    session_factory = app.extensions["contab_databases"]["test"]
+
+    with session_factory() as session:
+        inmueble = _crear_inmueble_historico()
+
+        session.add(inmueble)
+
+        # Preparamos 26 bancarios conciliados.
+        for numero in range(1, 27):
+            bancario = _crear_bancario_historico(
+                descripcion=f"Transferencia {numero:02d}",
+                fecha=date(
+                    2026,
+                    12,
+                    1 if numero == 26 else 2,
+                ),
+                importe=10000,
+            )
+
+            session.add(bancario)
+
+            if numero == 1:
+                # Un bancario situado al final de la primera
+                # página tiene dos asociaciones.
+                importes = [5000, 5000]
+            else:
+                importes = [10000]
+
+            asociaciones = []
+
+            for indice, importe in enumerate(importes, start=1):
+                previsto = crear_previsto_prueba(
+                    inmueble=inmueble,
+                    naturaleza="INGRESO",
+                    concepto=f"Previsto {numero:02d}-{indice}",
+                    importe_esperado=importe,
+                )
+
+                session.add(previsto)
+
+                asociaciones.append(
+                    (bancario, previsto, importe)
+                )
+
+            session.flush()
+
+            session.add_all(
+                confirmar_grupo_conciliacion(asociaciones)
+            )
+
+        # Un movimiento pendiente más reciente no debe ocupar
+        # ninguna posición en el histórico.
+        session.add(
+            _crear_bancario_historico(
+                descripcion="Pendiente fuera del histórico",
+                fecha=date(2026, 12, 3),
+                importe=10000,
+            )
+        )
+
+        session.commit()
+
+    client = app.test_client()
+    client.post("/", data={"database": "test"})
+
+    # El usuario consulta la primera página.
+    response = client.get("/conciliacion/historico")
+
+    assert response.status_code == 200
+    assert "Página 1 de 2" in response.text
+    assert "Página siguiente" in response.text
+    assert "Página anterior" not in response.text
+    assert 'href="/conciliacion/historico?pagina=2"' in response.text
+
+    filas = _filas_historico(response.text)
+
+    assert len(filas) == 25
+
+    # A igualdad de fecha se utiliza el identificador descendente.
+    for fila, numero in zip(filas, range(25, 0, -1)):
+        assert f"Transferencia {numero:02d}" in fila[0]
+
+    # Las dos asociaciones del último bancario permanecen juntas.
+    assert "Previsto 01-1" in filas[-1][1]
+    assert "Previsto 01-2" in filas[-1][1]
+
+    assert "Transferencia 26" not in response.text
+    assert "Pendiente fuera del histórico" not in response.text
+
+    # El usuario pasa a la página siguiente.
+    response = client.get(
+        "/conciliacion/historico?pagina=2"
+    )
+
+    assert response.status_code == 200
+    assert "Página 2 de 2" in response.text
+    assert "Página anterior" in response.text
+    assert "Página siguiente" not in response.text
+
+    filas = _filas_historico(response.text)
+
+    assert len(filas) == 1
+    assert "Transferencia 26" in filas[0][0]
+    assert "Previsto 26-1" in filas[0][1]
+
 

@@ -11,21 +11,8 @@ from flask import (
     url_for,
 )
 from sqlalchemy import func, select
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import joinedload, selectinload
 
-from contab.formato import (
-    fecha_a_texto,
-    importe_a_texto,
-    texto_a_fecha,
-)
-from contab.models import (
-    ApunteContable,
-    Conciliacion,
-    Factura,
-    Inmueble,
-    MovimientoBancario,
-    MovimientoPrevisto,
-)
 from contab.conciliacion.importacion import (
     ImportacionBancariaError,
     leer_csv_bancario,
@@ -52,20 +39,32 @@ from contab.conciliacion.services import (
     saldo_movimiento_bancario,
     saldo_movimiento_previsto,
 )
+from contab.contabilidad.services import (
+    ContabilidadError,
+    validar_eliminacion_apunte_contable,
+)
 from contab.context import (
     get_bank_name,
     get_database_name,
     get_session_factory,
 )
-from contab.contabilidad.services import (
-    ContabilidadError,
-    validar_eliminacion_apunte_contable,
-)
 from contab.facturacion.services import (
     FacturacionError,
     preparar_eliminacion_factura,
 )
-
+from contab.formato import (
+    fecha_a_texto,
+    importe_a_texto,
+    texto_a_fecha,
+)
+from contab.models import (
+    ApunteContable,
+    Conciliacion,
+    Factura,
+    Inmueble,
+    MovimientoBancario,
+    MovimientoPrevisto,
+)
 
 
 bp = Blueprint(
@@ -486,6 +485,71 @@ def listar_movimientos_bancarios():
         )
 
 
+@bp.get("/historico")
+def historico_conciliaciones():
+    """Muestra el histórico paginado de asociaciones bancarias."""
+
+    pagina = request.args.get(
+        "pagina",
+        default=1,
+        type=int,
+    )
+    pagina = max(pagina, 1)
+    por_pagina = 25
+
+    tiene_asociaciones = MovimientoBancario.conciliaciones.any()
+
+    session_factory = get_session_factory()
+
+    with session_factory() as db_session:
+        total = db_session.scalar(
+            select(func.count(MovimientoBancario.id))
+            .where(tiene_asociaciones)
+        ) or 0
+
+        total_paginas = max(
+            1,
+            (total + por_pagina - 1) // por_pagina,
+        )
+
+        pagina = min(pagina, total_paginas)
+
+        carga_previstos = (
+            selectinload(MovimientoBancario.conciliaciones)
+            .joinedload(Conciliacion.movimiento_previsto)
+        )
+
+        movimientos = db_session.scalars(
+            select(MovimientoBancario)
+            .where(tiene_asociaciones)
+            .options(
+                carga_previstos.joinedload(
+                    MovimientoPrevisto.inmueble
+                ),
+                carga_previstos.selectinload(
+                    MovimientoPrevisto.conciliaciones
+                ),
+            )
+            .order_by(
+                MovimientoBancario.fecha.desc(),
+                MovimientoBancario.id.desc(),
+            )
+            .offset((pagina - 1) * por_pagina)
+            .limit(por_pagina)
+        ).all()
+
+        return render_template(
+            "conciliacion/historico.html",
+            movimientos=movimientos,
+            pagina=pagina,
+            total_paginas=total_paginas,
+            naturalezas=NATURALEZAS_MOVIMIENTO,
+            fecha_a_texto=fecha_a_texto,
+            importe_a_texto=importe_a_texto,
+            saldo_movimiento_bancario=saldo_movimiento_bancario,
+            saldo_movimiento_previsto=saldo_movimiento_previsto,
+            database_name=get_database_name(),
+        )
 
 
 @bp.route("/importar", methods=["GET", "POST"])

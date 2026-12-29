@@ -754,6 +754,35 @@ fieldset {
     min-width: 12rem;
 }
 
+/* Histórico de conciliaciones. */
+
+.historico-conciliaciones {
+    table-layout: fixed;
+}
+
+.historico-conciliaciones th {
+    width: 50%;
+}
+
+.historico-conciliaciones td {
+    overflow-wrap: anywhere;
+}
+
+.historico-conciliaciones__previsto
+    + .historico-conciliaciones__previsto {
+    margin-top: 0.3rem;
+}
+
+.historico-conciliaciones__aviso {
+    color: var(--color-aviso);
+}
+
+@media print {
+    .historico-conciliaciones tr {
+        break-inside: avoid;
+    }
+}
+
 /* ==========================================================
    10. Facturación: revisiones de renta
    ========================================================== */
