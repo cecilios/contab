@@ -10374,3 +10374,109 @@ def test_irpf_xlsx_totales_control_sin_contratos(
     assert retenciones_control.data_type == "n"
 
 
+def test_irnr_muestra_alquileres_antes_de_rentas_imputadas():
+    """Agrupa las declaraciones por tipo de renta y referencia."""
+
+    app = _crear_app_test()
+    session_factory = app.extensions["contab_databases"]["test"]
+
+    with session_factory() as session:
+        inquilino = Inquilino(
+            nif="12345678Z",
+            nombre="Inquilino de prueba",
+        )
+
+        # El usuario dispone de dos pisos alquilados
+        # durante una parte del ejercicio.
+        # Se crean en orden inverso al de sus referencias.
+        for letra in ("B", "A"):
+            inmueble = _crear_inmueble_prueba(
+                referencia=f"PISO-{letra}",
+                tipo="P",
+                codigo_facturacion=f"P{letra}",
+                descripcion=f"Piso {letra}",
+                direccion="Calle Mayor",
+                poblacion="Madrid",
+                provincia="Madrid",
+            )
+
+            contrato = Contrato(
+                inmueble=inmueble,
+                fecha_inicio=date(2025, 1, 1),
+                fecha_fin=date(2025, 11, 30),
+                fecha_vencimiento=date(2030, 12, 31),
+                genera_factura=False,
+                fecha_inicio_facturacion=date(2025, 1, 1),
+                fianza=0,
+                direccion_facturacion="",
+                poblacion_facturacion="",
+                provincia_facturacion="",
+                concepto_factura="",
+            )
+
+            contrato.titulares.append(
+                ContratoInquilino(
+                    inquilino=inquilino,
+                    orden=1,
+                )
+            )
+
+            fiscal = DatosFiscalesInmueble(
+                inmueble=inmueble,
+                ejercicio=2025,
+                valor_catastral=10000000,
+                valor_suelo=3000000,
+                valor_construccion=7000000,
+                amortizacion_aplicada=0,
+            )
+
+            # El usuario contabiliza un ingreso de alquiler.
+            alquiler = ApunteContable(
+                inmueble=inmueble,
+                fecha=date(2025, 1, 5),
+                naturaleza="INGRESO",
+                categoria="ING_INGRESOS",
+                subcategoria="ALQUILERES",
+                concepto="Alquiler enero",
+                base=100000,
+                iva_importe=0,
+                retencion_importe=0,
+                total=100000,
+                tratamiento="CONTABILIZAR",
+            )
+
+            session.add_all([
+                inmueble,
+                contrato,
+                fiscal,
+                alquiler,
+            ])
+
+        session.commit()
+
+    client = app.test_client()
+    client.post("/", data={"database": "test"})
+
+    # El usuario consulta las declaraciones del ejercicio.
+    response = client.get(
+        "/informes/irnr",
+        query_string={"anio": "2025"},
+    )
+
+    assert response.status_code == 200
+
+    # Primero deben aparecer todos los rendimientos del alquiler
+    # y después todas las rentas imputadas.
+    encabezados = re.findall(
+        r"<h2>(Inmueble .*?)</h2>",
+        response.text,
+    )
+
+    assert encabezados == [
+        "Inmueble PISO-A — Rendimientos del alquiler",
+        "Inmueble PISO-B — Rendimientos del alquiler",
+        "Inmueble PISO-A — Renta inmobiliaria imputada",
+        "Inmueble PISO-B — Renta inmobiliaria imputada",
+    ]
+
+

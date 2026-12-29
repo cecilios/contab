@@ -614,13 +614,7 @@ def irnr():
             tipo_gravamen=tipo_gravamen,
         )
 
-        declaraciones = sorted(
-            rendimientos + imputadas,
-            key=lambda d: (
-                d.inmueble.referencia,
-                d.tipo_renta == "02",
-            ),
-        )
+        declaraciones = rendimientos + imputadas
 
         return render_template(
             "informes/irnr.html",
