@@ -112,6 +112,9 @@ body {
 }
 
 .site-header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
     padding: 1rem 2rem;
     background: var(--color-superficie);
     border-bottom: 1px solid var(--color-borde-suave);
@@ -149,10 +152,6 @@ body {
 
 .selector-tema svg[hidden] {
     display: none;
-}
-
-.site-header a {
-    margin-left: 1rem;
 }
 
 .database-info {
@@ -204,6 +203,7 @@ button {
 }
 
 .main-nav a {
+    margin-left: 1rem;
     margin-right: 1rem;
 }
 

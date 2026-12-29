@@ -40,7 +40,7 @@
 
             {% if database_name %}
                 <span class="database-info">
-                    Base activa:
+                    <a href="{{ url_for('index') }}">Base activa:</a>
                     <strong>{{ database_name }}</strong>
                 </span>
 
@@ -71,9 +71,6 @@
                     </a>
                     <a href="{{ url_for('contratos.listar_contratos') }}">
                         Contratos
-                    </a>
-                    <a href="{{ url_for('index') }}">
-                        Cambiar base de datos
                     </a>
                 </nav>
             {% endif %}

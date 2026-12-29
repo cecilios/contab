@@ -203,3 +203,42 @@ def test_entrar_abre_resumen_economico() -> None:
     assert response.status_code == 200
     assert "Resumen económico de contratos" in response.text
 
+
+def test_cambiar_base_desde_cabecera() -> None:
+    """Permite volver al selector desde el literal Base activa."""
+
+    app = create_app(
+        databases={"test": "sqlite:///:memory:"},
+        secret_key="test-secret-key",
+    )
+
+    session_factory = app.extensions[
+        "contab_databases"
+    ]["test"]
+
+    Base.metadata.create_all(
+        session_factory.kw["bind"]
+    )
+
+    client = app.test_client()
+
+    # El usuario selecciona su base de datos.
+    response = client.post(
+        "/",
+        data={"database": "test"},
+        follow_redirects=True,
+    )
+
+    assert response.status_code == 200
+    assert '<a href="/">Base activa:</a>' in response.text
+    assert "<strong>test</strong>" in response.text
+    assert "Cambiar base de datos" not in response.text
+
+    # El usuario vuelve al selector de bases de datos.
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert "Base de datos" in response.text
+    assert "Base activa:" not in response.text
+    assert 'class="main-nav"' not in response.text
+
