@@ -61,6 +61,11 @@ def test_situacion_contrato_muestra_selector():
     assert 'name="inmueble_id"' in response.text
     assert 'name="contrato_id"' in response.text
     assert 'name="fecha_desde"' in response.text
+    assert 'name="fecha_hasta"' in response.text
+    assert (
+        f'value="{date.today().strftime("%d/%m/%Y")}"'
+        in response.text
+    )
 
 
 def test_situacion_contrato_sin_movimientos():
@@ -436,4 +441,94 @@ def test_selector_incluye_contratos_vigentes_desde_fecha():
 
     # El enlace utiliza la impresión del navegador.
     assert "window.print()" in response.text
+
+    # El usuario adelanta la fecha de corte.
+    fecha_hasta = hoy - timedelta(days=60)
+
+    response = client.get(
+        "/contratos/situacion",
+        query_string={
+            "inmueble_id": inmueble_id,
+            "fecha_desde": fecha_desde.strftime("%d/%m/%Y"),
+            "fecha_hasta": fecha_hasta.strftime("%d/%m/%Y"),
+        },
+    )
+
+    assert response.status_code == 200
+
+    selector = response.text.split(
+        'name="contrato_id"', 1
+    )[1].split("</select>", 1)[0]
+
+    assert f'value="{anterior_id}"' in selector
+
+    # El contrato actual todavía no había comenzado.
+    assert f'value="{actual_id}"' not in selector
+    assert f'value="{antiguo_id}"' not in selector
+    assert f'value="{futuro_id}"' not in selector
+
+
+def test_situacion_fecha_desde_predeterminada_segun_fecha_hasta():
+    """Sin fecha inicial, utiliza el comienzo del ejercicio consultado."""
+
+    app = _crear_app_test()
+    client = app.test_client()
+
+    client.post("/", data={"database": "test"})
+
+    ejercicio = date.today().year - 1
+
+    response = client.get(
+        "/contratos/situacion",
+        query_string={
+            "fecha_hasta": f"30/06/{ejercicio}",
+        },
+    )
+
+    assert response.status_code == 200
+    assert f'value="01/01/{ejercicio}"' in response.text
+    assert f'value="30/06/{ejercicio}"' in response.text
+
+
+def test_situacion_rechaza_intervalo_invalido():
+    """Comprueba la validez de las fechas del período."""
+
+    app = _crear_app_test()
+    client = app.test_client()
+
+    client.post("/", data={"database": "test"})
+
+    ejercicio = date.today().year - 1
+
+    intervalos_invalidos = [
+        # Fecha final cuyo formato es incorrecto.
+        {
+            "fecha_desde": f"01/01/{ejercicio}",
+            "fecha_hasta": "fecha incorrecta",
+        },
+
+        # Fecha final posterior al día actual.
+        {
+            "fecha_desde": f"01/01/{ejercicio}",
+            "fecha_hasta": (
+                date.today() + timedelta(days=1)
+            ).strftime("%d/%m/%Y"),
+        },
+
+        # Fecha inicial posterior a la fecha final.
+        {
+            "fecha_desde": f"01/07/{ejercicio}",
+            "fecha_hasta": f"30/06/{ejercicio}",
+        },
+    ]
+
+    for intervalo in intervalos_invalidos:
+        response = client.get(
+            "/contratos/situacion",
+            query_string=intervalo,
+        )
+
+        assert response.status_code == 400
+
+
 

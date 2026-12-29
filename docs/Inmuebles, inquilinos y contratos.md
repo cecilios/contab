@@ -461,21 +461,23 @@ Actualmente Contab permite:
 - consultar e imprimir la situación económica individual
   y el resumen de todos los contratos;
 
+
 ## Situación económica de los contratos
 
 Desde el listado de contratos se puede acceder a dos consultas:
 
-- **Situación económica:** muestra los importes exigibles,
-  los cobros, las devoluciones y el saldo pendiente de un
-  contrato, con el detalle de sus movimientos.
-- **Resumen económico:** muestra la situación de todos los
-  contratos para el ejercicio seleccionado, incluyendo
-  los saldos acumulados y los importes pendientes de conciliar.
+- **Situación económica:** muestra las obligaciones, los cobros,
+  las devoluciones y el saldo de un contrato entre dos fechas.
+- **Resumen económico:** muestra la situación de los contratos
+  desde el comienzo del ejercicio hasta la fecha seleccionada,
+  incluyendo los saldos acumulados y los reembolsos pendientes
+  de solicitar.
 
-Ambas consultas se pueden imprimir.
+Ambas consultas utilizan por defecto la fecha actual como fecha
+final y se pueden imprimir.
 
-Desde el resumen se puede acceder al detalle de cada contrato
-y a la pantalla **Revisar conciliación**.
+Desde el resumen se puede acceder al detalle de cada contrato,
+conservando el período consultado, y a **Revisar conciliación**.
 
 
 ## Evolución prevista

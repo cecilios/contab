@@ -3175,8 +3175,7 @@ Expected movement dates are never overwritten by reconciliation.
 Bank movements without explicit contract attribution are
 not included. Contracts for the same property remain separate.
 
-The service accepts a date range for deterministic testing,
-but the user interface always uses today as its end date.
+The service accepts a date range selected by the user.
 
 Tests:
 
@@ -3207,17 +3206,14 @@ Styles:
 
 The screen is accessible from the contracts listing.
 
-The user selects:
+The user selects a start date, an end date, a property
+and a contract.
 
-- a starting date, defaulting to January 1 of the current year;
-- a property;
-- a contract.
+The end date defaults to today and the start date to January 1
+of the selected end date's year.
 
-The ending date is always today.
-
-The contract selector offers contracts for the selected property
-whose validity overlaps the interval from the chosen start date
-through today. The selector is refreshed when the property changes.
+The contract selector includes contracts whose validity overlaps
+the selected period.
 
 The page displays:
 
@@ -3272,9 +3268,16 @@ Tests:
 
 The screen is also accessible from the Reports index.
 
-The selected year defaults to the current year.
-For previous years, the reporting period ends on December 31;
-for the current year, it ends today.
+The user selects an end date, defaulting to today.
+The reporting period starts on January 1 of that date's year.
+
+Both contract economic reports share `_fecha_hasta_consulta()`
+in `contratos/routes.py` to parse and validate the end date.
+Future end dates and reversed date ranges are rejected.
+
+Detail links preserve both dates of the selected period.
+Reports use currently recorded data up to the selected date;
+they do not reconstruct historical database states.
 
 The report includes:
 

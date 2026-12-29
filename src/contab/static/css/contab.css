@@ -1501,11 +1501,6 @@ tbody tr:has(.acciones-factura details[open]) {
     min-width: 0;
 }
 
-.situacion-contrato__fecha-desde {
-    width: 9rem;
-    min-width: 0;
-}
-
 .situacion-contrato__acciones {
     display: flex;
     align-items: center;
@@ -1619,11 +1614,6 @@ tbody tr:has(.acciones-factura details[open]) {
     align-items: center;
     gap: 1rem;
     margin-bottom: 1.5rem;
-}
-
-.resumen-contratos__ejercicio {
-    width: 7rem;
-    min-width: 0;
 }
 
 .resumen-contratos__subtitulo {

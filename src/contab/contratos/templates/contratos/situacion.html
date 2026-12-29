@@ -30,7 +30,22 @@
                 type="text"
                 value="{{ fecha_desde }}"
                 placeholder="dd/mm/aaaa"
-                class="situacion-contrato__fecha-desde"
+                class="campo-fecha"
+            >
+        </div>
+
+        <div class="situacion-contrato__campo">
+            <label for="fecha_hasta">
+                Hasta:
+            </label>
+
+            <input
+                id="fecha_hasta"
+                name="fecha_hasta"
+                type="text"
+                value="{{ fecha_hasta }}"
+                placeholder="dd/mm/aaaa"
+                class="campo-fecha"
             >
         </div>
 
@@ -129,6 +144,8 @@
                 Contrato desde
                 {{ contrato.fecha_inicio.strftime('%d/%m/%Y') }}
             </h2>
+
+            <p>Período: {{ fecha_desde }} – {{ fecha_hasta }}</p>
 
             <p class="situacion-contrato__saldo-anterior">
                 <strong>Saldo anterior:</strong>

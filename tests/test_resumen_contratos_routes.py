@@ -4,6 +4,7 @@
 import re
 
 from datetime import date
+from html import unescape
 from sqlalchemy import func, select
 
 from contab.app import create_app
@@ -195,9 +196,13 @@ def test_resumen_contratos_sin_datos():
     assert response.status_code == 200
 
     assert "Resumen económico de contratos" in response.text
-    assert 'name="ejercicio"' in response.text
+    assert 'name="ejercicio"' not in response.text
+    assert 'name="fecha_hasta"' in response.text
+    assert (
+        f'value="{date.today().strftime("%d/%m/%Y")}"'
+        in response.text
+    )
     assert str(date.today().year) in response.text
-
     assert "No hay contratos para el ejercicio" in response.text
 
 
@@ -315,7 +320,7 @@ def test_resumen_separa_contratos_y_acumula_saldos():
     # El usuario consulta el ejercicio anterior.
     response = client.get(
         "/contratos/resumen",
-        query_string={"ejercicio": ejercicio},
+        query_string={"fecha_hasta": f"31/12/{ejercicio}"},
     )
 
     assert response.status_code == 200
@@ -572,7 +577,7 @@ def test_resumen_filtra_contratos_en_ejercicio_anterior():
     # Consulta un ejercicio anterior.
     response = client.get(
         "/contratos/resumen",
-        query_string={"ejercicio": ejercicio},
+        query_string={"fecha_hasta": f"31/12/{ejercicio}"},
     )
 
     assert response.status_code == 200
@@ -746,7 +751,9 @@ def test_resumen_muestra_reembolsos_pendientes_de_solicitar():
 
     response = client.get(
         "/contratos/resumen",
-        query_string={"ejercicio": hoy.year},
+        query_string={
+            "fecha_hasta": date.today().strftime("%d/%m/%Y"),
+        },
     )
 
     assert response.status_code == 200
@@ -858,7 +865,9 @@ def test_resumen_no_duplica_reembolsos_ya_solicitados():
 
     response = client.get(
         "/contratos/resumen",
-        query_string={"ejercicio": ejercicio},
+        query_string={
+            "fecha_hasta": date.today().strftime("%d/%m/%Y"),
+        },
     )
 
     assert response.status_code == 200
@@ -921,7 +930,9 @@ def test_resumen_reembolsos_pendientes_compensa_abonos():
 
     response = client.get(
         "/contratos/resumen",
-        query_string={"ejercicio": ejercicio},
+        query_string={
+            "fecha_hasta": date.today().strftime("%d/%m/%Y"),
+        },
     )
 
     assert response.status_code == 200
@@ -977,7 +988,9 @@ def test_resumen_incluye_finalizado_con_reembolso_pendiente():
 
     response = client.get(
         "/contratos/resumen",
-        query_string={"ejercicio": ejercicio},
+        query_string={
+            "fecha_hasta": date.today().strftime("%d/%m/%Y"),
+        },
     )
 
     assert response.status_code == 200
@@ -988,5 +1001,217 @@ def test_resumen_incluye_finalizado_con_reembolso_pendiente():
 
     assert "41,07 €" in fila
     assert "0,00 €" in fila
+
+
+def test_resumen_fecha_hasta_limita_periodo_y_detalle():
+    """El resumen y su detalle respetan la misma fecha final."""
+
+    app = _crear_app_test()
+    session_factory = app.extensions["contab_databases"]["test"]
+
+    ejercicio = date.today().year - 1
+    fecha_hasta = f"31/05/{ejercicio}"
+
+    with session_factory() as session:
+        inmueble = Inmueble(
+            referencia="LOCAL-HASTA",
+            tipo="L",
+            codigo_facturacion="LH",
+            descripcion="Local comercial",
+            direccion="Dirección",
+            poblacion="Pontevedra",
+            provincia="Pontevedra",
+            **DATOS_PROPIEDAD,
+        )
+
+        contrato = _crear_contrato_prueba(
+            session,
+            inmueble,
+            inicio=date(ejercicio - 1, 1, 1),
+            fin=date(ejercicio, 6, 30),
+        )
+
+        posterior = _crear_contrato_prueba(
+            session,
+            inmueble,
+            inicio=date(ejercicio, 7, 1),
+        )
+
+        # El contrato arrastra una deuda de 200 euros
+        # del ejercicio anterior.
+        _registrar_alquiler_prueba(
+            session,
+            contrato,
+            fecha=date(ejercicio - 1, 12, 1),
+            importe=20000,
+            cobrado=False,
+            referencia="ANTERIOR",
+        )
+
+        # El usuario registra un alquiler de 1.000 euros
+        # dentro del período consultado.
+        apunte = _registrar_alquiler_prueba(
+            session,
+            contrato,
+            fecha=date(ejercicio, 1, 10),
+            importe=100000,
+            cobrado=False,
+            referencia="ENERO",
+        )
+
+        previsto = session.scalar(
+            select(MovimientoPrevisto).where(
+                MovimientoPrevisto.apunte_id == apunte.id
+            )
+        )
+
+        # El alquiler se cobra mediante dos transferencias:
+        # una en la fecha de corte y otra posteriormente.
+        for fecha, importe, concepto in (
+            (
+                date(ejercicio, 5, 31),
+                60000,
+                "Cobro mayo",
+            ),
+            (
+                date(ejercicio, 6, 2),
+                40000,
+                "Cobro junio",
+            ),
+        ):
+            bancario = MovimientoBancario(
+                fecha=fecha,
+                naturaleza="INGRESO",
+                importe=importe,
+                tipo_original="TRANSFERENCIA",
+                descripcion_original=concepto,
+                huella_importacion=concepto,
+                estado="CONCILIADO",
+            )
+
+            session.add(
+                Conciliacion(
+                    movimiento_bancario=bancario,
+                    movimiento_previsto=previsto,
+                    importe_asociado=importe,
+                )
+            )
+
+        previsto.estado = "CONCILIADO"
+        previsto.metodo_conciliacion = "INDIVIDUAL"
+
+        # Se registra otro alquiler posterior a la fecha
+        # de corte, que todavía no debe aparecer.
+        _registrar_alquiler_prueba(
+            session,
+            contrato,
+            fecha=date(ejercicio, 6, 10),
+            importe=80000,
+            cobrado=False,
+            referencia="JUNIO",
+        )
+
+        # Existen gastos pendientes de repercutir
+        # antes y después de la fecha de corte.
+        _registrar_gasto_reembolso_prueba(
+            session,
+            contrato,
+            fecha=date(ejercicio, 5, 15),
+            importe=4107,
+        )
+
+        _registrar_gasto_reembolso_prueba(
+            session,
+            contrato,
+            fecha=date(ejercicio, 6, 12),
+            importe=2530,
+        )
+
+        session.commit()
+
+        contrato_id = contrato.id
+        posterior_id = posterior.id
+
+    client = app.test_client()
+    client.post("/", data={"database": "test"})
+
+    # El usuario consulta el resumen hasta el 31 de mayo.
+    response = client.get(
+        "/contratos/resumen",
+        query_string={"fecha_hasta": fecha_hasta},
+    )
+
+    assert response.status_code == 200
+    assert f'Ejercicio {ejercicio}' in response.text
+    assert f'value="{fecha_hasta}"' in response.text
+
+    fila = _fila_resumen_contrato(
+        response.text,
+        contrato_id,
+    )
+
+    # Exigible: 1.000 euros.
+    # Cobrado: 600 euros.
+    # Saldo: 200 anteriores + 1.000 - 600.
+    # Reembolsos pendientes: 41,07 euros.
+    importes = re.findall(
+        r"(-?[\d.]+,\d{2}) €",
+        fila,
+    )
+
+    assert importes == [
+        "1.000,00",
+        "600,00",
+        "600,00",
+        "41,07",
+    ]
+
+    # El contrato que comienza después de la fecha
+    # de corte todavía no aparece.
+    assert (
+        f'data-contrato-id="{posterior_id}"'
+        not in response.text
+    )
+
+    # El usuario pulsa el enlace Ver detalle del contrato.
+    enlace = re.search(r'href="([^"]+)"', fila)
+
+    assert enlace is not None
+
+    response = client.get(unescape(enlace.group(1)))
+
+    assert response.status_code == 200
+
+    # El detalle conserva las mismas fechas y movimientos.
+    assert f'value="01/01/{ejercicio}"' in response.text
+    assert f'value="{fecha_hasta}"' in response.text
+
+    assert "Alquiler ENERO" in response.text
+    assert "Cobro mayo" in response.text
+    assert "Alquiler JUNIO" not in response.text
+    assert "Cobro junio" not in response.text
+
+
+def test_resumen_rechaza_fecha_hasta_invalida_o_futura():
+    """No admite fechas incorrectas ni posteriores a hoy."""
+
+    app = _crear_app_test()
+    client = app.test_client()
+
+    client.post("/", data={"database": "test"})
+
+    fechas_invalidas = [
+        "fecha incorrecta",
+        "31/02/2026",
+        f"01/01/{date.today().year + 1}",
+    ]
+
+    for fecha_hasta in fechas_invalidas:
+        response = client.get(
+            "/contratos/resumen",
+            query_string={"fecha_hasta": fecha_hasta},
+        )
+
+        assert response.status_code == 400
 
 

@@ -210,8 +210,9 @@ Contab dispone de una pantalla de situación económica por
 contrato que compara las obligaciones exigibles al inquilino
 con los cobros y devoluciones efectivamente atribuidos.
 
-La consulta se realiza siempre hasta la fecha actual.
-El usuario puede indicar la fecha inicial del período.
+El usuario puede indicar las fechas inicial y final del período.
+Por defecto, se consulta desde el comienzo del ejercicio hasta
+la fecha actual.
 
 La situación económica es independiente del estado de
 revisión de las conciliaciones. Una diferencia aceptada

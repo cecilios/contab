@@ -530,6 +530,28 @@ def _numero_anexo_formulario() -> int:
     return numero
 
 
+def _fecha_hasta_consulta(hoy: date) -> date:
+    """Obtiene y valida la fecha final de una consulta económica."""
+
+    fecha_hasta_texto = request.args.get(
+        "fecha_hasta",
+        "",
+    ).strip()
+
+    fecha_hasta = (
+        texto_a_fecha(fecha_hasta_texto)
+        if fecha_hasta_texto
+        else hoy
+    )
+
+    if fecha_hasta > hoy:
+        raise ValueError(
+            "La fecha final no puede ser posterior a hoy."
+        )
+
+    return fecha_hasta
+
+
 
 
 @bp.get("/")
@@ -1553,10 +1575,9 @@ def historico_anexos(contrato_id: int):
 
 @bp.get("/situacion")
 def situacion_contrato():
-    """Muestra la situación económica de un contrato hasta hoy."""
+    """Muestra la situación económica de un contrato en un período."""
 
     hoy = date.today()
-    fecha_desde_predeterminada = date(hoy.year, 1, 1)
 
     inmueble_id = request.args.get(
         "inmueble_id",
@@ -1576,17 +1597,20 @@ def situacion_contrato():
     ).strip()
 
     try:
+        fecha_hasta = _fecha_hasta_consulta(hoy)
+
         fecha_desde = (
             texto_a_fecha(fecha_desde_texto)
             if fecha_desde_texto
-            else fecha_desde_predeterminada
+            else date(fecha_hasta.year, 1, 1)
         )
+
     except ValueError as exc:
         return str(exc), 400
 
-    if fecha_desde > hoy:
+    if fecha_desde > fecha_hasta:
         return (
-            "La fecha inicial no puede ser posterior a hoy.",
+            "La fecha inicial no puede ser posterior a la final.",
             400,
         )
 
@@ -1600,12 +1624,12 @@ def situacion_contrato():
         ).all()
 
 
-        # Ofrecer únicamente los contratos que estuvieron vigentes en algún momento
-        # entre la fecha inicial seleccionada y hoy.
+        # Ofrecer únicamente los contratos que estuvieron
+        # vigentes en algún momento del período seleccionado.
         consulta_contratos = (
             select(Contrato)
             .where(
-                Contrato.fecha_inicio <= hoy,
+                Contrato.fecha_inicio <= fecha_hasta,
                 or_(
                     Contrato.fecha_fin.is_(None),
                     Contrato.fecha_fin >= fecha_desde,
@@ -1663,7 +1687,7 @@ def situacion_contrato():
                 session,
                 contrato_id=contrato.id,
                 fecha_desde=fecha_desde,
-                fecha_hasta=hoy,
+                fecha_hasta=fecha_hasta,
             )
 
         return render_template(
@@ -1674,7 +1698,7 @@ def situacion_contrato():
             contrato_id=contrato_id,
             contrato=contrato,
             fecha_desde=fecha_a_texto(fecha_desde),
-            fecha_hasta=fecha_a_texto(hoy),
+            fecha_hasta=fecha_a_texto(fecha_hasta),
             situacion=situacion,
             importe_a_texto=importe_a_texto,
             database_name=get_database_name(),
@@ -1683,29 +1707,17 @@ def situacion_contrato():
 
 @bp.get("/resumen")
 def resumen_contratos():
-    """Muestra el resumen económico del ejercicio seleccionado."""
+    """Muestra el resumen económico hasta la fecha seleccionada."""
 
     hoy = date.today()
-    anio_actual = hoy.year
-
-    ejercicio_texto = request.args.get(
-        "ejercicio",
-        str(hoy.year),
-    ).strip()
 
     try:
-        ejercicio = int(ejercicio_texto)
-    except ValueError:
-        return "El ejercicio indicado no es válido.", 400
+        fecha_hasta = _fecha_hasta_consulta(hoy)
+    except ValueError as exc:
+        return str(exc), 400
 
-    if ejercicio < 1 or ejercicio > hoy.year:
-        return "El ejercicio indicado no es válido.", 400
-
+    ejercicio = fecha_hasta.year
     fecha_desde = date(ejercicio, 1, 1)
-    fecha_hasta = min(
-        date(ejercicio, 12, 31),
-        hoy,
-    )
 
     session_factory = get_session_factory()
 
@@ -1809,7 +1821,6 @@ def resumen_contratos():
             saldo_pendiente=saldo_pendiente,
             importe_a_texto=importe_a_texto,
             database_name=get_database_name(),
-            anio_actual=anio_actual,
             reembolsos_pendientes_total=reembolsos_pendientes_total,
         )
 
