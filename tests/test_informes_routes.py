@@ -994,10 +994,11 @@ def test_exportar_resumen_anual_iva_xlsx():
 
 
 
+@pytest.mark.parametrize("anio", [2025, 2026])
 def test_pantalla_ingresos_gastos_anuales(
-    monkeypatch,
+    monkeypatch, anio,
 ) -> None:
-    """Muestra apuntes y totales de un inmueble."""
+    """Muestra apuntes, totales y ejercicio de un inmueble."""
 
     app = _crear_app_test()
     session_factory = app.extensions["contab_databases"]["test"]
@@ -1018,6 +1019,8 @@ def test_pantalla_ingresos_gastos_anuales(
     )
 
     with session_factory() as session:
+
+        # El usuario registra un inmueble.
         inmueble = _crear_inmueble_prueba(
             referencia="LOCAL-1",
             tipo="L",
@@ -1028,9 +1031,10 @@ def test_pantalla_ingresos_gastos_anuales(
             provincia="Pontevedra",
         )
 
+        # Contabiliza un gasto de comunidad del ejercicio.
         gasto = ApunteContable(
             inmueble=inmueble,
-            fecha=date(2026, 4, 10),
+            fecha=date(anio, 4, 10),
             naturaleza="GASTO",
             categoria="GAS_COMUNIDAD",
             concepto="Comunidad abril",
@@ -1049,22 +1053,41 @@ def test_pantalla_ingresos_gastos_anuales(
     client = app.test_client()
     client.post("/", data={"database": "test"})
 
+    # El usuario consulta el informe de un ejercicio concreto.
     response = client.get(
         "/informes/ingresos-gastos-anuales",
         query_string={
             "inmueble_id": inmueble_id,
-            "anio": 2026,
+            "anio": anio,
         },
     )
 
     assert response.status_code == 200
-    assert "Ingresos y gastos del año" in response.text
-    assert "Comunidad abril" in response.text
-    assert "De comunidad" in response.text
-    assert "43,50" in response.text
-    assert "Totales 2T" in response.text
-    assert "Totales del año" in response.text
-    assert "Imprimir" in response.text
+    html = response.text
+
+    # El título identifica el ejercicio y no se oculta
+    # al imprimir.
+    assert re.search(
+        rf"<h1>\s*Ingresos y gastos del año {anio}\s*</h1>",
+        html,
+    )
+
+    assert "Comunidad abril" in html
+    assert "De comunidad" in html
+    assert "43,50" in html
+
+    # Los cuatro trimestres y sus respectivos totales
+    # identifican el ejercicio.
+    for trimestre in range(1, 5):
+        assert f"<h3>{trimestre}T {anio}</h3>" in html
+        assert html.count(
+            f"Totales {trimestre}T {anio}"
+        ) == 2
+
+    # Encabezado y dos filas de totales anuales.
+    assert html.count(f"Totales del año {anio}") == 3
+
+    assert "Imprimir" in html
 
 
 def test_ingresos_gastos_todos_sin_pantalla() -> None:

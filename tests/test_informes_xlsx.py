@@ -319,6 +319,32 @@ def test_xlsx_ingresos_gastos_hojas_importes_y_totales():
 
     hoja = libro["LOCAL-1"]
 
+    # Cada hoja identifica el ejercicio en su título,
+    # sus encabezados trimestrales y sus totales.
+    for hoja_inmueble in libro.worksheets:
+        assert hoja_inmueble["A1"].value.startswith(
+            "Ingresos y gastos del año 2026"
+        )
+
+        etiquetas = [
+            celda.value
+            for celda in hoja_inmueble["B"]
+        ]
+
+        for trimestre in range(1, 5):
+            assert (
+                f"{trimestre}T 2026 - Concepto"
+                in etiquetas
+            )
+
+            assert etiquetas.count(
+                f"Totales {trimestre}T 2026"
+            ) == 2
+
+        assert etiquetas.count(
+            "Totales del año 2026"
+        ) == 2
+
     # Cabecera dinámica: A fecha, B concepto, C ingreso,
     # D y E categorías, F IVA, G retención.
     assert hoja["D3"].value == "De comunidad"
@@ -348,7 +374,7 @@ def test_xlsx_ingresos_gastos_hojas_importes_y_totales():
     totales_anuales = [
         fila
         for fila in hoja.iter_rows()
-        if fila[1].value == "Totales del año"
+        if fila[1].value == "Totales del año 2026"
         and fila[2].data_type == "f"
     ]
 

@@ -277,7 +277,7 @@ def generar_xlsx_ingresos_gastos(
         for trimestre in informe["trimestres"]:
             etiquetas = [
                 "Fecha",
-                f"{trimestre['numero']}T - Concepto",
+                f"{trimestre['numero']}T {informe['anio']} - Concepto",
                 "Ingresos",
                 *(nombre for _, nombre in categorias),
                 "IVA",
@@ -331,7 +331,7 @@ def generar_xlsx_ingresos_gastos(
 
             fila_total(
                 fila,
-                f"Totales {trimestre['numero']}T",
+                f"Totales {trimestre['numero']}T {informe['anio']}",
                 trimestre["totales"],
                 inicio_detalle=inicio_detalle,
             )
@@ -341,7 +341,7 @@ def generar_xlsx_ingresos_gastos(
 
             fila = resumen(
                 fila,
-                f"Totales {trimestre['numero']}T",
+                f"Totales {trimestre['numero']}T {informe['anio']}",
                 fila_total_trimestre,
             )
 
@@ -362,13 +362,18 @@ def generar_xlsx_ingresos_gastos(
 
         fila_total(
             fila,
-            "Totales del año",
+            f"Totales del año {informe['anio']}",
             informe["totales_anuales"],
             filas_origen=filas_totales_trimestres,
         )
 
         fila += 2
-        resumen(fila, "Totales del año", fila_total_anual)
+
+        resumen(
+            fila,
+            f"Totales del año {informe['anio']}",
+            fila_total_anual,
+        )
 
         hoja.sheet_properties.pageSetUpPr.fitToPage = True
         hoja.page_setup.orientation = "landscape"

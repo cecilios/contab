@@ -9,8 +9,8 @@
 
 <section class="ingresos-gastos">
 
-    <h1 class="no-imprimir">
-        Ingresos y gastos del año
+    <h1>
+        Ingresos y gastos del año{% if informe %} {{ informe.anio }}{% endif %}
     </h1>
 
     <form method="get" class="ingresos-gastos__filtros no-imprimir">
@@ -90,7 +90,7 @@
         {% for trimestre in informe.trimestres %}
 
             <section class="ingresos-gastos__trimestre">
-                <h3>{{ trimestre.numero }}T</h3>
+                <h3>{{ trimestre.numero }}T {{ informe.anio }}</h3>
 
                 <div class="ingresos-gastos__desplazamiento">
                     <table class="ingresos-gastos__tabla">
@@ -173,7 +173,7 @@
                             {% set totales = trimestre.totales %}
                             <tr class="ingresos-gastos__fila-total">
                                 <th colspan="2">
-                                    Totales {{ trimestre.numero }}T
+                                    Totales {{ trimestre.numero }}T {{ informe.anio }}
                                 </th>
                                 <td class="ingresos-gastos__importe">
                                     {{ importe_a_texto(totales.ingresos) }}
@@ -208,7 +208,7 @@
                     </thead>
                     <tbody>
                         <tr>
-                            <th>Totales {{ trimestre.numero }}T</th>
+                            <th>Totales {{ trimestre.numero }}T {{ informe.anio }}</th>
                             <td>{{ importe_a_texto(totales.ingresos) }}</td>
                             <td>{{ importe_a_texto(totales.total_gastos) }}</td>
                             <td>{{ importe_a_texto(totales.iva) }}</td>
@@ -252,7 +252,7 @@
                     </thead>
                     <tbody>
                         <tr class="ingresos-gastos__fila-total">
-                            <th colspan="2">Totales del año</th>
+                            <th colspan="2">Totales del año {{ informe.anio }}</th>
                             <td class="ingresos-gastos__importe">
                                 {{ importe_a_texto(totales.ingresos) }}
                             </td>
@@ -284,7 +284,7 @@
                 </thead>
                 <tbody>
                     <tr>
-                        <th>Totales del año</th>
+                        <th>Totales del año {{ informe.anio }}</th>
                         <td>{{ importe_a_texto(totales.ingresos) }}</td>
                         <td>{{ importe_a_texto(totales.total_gastos) }}</td>
                         <td>{{ importe_a_texto(totales.iva) }}</td>
