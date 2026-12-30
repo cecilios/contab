@@ -1,6 +1,7 @@
-from datetime import date
 
 import pytest
+
+from datetime import date
 
 from contab.contratos.services import (
     AjusteRentaError,
@@ -464,5 +465,59 @@ def test_carencia_vigente_detecta_todo_el_periodo(
         contrato,
         date(2027, 2, 1),
     ) is None
+
+
+@pytest.mark.parametrize(
+    "con_prorroga, nuevo_vencimiento, permitido",
+    [
+        (False, date(2035, 9, 14), True),
+        (False, date(2026, 1, 14), False),
+        (True, date(2040, 9, 14), True),
+        (True, date(2034, 9, 14), False),
+    ],
+)
+def test_crear_prorroga_sin_vencimiento(
+    contrato,
+    con_prorroga,
+    nuevo_vencimiento,
+    permitido,
+) -> None:
+    """Valida las prórrogas aunque no exista vencimiento actual."""
+
+    if con_prorroga:
+        crear_anexo_prorroga(
+            contrato=contrato,
+            numero=1,
+            fecha=date(2030, 6, 1),
+            nueva_fecha_vencimiento=date(2035, 9, 14),
+        )
+
+    # El usuario elimina el vencimiento orientativo.
+    contrato.fecha_vencimiento = None
+
+    numero = 2 if con_prorroga else 1
+
+    # Posteriormente registra una nueva prórroga.
+    if permitido:
+        anexo = crear_anexo_prorroga(
+            contrato=contrato,
+            numero=numero,
+            fecha=date(2031, 6, 1),
+            nueva_fecha_vencimiento=nuevo_vencimiento,
+        )
+
+        assert contrato.fecha_vencimiento == nuevo_vencimiento
+        assert anexo.nueva_fecha_vencimiento == nuevo_vencimiento
+
+    else:
+        with pytest.raises(ContratoError):
+            crear_anexo_prorroga(
+                contrato=contrato,
+                numero=numero,
+                fecha=date(2031, 6, 1),
+                nueva_fecha_vencimiento=nuevo_vencimiento,
+            )
+
+        assert contrato.fecha_vencimiento is None
 
 

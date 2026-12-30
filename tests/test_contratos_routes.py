@@ -1779,42 +1779,47 @@ def test_anexo_renta_temporal_rechaza_porcentaje_superior_a_cien() -> None:
     assert "entre 0 % y 100 %" in response.text
 
 
-def test_formulario_nuevo_contrato_no_muestra_fecha_resolucion() -> None:
-    """Comprueba que fecha de resolucion no se muestra en un contrato nuevo"""
+@pytest.mark.parametrize("editar", [False, True])
+def test_formulario_muestra_fecha_resolucion_opcional(
+    editar,
+) -> None:
+    """Permite indicar la resolución al crear o editar."""
+
     app = crear_app_test()
     client = app.test_client()
     seleccionar_base(client)
 
-    session_factory = app.extensions["contab_databases"]["test"]
+    session_factory = app.extensions[
+        "contab_databases"
+    ]["test"]
 
     with session_factory() as session:
         contrato = _crear_contrato_para_test(session)
         contrato_id = contrato.id
 
-    response = client.get("/contratos/nuevo")
-
-    assert response.status_code == 200
-    assert "Fecha de resolución" not in response.text
-
-
-def test_editar_contrato_vigente_no_muestra_fecha_resolucion() -> None:
-    """Comprueba que fecha de resolucion no se muestra en un contrato vigente"""
-    app = crear_app_test()
-    client = app.test_client()
-    seleccionar_base(client)
-
-    session_factory = app.extensions["contab_databases"]["test"]
-
-    with session_factory() as session:
-        contrato = _crear_contrato_para_test(session)
-        contrato_id = contrato.id
-
-    response = client.get(
+    # El usuario abre el formulario correspondiente.
+    url = (
         f"/contratos/{contrato_id}/editar"
+        if editar
+        else "/contratos/nuevo"
     )
 
+    response = client.get(url)
+
     assert response.status_code == 200
-    assert "Fecha de resolución" not in response.text
+    assert "Fecha de resolución" in response.text
+
+    control = _etiqueta_control(
+        response.text, "fecha_fin"
+    )
+
+    assert 'name="fecha_fin"' in control
+    assert 'value=""' in control
+    assert "required" not in control
+
+    assert "(*)" not in _texto_label(
+        response.text, "fecha_fin"
+    )
 
 
 def test_lista_contratos_separa_y_ordena_por_inmueble() -> None:
@@ -5380,12 +5385,16 @@ def test_formulario_contrato_indica_campos_obligatorios(
     for campo in (
         "inmueble_id",
         "fecha_inicio",
-        "fecha_vencimiento",
         "fecha_inicio_facturacion",
         "fianza",
         "renta_inicial",
     ):
         assert "(*)" in _texto_label(html, campo)
+
+    # El vencimiento es opcional.
+    assert "(*)" not in _texto_label(
+        html, "fecha_vencimiento"
+    )
 
     # Estos campos solo son obligatorios cuando
     # el contrato genera factura.
@@ -5903,4 +5912,362 @@ def test_formulario_conserva_destino_si_hay_error(
             assert contrato is None
         else:
             assert contrato.destino == "Destino original"
+
+
+@pytest.mark.parametrize(
+    "vencimiento",
+    ["", None],
+)
+def test_nuevo_contrato_admite_vencimiento_opcional(
+    vencimiento,
+) -> None:
+    """Permite crear un contrato sin indicar su vencimiento."""
+
+    client, session_factory, inmueble_id = (
+        _preparar_alta_contrato()
+    )
+
+    datos = _datos_nuevo_contrato_valido(inmueble_id)
+
+    # El usuario introduce los datos de un nuevo contrato,
+    # pero no indica la fecha de vencimiento.
+    if vencimiento is None:
+        del datos["fecha_vencimiento"]
+    else:
+        datos["fecha_vencimiento"] = vencimiento
+
+    response = client.post(
+        "/contratos/nuevo",
+        data=datos,
+    )
+
+    assert response.status_code == 302
+
+    with session_factory() as session:
+        contrato = session.scalar(select(Contrato))
+
+        assert contrato is not None
+        assert contrato.fecha_vencimiento is None
+        assert contrato.fecha_fin is None
+
+        contrato_id = contrato.id
+
+    # El usuario vuelve a abrir el contrato para editarlo.
+    response = client.get(
+        f"/contratos/{contrato_id}/editar"
+    )
+
+    assert response.status_code == 200
+
+    control = _etiqueta_control(
+        response.text, "fecha_vencimiento"
+    )
+
+    assert 'value=""' in control
+
+    # Posteriormente decide indicar un vencimiento.
+    datos["fecha_vencimiento"] = "14/09/2031"
+
+    response = client.post(
+        f"/contratos/{contrato_id}/editar",
+        data=datos,
+    )
+
+    assert response.status_code == 302
+
+    with session_factory() as session:
+        contrato = session.get(Contrato, contrato_id)
+
+        assert contrato.fecha_vencimiento == date(
+            2031, 9, 14
+        )
+
+
+@pytest.mark.parametrize(
+    "con_prorroga",
+    [False, True],
+)
+def test_editar_contrato_permite_borrar_vencimiento(
+    con_prorroga,
+) -> None:
+    """Permite eliminar el vencimiento conservando el histórico."""
+
+    app = crear_app_test()
+    client = app.test_client()
+    seleccionar_base(client)
+
+    session_factory = app.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        contrato = _crear_contrato_para_test(session)
+
+        # El contrato puede tener una prórroga registrada.
+        if con_prorroga:
+            anexo = crear_anexo_prorroga(
+                contrato=contrato,
+                numero=1,
+                fecha=date(2030, 6, 1),
+                nueva_fecha_vencimiento=date(2036, 9, 14),
+            )
+            session.add(anexo)
+            session.commit()
+
+        contrato_id = contrato.id
+        inmueble_id = contrato.inmueble_id
+
+    # El usuario edita el contrato y borra su vencimiento.
+    datos = _datos_nuevo_contrato_valido(inmueble_id)
+    datos["fecha_vencimiento"] = ""
+    datos["concepto_factura"] = "Alquiler"
+
+    response = client.post(
+        f"/contratos/{contrato_id}/editar",
+        data=datos,
+    )
+
+    assert response.status_code == 302
+
+    with session_factory() as session:
+        contrato = session.get(Contrato, contrato_id)
+
+        assert contrato.fecha_vencimiento is None
+        assert contrato.fecha_fin is None
+
+        # Eliminar el vencimiento no elimina las prórrogas.
+        assert len(contrato.anexos) == int(con_prorroga)
+
+        if con_prorroga:
+            assert (
+                contrato.anexos[0].nueva_fecha_vencimiento
+                == date(2036, 9, 14)
+            )
+
+    # El formulario sigue siendo accesible.
+    response = client.get(
+        f"/contratos/{contrato_id}/editar"
+    )
+
+    assert response.status_code == 200
+    assert 'value=""' in _etiqueta_control(
+        response.text, "fecha_vencimiento"
+    )
+
+
+def test_prorroga_contrato_sin_vencimiento() -> None:
+    """Permite establecer un vencimiento mediante una prórroga."""
+
+    app = crear_app_test()
+    client = app.test_client()
+    seleccionar_base(client)
+
+    session_factory = app.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        contrato = _crear_contrato_para_test(session)
+
+        contrato.fecha_vencimiento = None
+        session.commit()
+
+        contrato_id = contrato.id
+
+    url = f"/contratos/{contrato_id}/anexo/prorroga"
+
+    # El usuario abre el formulario de prórroga.
+    response = client.get(url)
+
+    assert response.status_code == 200
+    assert "No indicado" in response.text
+
+    # Registra una prórroga con una nueva fecha de vencimiento.
+    response = client.post(
+        url,
+        data={
+            "numero": "1",
+            "fecha": "01/06/2031",
+            "nueva_fecha_vencimiento": "14/09/2036",
+            "descripcion": "",
+        },
+    )
+
+    assert response.status_code == 302
+
+    with session_factory() as session:
+        contrato = session.get(Contrato, contrato_id)
+
+        assert contrato.fecha_vencimiento == date(2036, 9, 14)
+        assert len(contrato.anexos) == 1
+        assert contrato.anexos[0].tipo == "PRORROGA"
+        assert (
+            contrato.anexos[0].nueva_fecha_vencimiento
+            == date(2036, 9, 14)
+        )
+
+
+@pytest.mark.parametrize(
+    "fecha_fin, error",
+    [
+        ("14/09/2026", None),
+        ("15/09/2026", "solapa"),
+        ("", "solapa"),
+        ("31/12/2021", "anterior al inicio"),
+    ],
+)
+def test_alta_contrato_historico_desde_formulario(
+    fecha_fin,
+    error,
+) -> None:
+    """Permite registrar un histórico anterior al vigente."""
+
+    client, session_factory, inmueble_id = (
+        _preparar_alta_contrato()
+    )
+
+    # El usuario registra primero el contrato vigente,
+    # cuyo inicio es el 15/09/2026.
+    datos = _datos_nuevo_contrato_valido(inmueble_id)
+
+    response = client.post(
+        "/contratos/nuevo",
+        data=datos,
+    )
+
+    assert response.status_code == 302
+
+    # Después intenta registrar un contrato antiguo.
+    historico = _datos_nuevo_contrato_valido(inmueble_id)
+    historico.update({
+        "fecha_inicio": "01/01/2022",
+        "fecha_vencimiento": "",
+        "fecha_fin": fecha_fin,
+        "fecha_inicio_facturacion": "01/01/2022",
+        "fecha_primera_revision": "01/01/2023",
+    })
+
+    response = client.post(
+        "/contratos/nuevo",
+        data=historico,
+    )
+
+    if error is None:
+        assert response.status_code == 302
+    else:
+        assert response.status_code == 400
+        assert error in response.text
+
+    with session_factory() as session:
+        contratos = session.scalars(
+            select(Contrato).order_by(
+                Contrato.fecha_inicio
+            )
+        ).all()
+
+        # Un alta rechazada no debe modificar los datos.
+        assert len(contratos) == (
+            2 if error is None else 1
+        )
+
+        vigente = contratos[-1]
+
+        assert vigente.fecha_inicio == date(2026, 9, 15)
+        assert vigente.fecha_fin is None
+
+        if error is None:
+            anterior = contratos[0]
+
+            assert anterior.fecha_inicio == date(2022, 1, 1)
+            assert anterior.fecha_fin == date(2026, 9, 14)
+            assert anterior.fecha_vencimiento is None
+
+
+@pytest.mark.parametrize(
+    "accion, fecha_fin, permitido",
+    [
+        ("editar", "14/09/2026", True),
+        ("editar", "15/09/2026", False),
+        ("editar", "", False),
+        ("finalizar", "14/09/2026", True),
+        ("finalizar", "15/09/2026", False),
+    ],
+)
+def test_modificar_resolucion_respeta_solapamientos(
+    accion,
+    fecha_fin,
+    permitido,
+) -> None:
+    """Impide que una modificación invada otro contrato."""
+
+    client, session_factory, inmueble_id = (
+        _preparar_alta_contrato()
+    )
+
+    # El usuario registra primero un contrato antiguo.
+    datos_historico = _datos_nuevo_contrato_valido(
+        inmueble_id
+    )
+    datos_historico.update({
+        "fecha_inicio": "01/01/2022",
+        "fecha_inicio_facturacion": "01/01/2022",
+        "fecha_primera_revision": "01/01/2023",
+    })
+
+    response = client.post(
+        "/contratos/nuevo",
+        data=datos_historico,
+    )
+
+    assert response.status_code == 302
+
+    with session_factory() as session:
+        historico = session.scalar(select(Contrato))
+        historico_id = historico.id
+
+    # Finaliza este contrato el 31/08/2026.
+    response = client.post(
+        f"/contratos/{historico_id}/finalizar",
+        data={"fecha_fin": "31/08/2026"},
+    )
+
+    assert response.status_code == 302
+
+    # Registra el siguiente contrato, que comienza
+    # el 15/09/2026 y permanece vigente.
+    response = client.post(
+        "/contratos/nuevo",
+        data=_datos_nuevo_contrato_valido(inmueble_id),
+    )
+
+    assert response.status_code == 302
+
+    # Posteriormente modifica la resolución del contrato antiguo.
+    if accion == "editar":
+        datos_historico["fecha_fin"] = fecha_fin
+        datos = datos_historico
+    else:
+        datos = {"fecha_fin": fecha_fin}
+
+    response = client.post(
+        f"/contratos/{historico_id}/{accion}",
+        data=datos,
+    )
+
+    if permitido:
+        assert response.status_code == 302
+    else:
+        assert response.status_code == 400
+        assert "solapa" in response.text
+
+    with session_factory() as session:
+        contrato = session.get(Contrato, historico_id)
+
+        # Los cambios rechazados no alteran la resolución.
+        assert contrato.fecha_fin == (
+            date(2026, 9, 14)
+            if permitido
+            else date(2026, 8, 31)
+        )
+
 

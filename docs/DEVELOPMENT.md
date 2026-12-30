@@ -619,6 +619,7 @@ Main validation functions:
 - `validar_coherencia_historica_edicion()`
 - `validar_fecha_fin_contrato()`
 - `validar_condiciones_economicas_edicion()`
+- `validar_solapamiento_contratos()`
 
 Routes own transactions, form parsing and error presentation.
 
@@ -656,6 +657,12 @@ Editing may create the first revision when none exists, but must not delete an e
 
 Editing and termination share `validar_fecha_fin_contrato()`.
 
+Contract creation, editing and termination share
+`validar_solapamiento_contratos()`. Contract intervals include
+both start and termination dates; a null termination date
+represents an open interval. Expiration dates are not used
+to determine overlaps.
+
 Termination must respect subsequent rents, resolved revisions, adjustments, annexes and registered rental periods.
 
 Pending revisions do not prevent termination.
@@ -664,7 +671,9 @@ Monthly rental periods are checked using their first day, not the accounting dat
 
 Changing the termination date is exceptional. Expense allocation consistency is deliberately handled through a user warning when persisted imputations or reimbursement requests exist.
 
-Do not introduce allocation simulations, interval comparisons or historical redistribution for this exceptional correction.
+Do not simulate or recalculate persisted expense allocations
+when correcting termination dates.
+
 
 ### Form implementation
 
@@ -698,24 +707,7 @@ Relevant tests:
 
 Tests cover domain restrictions, persisted historical records, rejected modifications, transaction rollback, permitted corrections and form rendering.
 
-Contract expiration date remains mandatory at application level, although the database schema now allows null values. Application support for optional expiration dates remains pending.
-
 No database schema changes are required for the implemented contract integrity protections.
-
-### Schema preparation for upcoming functionality
-
-Migration `f5ca83656ae0` introduced three schema changes.
-
-Owner-assumed expenses (`ImputacionContrato.asumido_por_propietario`)
-and the optional cadastral revision year
-(`DatosFiscalesInmueble.anio_revision_catastral`) are now fully
-supported.
-
-Application support for optional `Contrato.fecha_vencimiento`
-remains pending.
-
-Do not use this pending capability by manually modifying
-existing databases until application support is implemented.
 
 
 ## Accounting scope

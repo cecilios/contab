@@ -22,7 +22,11 @@
     <p>
         Vencimiento actual:
         <strong>
-            {{ contrato.fecha_vencimiento.strftime('%d/%m/%Y') }}
+            {% if contrato.fecha_vencimiento is not none %}
+                {{ contrato.fecha_vencimiento.strftime('%d/%m/%Y') }}
+            {% else %}
+                No indicado
+            {% endif %}
         </strong>
     </p>
     <p class="required-note formulario-nota-obligatorios">

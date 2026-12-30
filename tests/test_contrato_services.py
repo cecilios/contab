@@ -1,22 +1,9 @@
 """Pruebas de la lógica de negocio relacionada con contratos y rentas."""
 
-from datetime import date
-
 import pytest
 
-from contab.models import (
-    AjusteRenta,
-    AnexoContrato,
-    Contrato,
-    ContratoInquilino,
-    Factura,
-    ImputacionContrato,
-    Inquilino,
-    MovimientoPrevisto,
-    RentaContrato,
-    RevisionRenta,
-    SolicitudReembolso,
-)
+from datetime import date
+
 from contab.contratos.services import (
     AjusteRentaError,
     ContratoError,
@@ -31,6 +18,19 @@ from contab.contratos.services import (
     renta_facturable,
     renta_vigente,
     resolver_revision_renta,
+)
+from contab.models import (
+    AjusteRenta,
+    AnexoContrato,
+    Contrato,
+    ContratoInquilino,
+    Factura,
+    ImputacionContrato,
+    Inquilino,
+    MovimientoPrevisto,
+    RentaContrato,
+    RevisionRenta,
+    SolicitudReembolso,
 )
 
 
@@ -746,7 +746,13 @@ def test_resolver_revision_no_aplicada_rechaza_porcentaje(
         )
 
 
-def test_crear_contrato_completo(inmueble) -> None:
+@pytest.mark.parametrize(
+    "fecha_vencimiento",
+    [date(2031, 6, 14), None],
+)
+def test_crear_contrato_completo(
+    inmueble, fecha_vencimiento
+) -> None:
     """Comprueba que el alta prepara contrato, titulares, renta y revisión inicial."""
     titular_1 = Inquilino(
         nombre="Ana Pérez",
@@ -761,7 +767,7 @@ def test_crear_contrato_completo(inmueble) -> None:
         inmueble=inmueble,
         titulares=[titular_1, titular_2],
         fecha_inicio=date(2026, 6, 15),
-        fecha_vencimiento=date(2031, 6, 14),
+        fecha_vencimiento=fecha_vencimiento,
         genera_factura = True,
         fecha_inicio_facturacion=date(2026, 9, 1),
         fianza=200000,
@@ -779,6 +785,7 @@ def test_crear_contrato_completo(inmueble) -> None:
 
     assert contrato.id is None
     assert contrato.inmueble is inmueble
+    assert contrato.fecha_vencimiento == fecha_vencimiento
     assert len(contrato.titulares) == 2
     assert contrato.titulares[0].inquilino is titular_1
     assert contrato.titulares[0].orden == 1
@@ -1392,4 +1399,136 @@ def test_validar_identidad_contrato(
         titular.inquilino_id
         for titular in contrato.titulares
     ] == [10, 20]
+
+
+@pytest.mark.parametrize(
+    "inicio, fin, error",
+    [
+        # Contrato anterior a todos los registrados.
+        (
+            date(2020, 1, 1),
+            date(2020, 12, 31),
+            None,
+        ),
+
+        # Contrato situado entre otros dos contratos.
+        (
+            date(2022, 2, 1),
+            date(2023, 12, 31),
+            None,
+        ),
+
+        # Solapamiento con el inicio de un contrato histórico.
+        (
+            date(2020, 1, 1),
+            date(2021, 1, 1),
+            "solapa",
+        ),
+
+        # Solapamiento con el último día de un contrato histórico.
+        (
+            date(2022, 1, 1),
+            date(2022, 12, 31),
+            "solapa",
+        ),
+
+        # Solapamiento con el inicio del contrato vigente.
+        (
+            date(2023, 1, 1),
+            date(2024, 1, 1),
+            "solapa",
+        ),
+
+        # Contrato incluido dentro del período vigente.
+        (
+            date(2025, 1, 1),
+            date(2025, 12, 31),
+            "solapa",
+        ),
+
+        # Contrato sin resolución que invade otro posterior.
+        (
+            date(2023, 1, 1),
+            None,
+            "solapa",
+        ),
+
+        # Fecha de resolución anterior al inicio.
+        (
+            date(2023, 1, 1),
+            date(2022, 12, 31),
+            "anterior al inicio",
+        ),
+    ],
+)
+def test_crear_contrato_historico_y_solapamientos(
+    session,
+    inmueble,
+    inicio,
+    fin,
+    error,
+) -> None:
+    """Permite contratos históricos sin solapamientos."""
+
+    # El usuario tiene registrados un contrato antiguo
+    # y otro que continúa vigente.
+    for fecha_inicio, fecha_fin in (
+        (date(2021, 1, 1), date(2022, 1, 1)),
+        (date(2024, 1, 1), None),
+    ):
+        existente = Contrato(
+            inmueble=inmueble,
+            fecha_inicio=fecha_inicio,
+            fecha_vencimiento=None,
+            fecha_fin=fecha_fin,
+            genera_factura=False,
+            fecha_inicio_facturacion=fecha_inicio,
+            fianza=0,
+            direccion_facturacion="",
+            poblacion_facturacion="",
+            provincia_facturacion="",
+            concepto_factura="",
+        )
+        session.add(existente)
+
+    session.commit()
+
+    titular = Inquilino(
+        nombre="Ana Pérez",
+        nif="11111111A",
+    )
+
+    datos = {
+        "inmueble": inmueble,
+        "titulares": [titular],
+        "fecha_inicio": inicio,
+        "fecha_vencimiento": date(2030, 12, 31),
+        "fecha_fin": fin,
+        "genera_factura": False,
+        "fecha_inicio_facturacion": inicio,
+        "fianza": 0,
+        "iva_porcentaje": 0,
+        "retencion_porcentaje": 0,
+        "direccion_facturacion": "",
+        "codigo_postal_facturacion": None,
+        "poblacion_facturacion": "",
+        "provincia_facturacion": "",
+        "concepto_factura": "",
+        "renta_inicial": 50000,
+        "fecha_primera_revision": None,
+        "metodo_revision": "",
+    }
+
+    # El usuario intenta registrar otro contrato.
+    if error is not None:
+        with pytest.raises(ContratoError, match=error):
+            crear_contrato(**datos)
+
+    else:
+        nuevo = crear_contrato(**datos)
+
+        assert nuevo.fecha_inicio == inicio
+        assert nuevo.fecha_fin == fin
+        assert nuevo.fecha_vencimiento == date(2030, 12, 31)
+
 

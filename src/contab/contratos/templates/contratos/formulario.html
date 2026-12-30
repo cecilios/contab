@@ -163,7 +163,7 @@
 
             <p class="form-field formulario-contrato__fecha-vencimiento">
                 <label for="fecha_vencimiento">
-                    Fecha de vencimiento {{ obligatorio() }}
+                    Fecha de vencimiento
                 </label>
                 <input
                     type="text"
@@ -175,21 +175,19 @@
                 >
             </p>
 
-            {% if datos.get('fecha_fin') %}
-                <p class="form-field formulario-contrato__fecha-fin">
-                    <label for="fecha_fin">
-                        Fecha de resolución
-                    </label>
-                    <input
-                        type="text"
-                        id="fecha_fin"
-                        name="fecha_fin"
-                        class="campo-fecha"
-                        placeholder="dd/mm/aaaa"
-                        value="{{ datos.get('fecha_fin', '') }}"
-                    >
-                </p>
-            {% endif %}
+            <p class="form-field formulario-contrato__fecha-fin">
+                <label for="fecha_fin">
+                    Fecha de resolución
+                </label>
+                <input
+                    type="text"
+                    id="fecha_fin"
+                    name="fecha_fin"
+                    class="campo-fecha"
+                    placeholder="dd/mm/aaaa"
+                    value="{{ datos.get('fecha_fin', '') }}"
+                >
+            </p>
 
         </div>
 

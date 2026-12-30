@@ -226,8 +226,9 @@ original aunque haya pasado a estar inactivo.
 
 El contrato recoge:
 
-- fechas de inicio y vencimiento;
-- fecha de finalización, cuando exista;
+- fecha de inicio;
+- fecha de vencimiento orientativa, opcional;
+- fecha de resolución, cuando exista;
 - fecha desde la que comienza la facturación o previsión de ingresos;
 - titulares;
 - fianza;
@@ -237,6 +238,10 @@ El contrato recoge:
 - destino del local, cuando resulte útil para identificar su actividad.
 
 La finalización de un contrato no elimina su información. Permite conservar la relación histórica mínima necesaria para contabilidad e informes.
+
+Desde **Nuevo contrato** pueden registrarse contratos históricos
+ya finalizados, indicando su fecha de resolución, sin necesidad
+de introducirlos en orden cronológico.
 
 ## Fechas del contrato
 ----------------------
@@ -249,8 +254,13 @@ Las fechas deben mantener una secuencia coherente:
 - la finalización no puede ser anterior al inicio;
 - una revisión no puede ser anterior al comienzo del contrato.
 
-La fecha de vencimiento es obligatoria y debe respetar
-las prórrogas registradas.
+La fecha de vencimiento es orientativa y opcional. Cuando
+se indica, debe respetar las prórrogas registradas.
+
+Al crear, editar o finalizar un contrato, Contab comprueba
+que su período de vigencia no se solape con el de otro
+contrato del mismo inmueble. El vencimiento orientativo
+no interviene en esta comprobación.
 
 Las opciones Editar y Finalizar aplican las mismas restricciones
 sobre la fecha de finalización. No se permite establecer una fecha
@@ -373,9 +383,11 @@ Los datos específicos dependen del tipo de anexo.
 
 ### Prórroga
 
-Una prórroga establece una nueva fecha de vencimiento del contrato.
+Una prórroga establece una nueva fecha de vencimiento del contrato,
+aunque anteriormente no se hubiera indicado ninguna.
 
-La nueva fecha debe ser posterior al vencimiento vigente.
+La nueva fecha debe ser posterior a los vencimientos ya registrados.
+
 
 ### Cambio de renta
 

@@ -2,22 +2,16 @@
 
 from datetime import datetime, date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-
 from flask import Blueprint, redirect, render_template, request, url_for
 from sqlalchemy import or_, select
 
-from contab.context import get_database_name, get_session_factory
-from contab.formato import (
-    fecha_a_texto,
-    importe_a_texto,
-    texto_a_fecha,
-)
 from contab.contabilidad.situacion_contrato import (
     calcular_situacion_contrato,
 )
 from contab.contabilidad.services import (
     buscar_gastos_repercutibles_pendientes,
 )
+from contab.context import get_database_name, get_session_factory
 from contab.contratos.services import (
     ContratoError,
     RevisionRentaError,
@@ -40,7 +34,13 @@ from contab.contratos.services import (
     validar_datos_primera_revision,
     validar_fecha_fin_contrato,
     validar_identidad_contrato,
+    validar_solapamiento_contratos,
     METODOS_REVISION,
+)
+from contab.formato import (
+    fecha_a_texto,
+    importe_a_texto,
+    texto_a_fecha,
 )
 from contab.models import (
     Contrato,
@@ -137,6 +137,13 @@ def _fecha_a_texto(valor: date) -> str:
     return fecha_a_texto(valor)
 
 
+def _fecha_opcional(texto: str) -> date | None:
+    """Convierte una fecha opcional del formulario."""
+    texto = texto.strip()
+
+    return texto_a_fecha(texto) if texto else None
+
+
 def _centimos_a_texto(valor: int) -> str:
     """Convierte céntimos a un importe con dos decimales."""
     return f"{valor / 100:.2f}".replace(".", ",")
@@ -151,8 +158,10 @@ def _datos_contrato_formulario(contrato: Contrato) -> dict[str, str]:
         "inmueble_id": str(contrato.inmueble_id),
         "destino": contrato.destino,
         "fecha_inicio": _fecha_a_texto(contrato.fecha_inicio),
-        "fecha_vencimiento": _fecha_a_texto(
-            contrato.fecha_vencimiento
+        "fecha_vencimiento": (
+            _fecha_a_texto(contrato.fecha_vencimiento)
+            if contrato.fecha_vencimiento is not None
+            else ""
         ),
         "genera_factura": contrato.genera_factura,
         "fecha_inicio_facturacion": _fecha_a_texto(
@@ -625,8 +634,11 @@ def nuevo_contrato():
         fecha_inicio = texto_a_fecha(
             request.form["fecha_inicio"]
         )
-        fecha_vencimiento = texto_a_fecha(
-            request.form["fecha_vencimiento"]
+        fecha_vencimiento = _fecha_opcional(
+            request.form.get("fecha_vencimiento", "")
+        )
+        fecha_fin = _fecha_opcional(
+            request.form.get("fecha_fin", "")
         )
 
         genera_factura = "genera_factura" in request.form
@@ -743,6 +755,7 @@ def nuevo_contrato():
                     titulares=titulares,
                     fecha_inicio=fecha_inicio,
                     fecha_vencimiento=fecha_vencimiento,
+                    fecha_fin=fecha_fin,
                     genera_factura=genera_factura,
                     fecha_inicio_facturacion=(fecha_inicio_facturacion),
                     fianza=fianza,
@@ -814,7 +827,9 @@ def editar_contrato(contrato_id: int):
         inmueble_id = int(request.form["inmueble_id"])
         titulares_formulario = _titulares_formulario(request.form)
         fecha_inicio = texto_a_fecha(request.form["fecha_inicio"])
-        fecha_vencimiento = texto_a_fecha(request.form["fecha_vencimiento"])
+        fecha_vencimiento = _fecha_opcional(
+            request.form.get("fecha_vencimiento", "")
+        )
         genera_factura = "genera_factura" in request.form
         fecha_inicio_facturacion = texto_a_fecha(request.form["fecha_inicio_facturacion"])
         fecha_revision_texto = request.form.get(
@@ -834,7 +849,6 @@ def editar_contrato(contrato_id: int):
         ).strip()
         fianza = _importe_a_centimos(request.form["fianza"])
         renta_inicial = _importe_a_centimos(request.form["renta_inicial"])
-        fecha_fin_texto = request.form.get("fecha_fin", "").strip()
         iva_texto = request.form["iva_porcentaje"].strip()
         retencion_texto = request.form["retencion_porcentaje"].strip()
         direccion_facturacion = request.form["direccion_facturacion"].strip()
@@ -880,10 +894,8 @@ def editar_contrato(contrato_id: int):
                 else 0
             )
 
-        fecha_fin = (
-            texto_a_fecha(fecha_fin_texto)
-            if fecha_fin_texto
-            else None
+        fecha_fin = _fecha_opcional(
+            request.form.get("fecha_fin", "")
         )
 
         validar_datos_contrato(
@@ -973,6 +985,13 @@ def editar_contrato(contrato_id: int):
                     fecha_inicio_facturacion=fecha_inicio_facturacion,
                     fecha_fin=fecha_fin,
                     fecha_primera_revision=fecha_primera_revision,
+                )
+
+                validar_solapamiento_contratos(
+                    inmueble=inmueble,
+                    fecha_inicio=fecha_inicio,
+                    fecha_fin=fecha_fin,
+                    excluir_id=contrato_id,
                 )
 
                 titulares_resueltos = _resolver_titulares(
@@ -1122,6 +1141,13 @@ def finalizar_contrato(contrato_id: int):
                     contrato=contrato,
                     fecha_inicio=contrato.fecha_inicio,
                     fecha_fin=fecha_fin,
+                )
+
+                validar_solapamiento_contratos(
+                    inmueble=contrato.inmueble,
+                    fecha_inicio=contrato.fecha_inicio,
+                    fecha_fin=fecha_fin,
+                    excluir_id=contrato.id,
                 )
 
                 contrato.fecha_fin = fecha_fin

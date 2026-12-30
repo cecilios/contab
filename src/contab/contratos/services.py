@@ -1,19 +1,19 @@
 """Implementa la lógica de negocio relacionada con contratos y rentas."""
 
-from calendar import monthrange
 from datetime import date
+from calendar import monthrange
 
+from contab.calculos import redondear_division
 from contab.models import (
     AjusteRenta,
     AnexoContrato,
     Contrato,
     ContratoInquilino,
+    Inmueble,
     Inquilino,
     RentaContrato,
     RevisionRenta,
 )
-
-from contab.calculos import redondear_division
 
 
 class RentaNoDisponibleError(Exception):
@@ -627,7 +627,7 @@ def validar_fecha_fin_contrato(
 def validar_coherencia_historica_edicion(
     contrato: Contrato,
     fecha_inicio: date,
-    fecha_vencimiento: date,
+    fecha_vencimiento: date | None,
     fecha_inicio_facturacion: date,
     fecha_fin: date | None,
     fecha_primera_revision: date | None,
@@ -673,6 +673,7 @@ def validar_coherencia_historica_edicion(
 
         if (
             anexo.tipo == "PRORROGA"
+            and fecha_vencimiento is not None
             and anexo.nueva_fecha_vencimiento is not None
             and anexo.nueva_fecha_vencimiento > fecha_vencimiento
         ):
@@ -747,7 +748,7 @@ def validar_datos_primera_revision(
 def validar_datos_contrato(
     *,
     fecha_inicio: date,
-    fecha_vencimiento: date,
+    fecha_vencimiento: date | None,
     fecha_inicio_facturacion: date,
     fecha_fin: date | None,
     fianza: int,
@@ -760,7 +761,10 @@ def validar_datos_contrato(
 ) -> None:
     """Valida las condiciones generales de un contrato."""
 
-    if fecha_vencimiento < fecha_inicio:
+    if (
+        fecha_vencimiento is not None
+        and fecha_vencimiento < fecha_inicio
+    ):
         raise ContratoError(
             "La fecha de vencimiento no puede ser anterior al inicio."
         )
@@ -827,11 +831,46 @@ def validar_datos_contrato(
             )
 
 
+def validar_solapamiento_contratos(
+    *,
+    inmueble: Inmueble,
+    fecha_inicio: date,
+    fecha_fin: date | None,
+    excluir_id: int | None = None,
+) -> None:
+    """Impide que dos contratos ocupen el mismo período."""
+
+    for existente in inmueble.contratos:
+
+        if (
+            excluir_id is not None
+            and existente.id == excluir_id
+        ):
+            continue
+
+        hay_solapamiento = (
+            (
+                existente.fecha_fin is None
+                or existente.fecha_fin >= fecha_inicio
+            )
+            and (
+                fecha_fin is None
+                or existente.fecha_inicio <= fecha_fin
+            )
+        )
+
+        if hay_solapamiento:
+            raise ContratoError(
+                "El inmueble ya tiene un contrato que se solapa "
+                "con el período indicado."
+            )
+
+
 def crear_contrato(
     inmueble,
     titulares: list[Inquilino],
     fecha_inicio: date,
-    fecha_vencimiento: date,
+    fecha_vencimiento: date | None,
     genera_factura: bool,
     fecha_inicio_facturacion: date,
     fianza: int,
@@ -846,6 +885,7 @@ def crear_contrato(
     fecha_primera_revision: date | None,
     metodo_revision: str,
     destino: str = "",
+    fecha_fin: date | None = None,
 ) -> Contrato:
     """Valida y prepara un contrato completo sin persistirlo."""
 
@@ -858,7 +898,7 @@ def crear_contrato(
         fecha_inicio=fecha_inicio,
         fecha_vencimiento=fecha_vencimiento,
         fecha_inicio_facturacion=fecha_inicio_facturacion,
-        fecha_fin=None,
+        fecha_fin=fecha_fin,
         fianza=fianza,
         iva_porcentaje=iva_porcentaje,
         retencion_porcentaje=retencion_porcentaje,
@@ -878,20 +918,17 @@ def crear_contrato(
             "No puede crearse un contrato para un inmueble inactivo."
         )
 
-    for contrato_existente in inmueble.contratos:
-        if (
-            contrato_existente.fecha_fin is None
-            or contrato_existente.fecha_fin >= fecha_inicio
-        ):
-            raise ContratoError(
-                "El inmueble ya tiene un contrato que se solapa "
-                "con el nuevo contrato."
-            )
+    validar_solapamiento_contratos(
+        inmueble=inmueble,
+        fecha_inicio=fecha_inicio,
+        fecha_fin=fecha_fin,
+    )
 
     contrato = Contrato(
         inmueble=inmueble,
         fecha_inicio=fecha_inicio,
         fecha_vencimiento=fecha_vencimiento,
+        fecha_fin=fecha_fin,
         genera_factura=genera_factura,
         fecha_inicio_facturacion=fecha_inicio_facturacion,
         fianza=fianza,
@@ -943,16 +980,35 @@ def crear_anexo_prorroga(
     numero: int,
     descripcion: str | None = None,
 ) -> AnexoContrato:
-    """Crea un anexo de prórroga y actualiza el vencimiento del contrato."""
+    """Crea un anexo de prórroga y actualiza el vencimiento."""
+
     if fecha < contrato.fecha_inicio:
         raise ContratoError(
             "La fecha del anexo no puede ser anterior al inicio del contrato."
         )
 
-    if nueva_fecha_vencimiento <= contrato.fecha_vencimiento:
+    vencimientos = [
+        anexo.nueva_fecha_vencimiento
+        for anexo in contrato.anexos
+        if anexo.tipo == "PRORROGA"
+        and anexo.nueva_fecha_vencimiento is not None
+    ]
+
+    if contrato.fecha_vencimiento is not None:
+        vencimientos.append(contrato.fecha_vencimiento)
+
+    if (
+        vencimientos
+        and nueva_fecha_vencimiento <= max(vencimientos)
+    ):
         raise ContratoError(
             "La nueva fecha de vencimiento debe ser posterior "
-            "al vencimiento actual."
+            "al vencimiento actual o al registrado en una prórroga."
+        )
+
+    if nueva_fecha_vencimiento < contrato.fecha_inicio:
+        raise ContratoError(
+            "La fecha de vencimiento no puede ser anterior al inicio."
         )
 
     _validar_numero_anexo(contrato, numero)
