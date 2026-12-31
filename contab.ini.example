@@ -17,34 +17,55 @@ principal = CAIXABANK
 
 # Identificador = Naturaleza | Código contable | Nombre | [Estado]
 
-ING_ALQUILERES = INGRESO | 00 | Alquileres
-ING_OTRAS_RENTAS = INGRESO | 01 | Otras rentas del inmueble
-GAS_COMUNIDAD = GASTO | 02 | Comunidad
-GAS_FORMALIZACION_CONTRATO = GASTO | 03 | Formalización de contratos
-GAS_DEFENSA_JURIDICA = GASTO | 04 | Defensa jurídica
-GAS_SERVICIOS_SUMINISTROS = GASTO | 05 | Servicios y suministros
-GAS_SEGUROS = GASTO | 06 | Primas de seguros
-GAS_TRIBUTOS = GASTO | 07 | Tributos, tasas y recargos
-GAS_DUDOSO_COBRO = GASTO | 08 | Saldos de dudoso cobro
-GAS_OTROS_DEDUCIBLES = GASTO | 09 | Otros gastos fiscalmente deducibles
+ING_INGRESOS = INGRESO | 00 | Ingresos
+GAS_COMUNIDAD = GASTO | 01 | Gastos de Comunidad
+GAS_SEGUROS = GASTO | 02 | Primas de seguros
+GAS_TRIBUTOS = GASTO | 03 | Tributos y tasas
+GAS_SUMINISTROS = GASTO | 04 | Suministros
+GAS_SERVICIOS = GASTO | 05 | Servicios
+GAS_MANTENIMIENTO = GASTO | 06 | Mantenimiento y conservación
+GAS_INVERSIONES = GASTO | 07 | Inversiones y mejoras
 
 [subcategorias_contables]
 
 # Identificador = Código contable | Nombre | [Estado]
 
-ING_OTRAS_RENTAS.ANTENA_TELEFONIA = 01 | Alquiler de espacio para antena de telefonía
-ING_OTRAS_RENTAS.VIVIENDA_COMUNITARIA = 02 | Alquiler de vivienda comunitaria
-ING_OTRAS_RENTAS.ESPACIO_COMUNITARIO = 03 | Alquiler de espacio comunitario
-ING_OTRAS_RENTAS.OTROS = 04 | Otros ingresos del inmueble
-
-GAS_SERVICIOS_SUMINISTROS.AGUA = 01 | Agua
-GAS_SERVICIOS_SUMINISTROS.GAS = 02 | Gas
-GAS_SERVICIOS_SUMINISTROS.ELECTRICIDAD = 03 | Electricidad
-GAS_SERVICIOS_SUMINISTROS.REPARACIONES_MANTENIMIENTO = 04 | Reparaciones y mantenimiento
-
-GAS_TRIBUTOS.IBI = 01 | Impuesto sobre Bienes Inmuebles
-GAS_TRIBUTOS.TRU = 02 | Tasa de Residuos Urbanos
-GAS_TRIBUTOS.OTROS = 03 | Otros tributos, tasas y recargos
+# 00 — Ingresos
+ING_INGRESOS.ALQUILERES = 01 | Alquileres
+ING_INGRESOS.RENTAS_COMUNIDAD = 02 | Rentas de la Comunidad
+# 01 — Gastos de Comunidad
+GAS_COMUNIDAD.CUOTAS = 01 | Cuotas ordinarias
+GAS_COMUNIDAD.DERRAMAS = 02 | Derramas extraordinarias
+GAS_COMUNIDAD.APORTACIONES = 03 | Aportaciones a la Comunidad
+# 02 — Primas de seguros
+GAS_SEGUROS.MULTIRRIESGO = 01 | Seguro multirriesgo del hogar
+# 03 — Tributos y tasas
+GAS_TRIBUTOS.IBI = 01 | Impuesto sobre Bienes Inmuebles (IBI)
+GAS_TRIBUTOS.TGR = 02 | Tasa de Gestión de Residuos (TGR)
+# 04 — Suministros
+GAS_SUMINISTROS.AGUA = 01 | Agua
+GAS_SUMINISTROS.ELECTRICIDAD = 02 | Electricidad
+GAS_SUMINISTROS.GAS = 03 | Gas
+# 05 — Servicios
+GAS_SERVICIOS.LIMPIEZA = 01 | Limpieza
+GAS_SERVICIOS.FORMALIZACION_CONTRATOS = 02 | Formalización de contratos de alquiler
+GAS_SERVICIOS.DEFENSA_JURIDICA = 03 | Defensa jurídica
+GAS_SERVICIOS.CERTIFICADOS_ENERGETICOS = 04 | Certificados de eficiencia energética
+GAS_SERVICIOS.CONTROL_PLAGAS = 05 | Control de plagas y desinfección
+GAS_SERVICIOS.SEGURIDAD = 06 | Seguridad y vigilancia
+GAS_SERVICIOS.SERVICIOS_TECNICOS = 07 | Servicios técnicos y profesionales
+# 06 — Mantenimiento y conservación
+GAS_MANTENIMIENTO.CALDERA = 01 | Mantenimiento de caldera
+GAS_MANTENIMIENTO.REPARACIONES = 02 | Reparaciones
+GAS_MANTENIMIENTO.INSPECCION_GAS = 03 | Inspección obligatoria de la instalación de gas
+GAS_MANTENIMIENTO.SUSTITUCION_INSTALACIONES = 04 | Sustitución de instalaciones y elementos constructivos sin mejora
+GAS_MANTENIMIENTO.REPOSICION_ELECTRODOMESTICOS = 05 | Reposición de electrodomésticos
+GAS_MANTENIMIENTO.REPOSICION_MOBILIARIO = 06 | Reposición de mobiliario y enseres
+# 07 — Inversiones y mejoras
+GAS_INVERSIONES.ELECTRODOMESTICOS = 01 | Dotación y renovación de electrodomésticos
+GAS_INVERSIONES.MOBILIARIO = 02 | Dotación y renovación de mobiliario
+GAS_INVERSIONES.INSTALACIONES_FIJAS = 03 | Nuevas instalaciones fijas
+GAS_INVERSIONES.REFORMAS = 04 | Reformas y mejoras constructivas
 
 
 [clasificacion_fiscal_irpf]

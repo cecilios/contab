@@ -62,6 +62,21 @@ Se incluyen los contratos vigentes durante alguna parte del mes.
 
 Esta pantalla es el punto natural desde el que se realiza la facturación mensual.
 
+
+## Apuntes automáticos mensuales
+
+Desde la preparación mensual de Facturación, la opción
+**Crear apuntes automáticos** permite contabilizar los
+gastos periódicos previamente configurados, como las
+cuotas de comunidad, y generar sus movimientos previstos.
+
+La clasificación de cada gasto debe incluir su categoría
+y subcategoría contables.
+
+Contab comprueba que no existan duplicados y, si detecta
+algún error, informa del motivo e impide la generación.
+
+
 ## Carencias
 
 ---

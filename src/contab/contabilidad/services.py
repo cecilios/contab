@@ -3,7 +3,7 @@
 from datetime import date, timedelta
 from calendar import monthrange
 from dataclasses import dataclass
-from sqlalchemy import inspect, select
+from sqlalchemy import inspect, or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import set_committed_value
 
@@ -1400,6 +1400,7 @@ def preparar_apuntes_automaticos(
     for configurado in configurados:
         referencia = configurado.inmueble_referencia.strip()
         categoria = configurado.categoria.strip().upper()
+        subcategoria = configurado.subcategoria.strip().upper()
 
         inmueble = session.scalar(
             select(Inmueble).where(
@@ -1412,17 +1413,20 @@ def preparar_apuntes_automaticos(
                 f"No existe el inmueble {referencia}."
             )
 
+        if not subcategoria:
+            raise ContabilidadError(
+                f"La categoría {categoria} exige una subcategoría."
+            )
+
         try:
             validar_clasificacion_contable(
                 categorias,
                 "GASTO",
                 categoria,
-                "",
+                subcategoria,
             )
         except ValueError as exc:
-            raise ContabilidadError(
-                f"La categoría {categoria} no es válida."
-            ) from exc
+            raise ContabilidadError(str(exc)) from exc
 
         concepto = (
             f"{configurado.concepto.strip()} "
@@ -1433,6 +1437,7 @@ def preparar_apuntes_automaticos(
         identificador = (
             inmueble.id,
             categoria,
+            subcategoria,
             concepto,
             periodo_desde,
             periodo_hasta,
@@ -1447,13 +1452,17 @@ def preparar_apuntes_automaticos(
 
         identificadores.add(identificador)
 
-        # Detectar apuntes ya registrados en la base de datos.
+        # Detectar apuntes ya registrados en la base de datos,
+        # incluidos los históricos sin subcategoría.
         existente = session.scalar(
             select(ApunteContable.id).where(
                 ApunteContable.inmueble_id == inmueble.id,
                 ApunteContable.naturaleza == "GASTO",
                 ApunteContable.categoria == categoria,
-                ApunteContable.subcategoria.is_(None),
+                or_(
+                    ApunteContable.subcategoria == subcategoria,
+                    ApunteContable.subcategoria.is_(None),
+                ),
                 ApunteContable.concepto == concepto,
                 ApunteContable.periodo_desde == periodo_desde,
                 ApunteContable.periodo_hasta == periodo_hasta,
@@ -1472,6 +1481,7 @@ def preparar_apuntes_automaticos(
             fecha=periodo,
             naturaleza="GASTO",
             categoria=categoria,
+            subcategoria=subcategoria,
             concepto=concepto,
             base=configurado.base,
             periodo_desde=periodo_desde,

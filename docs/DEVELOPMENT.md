@@ -3347,6 +3347,42 @@ A separate revision overview exists at:
 /facturacion/revisiones
 ```
 
+## Billing: automatic monthly accounting entries
+
+The monthly billing screen also supports creating recurring
+expense entries and their expected movements.
+
+Configuration files are located alongside `contab.ini`:
+
+    apuntes-automaticos-<database>.txt
+
+Format:
+
+    Inmueble | CATEGORIA.SUBCATEGORIA | Concepto | Importe
+
+Both category and subcategory are mandatory.
+
+Implementation:
+
+- `config.py`: `ApunteAutomatico`, `cargar_apuntes_automaticos()`.
+- `contabilidad/services.py`: `preparar_apuntes_automaticos()`.
+- `facturacion/routes.py`: `crear_apuntes_automaticos()`.
+
+Reuse `preparar_registro_contable()` and the common accounting
+classification validator.
+
+Duplicate detection uses property, category, subcategory,
+concept and period, independently of the amount.
+
+Matching historical entries without a subcategory also
+prevent duplicate generation.
+
+Preparation is transient and confirmation is atomic.
+
+Tests: `test_config.py`, `test_contabilidad_services.py`
+and `test_facturacion_routes.py`.
+
+
 ## Billing: contract selection and grace periods
 
 A contract is included when active at any point in the month:

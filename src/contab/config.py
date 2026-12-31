@@ -48,6 +48,7 @@ class ApunteAutomatico:
 
     inmueble_referencia: str
     categoria: str
+    subcategoria: str
     concepto: str
     base: int
 
@@ -125,14 +126,14 @@ def cargar_apuntes_automaticos(
 
         (
             inmueble_referencia,
-            categoria,
+            clasificacion,
             concepto,
             importe_texto,
         ) = campos
 
         if not (
             inmueble_referencia
-            and categoria
+            and clasificacion
             and concepto
         ):
             raise ConfigError(
@@ -140,6 +141,24 @@ def cargar_apuntes_automaticos(
                 f"en la línea {numero_linea} "
                 f"de {archivo.name}."
             )
+
+        # La categoría y la subcategoría son obligatorias.
+        partes_clasificacion = [
+            parte.strip().upper()
+            for parte in clasificacion.split(".")
+        ]
+
+        if (
+            len(partes_clasificacion) != 2
+            or not all(partes_clasificacion)
+        ):
+            raise ConfigError(
+                f"La clasificación de la línea "
+                f"{numero_linea} de {archivo.name} "
+                f"debe tener el formato CATEGORIA.SUBCATEGORIA."
+            )
+
+        categoria, subcategoria = partes_clasificacion
 
         # Se admiten importes positivos con coma decimal
         # y un máximo de dos cifras decimales.
@@ -175,7 +194,8 @@ def cargar_apuntes_automaticos(
         apuntes.append(
             ApunteAutomatico(
                 inmueble_referencia=inmueble_referencia,
-                categoria=categoria.upper(),
+                categoria=categoria,
+                subcategoria=subcategoria,
                 concepto=concepto,
                 base=base,
             )

@@ -3468,16 +3468,76 @@ def test_eliminar_apunte_subdividido_con_imputacion_persistida_se_rechaza(
     ) is apunte
 
 
+@pytest.fixture
+def categorias_apuntes_automaticos():
+    """Plan contable específico para estas pruebas."""
+
+    return {
+        "GAS_COMUNIDAD": CategoriaContable(
+            codigo="GAS_COMUNIDAD",
+            naturaleza="GASTO",
+            nombre="Comunidad",
+            activa=True,
+            subcategorias=(
+                SubcategoriaContable(
+                    codigo="CUOTAS",
+                    nombre="Cuotas",
+                ),
+                SubcategoriaContable(
+                    codigo="DERRAMAS",
+                    nombre="Derramas",
+                ),
+                SubcategoriaContable(
+                    codigo="ANTIGUA",
+                    nombre="Subcategoría antigua",
+                    activa=False,
+                ),
+            ),
+        ),
+        "GAS_INACTIVA": CategoriaContable(
+            codigo="GAS_INACTIVA",
+            naturaleza="GASTO",
+            nombre="Categoría inactiva",
+            activa=False,
+            subcategorias=(
+                SubcategoriaContable(
+                    codigo="OTROS",
+                    nombre="Otros",
+                ),
+            ),
+        ),
+        "GAS_SIN_SUBCATEGORIAS": CategoriaContable(
+            codigo="GAS_SIN_SUBCATEGORIAS",
+            naturaleza="GASTO",
+            nombre="Otros gastos",
+            activa=True,
+            subcategorias=(),
+        ),
+        "ING_INGRESOS": CategoriaContable(
+            codigo="ING_INGRESOS",
+            naturaleza="INGRESO",
+            nombre="Ingresos",
+            activa=True,
+            subcategorias=(
+                SubcategoriaContable(
+                    codigo="ALQUILERES",
+                    nombre="Alquileres",
+                ),
+            ),
+        ),
+    }
+
+
 def test_preparar_apuntes_automaticos_crea_apunte_y_previsto(
     session,
     inmueble,
+    categorias_apuntes_automaticos,
 ) -> None:
-    categorias = _categorias_gastos_comunes()
-
     configurados = [
         ApunteAutomatico(
             inmueble_referencia="LOCAL-1",
             categoria="GAS_COMUNIDAD",
+            subcategoria="CUOTAS",
             concepto="Comunidad",
             base=8735,
         ),
@@ -3487,7 +3547,7 @@ def test_preparar_apuntes_automaticos_crea_apunte_y_previsto(
     preparados = preparar_apuntes_automaticos(
         session,
         configurados=configurados,
-        categorias=categorias,
+        categorias=categorias_apuntes_automaticos,
         periodo=date(2026, 11, 1),
     )
 
@@ -3505,6 +3565,7 @@ def test_preparar_apuntes_automaticos_crea_apunte_y_previsto(
 
     assert apunte.naturaleza == "GASTO"
     assert apunte.categoria == "GAS_COMUNIDAD"
+    assert apunte.subcategoria == "CUOTAS"
     assert apunte.concepto == "Comunidad 11/2026"
     assert apunte.tratamiento == "CONTABILIZAR"
 
@@ -3524,20 +3585,36 @@ def test_preparar_apuntes_automaticos_crea_apunte_y_previsto(
     assert previsto.fecha_prevista_hasta == date(2026, 11, 30)
     assert previsto.estado == "PENDIENTE"
 
+    # La preparación no guarda los registros.
+    assert apunte.id is None
+    assert previsto.id is None
 
+
+@pytest.mark.parametrize(
+    "subcategoria_existente",
+    ["CUOTAS", None],
+)
 def test_preparar_apuntes_automaticos_rechaza_duplicado_sin_comparar_importe(
     session,
     inmueble,
+    categorias_apuntes_automaticos,
+    subcategoria_existente,
 ) -> None:
-    categorias = _categorias_gastos_comunes()
+    # El usuario ya contabilizó la cuota de noviembre.
+    # Puede tratarse de un apunte antiguo sin subcategoría.
+    categorias = (
+        _categorias_gastos_comunes()
+        if subcategoria_existente is None
+        else categorias_apuntes_automaticos
+    )
 
-    # Ya existe un apunte de comunidad de noviembre.
     existente = crear_apunte_contable(
         inmueble=inmueble,
         categorias=categorias,
         fecha=date(2026, 11, 1),
         naturaleza="GASTO",
         categoria="GAS_COMUNIDAD",
+        subcategoria=subcategoria_existente or "",
         concepto="Comunidad 11/2026",
         base=8735,
         periodo_desde=date(2026, 11, 1),
@@ -3553,6 +3630,7 @@ def test_preparar_apuntes_automaticos_rechaza_duplicado_sin_comparar_importe(
         ApunteAutomatico(
             inmueble_referencia="LOCAL-1",
             categoria="GAS_COMUNIDAD",
+            subcategoria="CUOTAS",
             concepto="Comunidad",
             base=9000,
         ),
@@ -3566,7 +3644,7 @@ def test_preparar_apuntes_automaticos_rechaza_duplicado_sin_comparar_importe(
         preparar_apuntes_automaticos(
             session,
             configurados=configurados,
-            categorias=categorias,
+            categorias=categorias_apuntes_automaticos,
             periodo=date(2026, 11, 1),
         )
 
@@ -3578,36 +3656,82 @@ def test_preparar_apuntes_automaticos_rechaza_duplicado_sin_comparar_importe(
     assert len(apuntes) == 1
     assert apuntes[0].id == existente.id
     assert apuntes[0].base == 8735
+    assert apuntes[0].subcategoria == subcategoria_existente
 
 
 @pytest.mark.parametrize(
-    ("referencia", "categoria", "mensaje"),
+    ("referencia", "categoria", "subcategoria", "mensaje"),
     [
         (
             "LOCAL-INEXISTENTE",
             "GAS_COMUNIDAD",
+            "CUOTAS",
             "inmueble",
         ),
         (
             "LOCAL-1",
             "GAS_INEXISTENTE",
+            "CUOTAS",
             "categoría",
+        ),
+        (
+            "LOCAL-1",
+            "GAS_COMUNIDAD",
+            "",
+            "subcategoría",
+        ),
+        (
+            "LOCAL-1",
+            "GAS_COMUNIDAD",
+            "INEXISTENTE",
+            "no pertenece",
+        ),
+        (
+            "LOCAL-1",
+            "GAS_COMUNIDAD",
+            "ANTIGUA",
+            "inactiva",
+        ),
+        (
+            "LOCAL-1",
+            "GAS_INACTIVA",
+            "OTROS",
+            "inactiva",
+        ),
+        (
+            "LOCAL-1",
+            "GAS_SIN_SUBCATEGORIAS",
+            "",
+            "subcategoría",
+        ),
+        (
+            "LOCAL-1",
+            "GAS_SIN_SUBCATEGORIAS",
+            "OTROS",
+            "no admite subcategoría",
+        ),
+        (
+            "LOCAL-1",
+            "ING_INGRESOS",
+            "ALQUILERES",
+            "naturaleza",
         ),
     ],
 )
 def test_preparar_apuntes_automaticos_rechaza_configuracion_invalida(
     session,
     inmueble,
+    categorias_apuntes_automaticos,
     referencia: str,
     categoria: str,
+    subcategoria: str,
     mensaje: str,
 ) -> None:
-    categorias = _categorias_gastos_comunes()
-
     configurados = [
         ApunteAutomatico(
             inmueble_referencia=referencia,
             categoria=categoria,
+            subcategoria=subcategoria,
             concepto="Comunidad",
             base=8735,
         ),
@@ -3621,31 +3745,35 @@ def test_preparar_apuntes_automaticos_rechaza_configuracion_invalida(
         preparar_apuntes_automaticos(
             session,
             configurados=configurados,
-            categorias=categorias,
+            categorias=categorias_apuntes_automaticos,
             periodo=date(2026, 11, 1),
         )
 
-    # No debe haberse creado ningún apunte.
-    apuntes = session.scalars(
-        select(ApunteContable)
-    ).all()
+    # La operación no deja registros contables preparados.
+    assert not session.new
 
-    assert apuntes == []
+    assert session.scalars(
+        select(ApunteContable)
+    ).all() == []
+
+    assert session.scalars(
+        select(MovimientoPrevisto)
+    ).all() == []
 
 
 def test_preparar_apuntes_automaticos_rechaza_todo_si_hay_duplicado(
     session,
     inmueble,
+    categorias_apuntes_automaticos,
 ) -> None:
-    categorias = _categorias_gastos_comunes()
-
     # El usuario ya contabilizó Comunidad de noviembre.
     existente = crear_apunte_contable(
         inmueble=inmueble,
-        categorias=categorias,
+        categorias=categorias_apuntes_automaticos,
         fecha=date(2026, 11, 1),
         naturaleza="GASTO",
         categoria="GAS_COMUNIDAD",
+        subcategoria="CUOTAS",
         concepto="Comunidad 11/2026",
         base=8735,
         periodo_desde=date(2026, 11, 1),
@@ -3662,12 +3790,14 @@ def test_preparar_apuntes_automaticos_rechaza_todo_si_hay_duplicado(
         ApunteAutomatico(
             inmueble_referencia="LOCAL-1",
             categoria="GAS_COMUNIDAD",
-            concepto="Limpieza",
+            subcategoria="DERRAMAS",
+            concepto="Derrama",
             base=2500,
         ),
         ApunteAutomatico(
             inmueble_referencia="LOCAL-1",
             categoria="GAS_COMUNIDAD",
+            subcategoria="CUOTAS",
             concepto="Comunidad",
             base=9000,
         ),
@@ -3680,15 +3810,13 @@ def test_preparar_apuntes_automaticos_rechaza_todo_si_hay_duplicado(
         preparar_apuntes_automaticos(
             session,
             configurados=configurados,
-            categorias=categorias,
+            categorias=categorias_apuntes_automaticos,
             periodo=date(2026, 11, 1),
         )
 
-    # La preparación fallida no deja objetos pendientes
-    # de insertar en la sesión.
+    # La preparación fallida no deja objetos pendientes.
     assert not session.new
 
-    # El único apunte registrado sigue siendo el original.
     apuntes = session.scalars(
         select(ApunteContable)
     ).all()
@@ -3696,6 +3824,105 @@ def test_preparar_apuntes_automaticos_rechaza_todo_si_hay_duplicado(
     assert len(apuntes) == 1
     assert apuntes[0].id == existente.id
     assert apuntes[0].base == 8735
+
+
+def test_preparar_apuntes_automaticos_rechaza_duplicados_en_archivo(
+    session,
+    inmueble,
+    categorias_apuntes_automaticos,
+) -> None:
+    configurados = [
+        ApunteAutomatico(
+            inmueble_referencia="LOCAL-1",
+            categoria="GAS_COMUNIDAD",
+            subcategoria="CUOTAS",
+            concepto="Comunidad",
+            base=8735,
+        ),
+        ApunteAutomatico(
+            inmueble_referencia="LOCAL-1",
+            categoria="GAS_COMUNIDAD",
+            subcategoria="CUOTAS",
+            concepto="Comunidad",
+            base=9000,
+        ),
+    ]
+
+    with pytest.raises(
+        ContabilidadError,
+        match="Ya existe otro apunte automático",
+    ):
+        preparar_apuntes_automaticos(
+            session,
+            configurados=configurados,
+            categorias=categorias_apuntes_automaticos,
+            periodo=date(2026, 11, 1),
+        )
+
+    assert not session.new
+
+
+@pytest.mark.parametrize(
+    "primer_apunte_guardado",
+    [False, True],
+)
+def test_preparar_apuntes_automaticos_admite_distintas_subcategorias(
+    session,
+    inmueble,
+    categorias_apuntes_automaticos,
+    primer_apunte_guardado,
+) -> None:
+    # El usuario configura dos gastos con el mismo concepto
+    # pero con diferente subcategoría.
+    cuota = ApunteAutomatico(
+        inmueble_referencia="LOCAL-1",
+        categoria="GAS_COMUNIDAD",
+        subcategoria="CUOTAS",
+        concepto="Comunidad",
+        base=8735,
+    )
+
+    derrama = ApunteAutomatico(
+        inmueble_referencia="LOCAL-1",
+        categoria="GAS_COMUNIDAD",
+        subcategoria="DERRAMAS",
+        concepto="Comunidad",
+        base=2500,
+    )
+
+    if primer_apunte_guardado:
+        # El usuario ya había contabilizado la cuota.
+        preparados = preparar_apuntes_automaticos(
+            session,
+            configurados=[cuota],
+            categorias=categorias_apuntes_automaticos,
+            periodo=date(2026, 11, 1),
+        )
+
+        session.add(preparados[0].apunte)
+        session.add(preparados[0].movimiento_previsto)
+        session.commit()
+
+        configurados = [derrama]
+        esperadas = {"DERRAMAS"}
+    else:
+        configurados = [cuota, derrama]
+        esperadas = {"CUOTAS", "DERRAMAS"}
+
+    # El usuario puede generar los apuntes pendientes.
+    preparados = preparar_apuntes_automaticos(
+        session,
+        configurados=configurados,
+        categorias=categorias_apuntes_automaticos,
+        periodo=date(2026, 11, 1),
+    )
+
+    assert len(preparados) == len(esperadas)
+
+    assert {
+        preparado.apunte.subcategoria
+        for preparado in preparados
+    } == esperadas
 
 
 def test_apunte_contable_persiste_importe_negativo(

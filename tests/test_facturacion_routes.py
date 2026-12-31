@@ -5462,10 +5462,13 @@ def test_eliminar_factura_con_gasto_facturable_rechaza_cobro_conciliado(
         assert pendientes == []
 
 
-def test_crear_apuntes_automaticos_desde_facturacion(
+@pytest.fixture
+def cliente_apuntes_automaticos(
     tmp_path,
     monkeypatch,
-) -> None:
+):
+    """Prepara una aplicación con dos inmuebles y gastos mensuales."""
+
     ruta_config = tmp_path / "contab.ini"
 
     ruta_config.write_text(
@@ -5474,21 +5477,14 @@ def test_crear_apuntes_automaticos_desde_facturacion(
 GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
 [subcategorias_contables]
+GAS_COMUNIDAD.CUOTAS = 01 | Cuotas
+GAS_COMUNIDAD.DERRAMAS = 02 | Derramas
 """.strip(),
         encoding="utf-8",
     )
 
     ruta_apuntes = (
         tmp_path / "apuntes-automaticos-test.txt"
-    )
-
-    ruta_apuntes.write_text(
-        """
-# Gastos mensuales
-LOCAL-1 | GAS_COMUNIDAD | Comunidad | 87,35
-LOCAL-2 | GAS_COMUNIDAD | Comunidad | 64,20
-""".strip(),
-        encoding="utf-8",
     )
 
     monkeypatch.setenv(
@@ -5503,26 +5499,19 @@ LOCAL-2 | GAS_COMUNIDAD | Comunidad | 64,20
     ]["test"]
 
     with session_factory() as session:
-        session.add_all([
-            _crear_inmueble_prueba(
-                referencia="LOCAL-1",
-                tipo="L",
-                codigo_facturacion="A1",
-                descripcion="Local 1",
-                direccion="Dirección",
-                poblacion="Pontevedra",
-                provincia="Pontevedra",
-            ),
-            _crear_inmueble_prueba(
-                referencia="LOCAL-2",
-                tipo="L",
-                codigo_facturacion="A2",
-                descripcion="Local 2",
-                direccion="Dirección",
-                poblacion="Pontevedra",
-                provincia="Pontevedra",
-            ),
-        ])
+        for numero in (1, 2):
+            session.add(
+                _crear_inmueble_prueba(
+                    referencia=f"LOCAL-{numero}",
+                    tipo="L",
+                    codigo_facturacion=f"A{numero}",
+                    descripcion=f"Local {numero}",
+                    direccion="Dirección",
+                    poblacion="Pontevedra",
+                    provincia="Pontevedra",
+                )
+            )
+
         session.commit()
 
     client = app.test_client()
@@ -5533,7 +5522,26 @@ LOCAL-2 | GAS_COMUNIDAD | Comunidad | 64,20
         data={"database": "test"},
     )
 
-    # Preparar noviembre: todavía pueden crearse los apuntes automáticos.
+    return client, ruta_apuntes, session_factory
+
+
+def test_crear_apuntes_automaticos_desde_facturacion(
+    cliente_apuntes_automaticos,
+) -> None:
+    client, ruta_apuntes, session_factory = (
+        cliente_apuntes_automaticos
+    )
+
+    ruta_apuntes.write_text(
+        """
+# Gastos mensuales
+LOCAL-1 | GAS_COMUNIDAD.CUOTAS | Comunidad | 87,35
+LOCAL-2 | GAS_COMUNIDAD.DERRAMAS | Derrama | 64,20
+""".strip(),
+        encoding="utf-8",
+    )
+
+    # El usuario prepara noviembre desde Facturación.
     preparacion = client.get(
         "/facturacion/",
         query_string={"periodo": "11/2026"},
@@ -5542,27 +5550,26 @@ LOCAL-2 | GAS_COMUNIDAD | Comunidad | 64,20
     assert preparacion.status_code == 200
 
     html = preparacion.get_data(as_text=True)
+
     boton = html.split(
         'id="crear-apuntes-automaticos"', 1
     )[1].split(">", 1)[0]
 
     assert "disabled" not in boton
-
-    # Si pueden generarse los apuntes automáticos,
-    # no debe mostrarse ningún mensaje de error.
     assert 'id="error-apuntes-automaticos"' not in html
-
-    # Si la generación está disponible, tampoco
-    # se muestra el icono de ayuda.
     assert 'id="ayuda-apuntes-automaticos"' not in html
 
-    # La preparación no guarda apuntes.
+    # La preparación no guarda registros.
     with session_factory() as session:
         assert session.scalars(
             select(ApunteContable)
         ).all() == []
 
-    # El usuario genera los apuntes de noviembre.
+        assert session.scalars(
+            select(MovimientoPrevisto)
+        ).all() == []
+
+    # El usuario confirma la creación de apuntes.
     response = client.post(
         "/facturacion/apuntes-automaticos",
         data={"periodo": "11/2026"},
@@ -5576,26 +5583,32 @@ LOCAL-2 | GAS_COMUNIDAD | Comunidad | 64,20
     assert "2 apuntes automáticos" in texto
     assert "11/2026" in texto
 
-    # Comprobamos que se han guardado los dos apuntes.
+    # Se guardan los apuntes con sus respectivas subcategorías.
     with session_factory() as session:
         apuntes = session.scalars(
-            select(ApunteContable).order_by(
-                ApunteContable.concepto,
-                ApunteContable.id,
-            )
+            select(ApunteContable)
         ).all()
 
         assert len(apuntes) == 2
 
-        assert {apunte.base for apunte in apuntes} == {
-            8735,
-            6420,
+        assert {
+            (
+                apunte.inmueble.referencia,
+                apunte.categoria,
+                apunte.subcategoria,
+                apunte.base,
+            )
+            for apunte in apuntes
+        } == {
+            ("LOCAL-1", "GAS_COMUNIDAD", "CUOTAS", 8735),
+            ("LOCAL-2", "GAS_COMUNIDAD", "DERRAMAS", 6420),
         }
 
         for apunte in apuntes:
             assert apunte.fecha == date(2026, 11, 1)
             assert apunte.periodo_desde == date(2026, 11, 1)
             assert apunte.periodo_hasta == date(2026, 11, 30)
+            assert apunte.dia_hasta_incluido is True
             assert apunte.naturaleza == "GASTO"
             assert apunte.tratamiento == "CONTABILIZAR"
 
@@ -5606,10 +5619,16 @@ LOCAL-2 | GAS_COMUNIDAD | Comunidad | 64,20
 
         assert len(previstos) == 2
 
+        assert {
+            previsto.apunte_id
+            for previsto in previstos
+        } == {
+            apunte.id
+            for apunte in apuntes
+        }
+
         for previsto in previstos:
-            assert previsto.apunte_id in {
-                apunte.id for apunte in apuntes
-            }
+            assert previsto.importe_esperado == previsto.apunte.total
 
             assert previsto.fecha_prevista_desde == date(
                 2026, 10, 20
@@ -5621,64 +5640,18 @@ LOCAL-2 | GAS_COMUNIDAD | Comunidad | 64,20
 
 
 def test_crear_apuntes_automaticos_rechaza_segunda_generacion(
-    tmp_path,
-    monkeypatch,
+    cliente_apuntes_automaticos,
 ) -> None:
-    ruta_config = tmp_path / "contab.ini"
-
-    ruta_config.write_text(
-        """
-[categorias_contables]
-GAS_COMUNIDAD = GASTO | 03 | Comunidad
-
-[subcategorias_contables]
-""".strip(),
-        encoding="utf-8",
-    )
-
-    ruta_apuntes = (
-        tmp_path / "apuntes-automaticos-test.txt"
+    client, ruta_apuntes, session_factory = (
+        cliente_apuntes_automaticos
     )
 
     ruta_apuntes.write_text(
-        "LOCAL-1 | GAS_COMUNIDAD | Comunidad | 87,35\n",
+        "LOCAL-1 | GAS_COMUNIDAD.CUOTAS | Comunidad | 87,35\n",
         encoding="utf-8",
     )
 
-    monkeypatch.setenv(
-        "CONTAB_CONFIG",
-        str(ruta_config),
-    )
-
-    app = _crear_app_test()
-
-    session_factory = app.extensions[
-        "contab_databases"
-    ]["test"]
-
-    with session_factory() as session:
-        session.add(
-            _crear_inmueble_prueba(
-                referencia="LOCAL-1",
-                tipo="L",
-                codigo_facturacion="A1",
-                descripcion="Local comercial",
-                direccion="Dirección",
-                poblacion="Pontevedra",
-                provincia="Pontevedra",
-            )
-        )
-        session.commit()
-
-    client = app.test_client()
-
-    # El usuario selecciona la base de datos.
-    client.post(
-        "/",
-        data={"database": "test"},
-    )
-
-    # Primera generación: debe completarse correctamente.
+    # El usuario genera los apuntes de noviembre.
     primera = client.post(
         "/facturacion/apuntes-automaticos",
         data={"periodo": "11/2026"},
@@ -5686,8 +5659,7 @@ GAS_COMUNIDAD = GASTO | 03 | Comunidad
 
     assert primera.status_code == 302
 
-    # Al preparar nuevamente el mismo período,
-    # el botón debe aparecer deshabilitado.
+    # Al preparar nuevamente noviembre, el botón está deshabilitado.
     preparacion = client.get(
         "/facturacion/",
         query_string={"periodo": "11/2026"},
@@ -5696,14 +5668,14 @@ GAS_COMUNIDAD = GASTO | 03 | Comunidad
     assert preparacion.status_code == 200
 
     html = preparacion.get_data(as_text=True)
+
     boton = html.split(
         'id="crear-apuntes-automaticos"', 1
     )[1].split(">", 1)[0]
 
     assert "disabled" in boton
 
-    # El usuario puede conocer el motivo por el que
-    # no está disponible la generación de apuntes.
+    # El usuario puede consultar el motivo del bloqueo.
     assert 'id="error-apuntes-automaticos"' in html
 
     assert (
@@ -5711,26 +5683,21 @@ GAS_COMUNIDAD = GASTO | 03 | Comunidad
         in html
     )
 
-    # El motivo del bloqueo está disponible mediante
-    # un desplegable inicialmente cerrado.
     assert (
         '<details id="ayuda-apuntes-automaticos">'
         in html
     )
 
-    # El usuario pulsa de nuevo Crear apuntes automáticos.
+    # Se intenta repetir la operación pese al bloqueo.
     segunda = client.post(
         "/facturacion/apuntes-automaticos",
         data={"periodo": "11/2026"},
     )
 
     assert segunda.status_code == 400
+    assert "existe" in segunda.get_data(as_text=True)
 
-    texto = segunda.get_data(as_text=True)
-
-    assert "existe" in texto
-
-    # La segunda operación no debe duplicar registros.
+    # La segunda operación no duplica los registros.
     with session_factory() as session:
         apuntes = session.scalars(
             select(ApunteContable)
@@ -5743,73 +5710,45 @@ GAS_COMUNIDAD = GASTO | 03 | Comunidad
         assert len(apuntes) == 1
         assert len(previstos) == 1
 
+        assert apuntes[0].subcategoria == "CUOTAS"
         assert apuntes[0].base == 8735
         assert previstos[0].importe_esperado == 8735
 
 
+@pytest.mark.parametrize(
+    ("linea_invalida", "mensaje"),
+    [
+        (
+            "LOCAL-INEXISTENTE | GAS_COMUNIDAD.CUOTAS | Comunidad | 64,20",
+            "No existe el inmueble LOCAL-INEXISTENTE.",
+        ),
+        (
+            "LOCAL-2 | GAS_COMUNIDAD | Comunidad | 64,20",
+            "CATEGORIA.SUBCATEGORIA",
+        ),
+        (
+            "LOCAL-2 | GAS_COMUNIDAD.INEXISTENTE | Comunidad | 64,20",
+            "La subcategoría INEXISTENTE no pertenece",
+        ),
+    ],
+)
 def test_crear_apuntes_automaticos_no_guarda_si_uno_falla(
-    tmp_path,
-    monkeypatch,
+    cliente_apuntes_automaticos,
+    linea_invalida,
+    mensaje,
 ) -> None:
-    ruta_config = tmp_path / "contab.ini"
-
-    ruta_config.write_text(
-        """
-[categorias_contables]
-GAS_COMUNIDAD = GASTO | 03 | Comunidad
-
-[subcategorias_contables]
-""".strip(),
-        encoding="utf-8",
+    client, ruta_apuntes, session_factory = (
+        cliente_apuntes_automaticos
     )
 
-    ruta_apuntes = (
-        tmp_path / "apuntes-automaticos-test.txt"
-    )
-
+    # El archivo contiene un apunte válido y otro incorrecto.
     ruta_apuntes.write_text(
-        """
-LOCAL-1 | GAS_COMUNIDAD | Comunidad | 87,35
-LOCAL-INEXISTENTE | GAS_COMUNIDAD | Comunidad | 64,20
-""".strip(),
+        "LOCAL-1 | GAS_COMUNIDAD.CUOTAS | Comunidad | 87,35\n"
+        f"{linea_invalida}\n",
         encoding="utf-8",
     )
 
-    monkeypatch.setenv(
-        "CONTAB_CONFIG",
-        str(ruta_config),
-    )
-
-    app = _crear_app_test()
-
-    session_factory = app.extensions[
-        "contab_databases"
-    ]["test"]
-
-    with session_factory() as session:
-        session.add(
-            _crear_inmueble_prueba(
-                referencia="LOCAL-1",
-                tipo="L",
-                codigo_facturacion="A1",
-                descripcion="Local comercial",
-                direccion="Dirección",
-                poblacion="Pontevedra",
-                provincia="Pontevedra",
-            )
-        )
-        session.commit()
-
-    client = app.test_client()
-
-    # El usuario selecciona la base de datos.
-    client.post(
-        "/",
-        data={"database": "test"},
-    )
-
-    # La configuración contiene un inmueble inexistente.
-    # Preparar debe detectar el error sin crear registros.
+    # El usuario prepara noviembre.
     preparacion = client.get(
         "/facturacion/",
         query_string={"periodo": "11/2026"},
@@ -5818,59 +5757,50 @@ LOCAL-INEXISTENTE | GAS_COMUNIDAD | Comunidad | 64,20
     assert preparacion.status_code == 200
 
     html = preparacion.get_data(as_text=True)
+
     boton = html.split(
         'id="crear-apuntes-automaticos"', 1
     )[1].split(">", 1)[0]
 
     assert "disabled" in boton
 
-    # La pantalla informa del error de configuración
-    # que impide generar los apuntes automáticos.
+    # La pantalla explica el motivo concreto del bloqueo.
     assert 'id="error-apuntes-automaticos"' in html
+    assert mensaje in html
 
-    assert "No existe el inmueble LOCAL-INEXISTENTE." in html
-
-    # El motivo del bloqueo está disponible mediante
-    # un desplegable inicialmente cerrado.
     assert (
         '<details id="ayuda-apuntes-automaticos">'
         in html
     )
 
+    # No se han guardado registros durante la preparación.
     with session_factory() as session:
         assert session.scalars(
             select(ApunteContable)
         ).all() == []
+
         assert session.scalars(
             select(MovimientoPrevisto)
         ).all() == []
 
-    # El usuario intenta generar dos apuntes de noviembre.
-    # El primero es válido, pero el segundo tiene
-    # una referencia de inmueble inexistente.
+    # Se intenta ejecutar directamente la operación inválida.
     response = client.post(
         "/facturacion/apuntes-automaticos",
         data={"periodo": "11/2026"},
     )
 
     assert response.status_code == 400
-
-    texto = response.get_data(as_text=True)
-
-    assert "LOCAL-INEXISTENTE" in texto
+    assert mensaje in response.get_data(as_text=True)
 
     # No debe haberse guardado ninguno de los dos apuntes.
     with session_factory() as session:
-        apuntes = session.scalars(
+        assert session.scalars(
             select(ApunteContable)
-        ).all()
+        ).all() == []
 
-        previstos = session.scalars(
+        assert session.scalars(
             select(MovimientoPrevisto)
-        ).all()
-
-        assert apuntes == []
-        assert previstos == []
+        ).all() == []
 
 
 def test_factura_negativa_permite_previsualizar_pero_no_contabilizar(

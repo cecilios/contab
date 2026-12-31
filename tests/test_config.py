@@ -1071,6 +1071,7 @@ def test_debug_conciliacion_rechaza_valor_invalido(
     with pytest.raises(ConfigError):
         cargar_debug_conciliacion(ruta)
 
+
 def test_cargar_apuntes_automaticos_segun_base(
     tmp_path: Path,
 ) -> None:
@@ -1092,7 +1093,7 @@ def test_cargar_apuntes_automaticos_segun_base(
     )
 
     archivo_demo.write_text(
-        "DEMO-1 | GAS_COMUNIDAD | Comunidad | 12,50\n",
+        "DEMO-1 | GAS_COMUNIDAD.CUOTAS | Comunidad | 12,50\n",
         encoding="utf-8",
     )
 
@@ -1100,8 +1101,8 @@ def test_cargar_apuntes_automaticos_segun_base(
         """
 # Gastos mensuales de la base principal
 
-LOCAL-1 | GAS_COMUNIDAD | Comunidad | 87,35
-LOCAL-2 | GAS_COMUNIDAD | Comunidad | 64,20
+LOCAL-1 | GAS_COMUNIDAD.CUOTAS | Comunidad | 87,35
+LOCAL-2 | gas_comunidad.cuotas | Comunidad | 64,20
 """.strip(),
         encoding="utf-8",
     )
@@ -1112,16 +1113,18 @@ LOCAL-2 | GAS_COMUNIDAD | Comunidad | 64,20
         ruta_config,
     )
 
-    # Se leen sus dos apuntes, no el de la base demo.
+    # Se leen sus dos apuntes, separando categoría y subcategoría.
     assert len(apuntes) == 2
 
     assert apuntes[0].inmueble_referencia == "LOCAL-1"
     assert apuntes[0].categoria == "GAS_COMUNIDAD"
+    assert apuntes[0].subcategoria == "CUOTAS"
     assert apuntes[0].concepto == "Comunidad"
     assert apuntes[0].base == 8735
 
     assert apuntes[1].inmueble_referencia == "LOCAL-2"
     assert apuntes[1].categoria == "GAS_COMUNIDAD"
+    assert apuntes[1].subcategoria == "CUOTAS"
     assert apuntes[1].concepto == "Comunidad"
     assert apuntes[1].base == 6420
 
@@ -1160,12 +1163,7 @@ def test_cargar_apuntes_automaticos_rechaza_archivo_vacio(
     )
 
     ruta_archivo.write_text(
-        """
-# Apuntes mensuales
-#
-# Todavía no hay apuntes configurados.
-
-""".strip(),
+        "# Todavía no hay apuntes configurados.\n",
         encoding="utf-8",
     )
 
@@ -1187,15 +1185,10 @@ def test_cargar_apuntes_automaticos_rechaza_campos_incorrectos(
         tmp_path / "apuntes-automaticos-principal.txt"
     )
 
-    ruta_config.write_text(
-        "[app]\nsecret_key = prueba\n",
-        encoding="utf-8",
-    )
-
     ruta_archivo.write_text(
         """
 # Gastos mensuales
-LOCAL-1 | GAS_COMUNIDAD | Comunidad
+LOCAL-1 | GAS_COMUNIDAD.CUOTAS | Comunidad
 """.strip(),
         encoding="utf-8",
     )
@@ -1213,9 +1206,9 @@ LOCAL-1 | GAS_COMUNIDAD | Comunidad
 @pytest.mark.parametrize(
     "linea",
     [
-        "| GAS_COMUNIDAD | Comunidad | 87,35",
+        "| GAS_COMUNIDAD.CUOTAS | Comunidad | 87,35",
         "LOCAL-1 | | Comunidad | 87,35",
-        "LOCAL-1 | GAS_COMUNIDAD | | 87,35",
+        "LOCAL-1 | GAS_COMUNIDAD.CUOTAS | | 87,35",
     ],
 )
 def test_cargar_apuntes_automaticos_rechaza_campos_vacios(
@@ -1225,11 +1218,6 @@ def test_cargar_apuntes_automaticos_rechaza_campos_vacios(
     ruta_config = tmp_path / "contab.ini"
     ruta_archivo = (
         tmp_path / "apuntes-automaticos-principal.txt"
-    )
-
-    ruta_config.write_text(
-        "[app]\nsecret_key = prueba\n",
-        encoding="utf-8",
     )
 
     ruta_archivo.write_text(
@@ -1245,6 +1233,47 @@ def test_cargar_apuntes_automaticos_rechaza_campos_vacios(
             "principal",
             ruta_config,
         )
+
+
+@pytest.mark.parametrize(
+    "clasificacion",
+    [
+        "GAS_COMUNIDAD",
+        "GAS_COMUNIDAD.",
+        ".CUOTAS",
+        "GAS_COMUNIDAD..CUOTAS",
+        "GAS_COMUNIDAD.CUOTAS.OTROS",
+        "GAS_COMUNIDAD. ",
+    ],
+)
+def test_cargar_apuntes_automaticos_exige_categoria_y_subcategoria(
+    tmp_path: Path,
+    clasificacion: str,
+) -> None:
+    """Exige una clasificación CATEGORIA.SUBCATEGORIA."""
+
+    ruta_config = tmp_path / "contab.ini"
+    ruta_archivo = (
+        tmp_path / "apuntes-automaticos-principal.txt"
+    )
+
+    ruta_archivo.write_text(
+        f"# Gastos mensuales\n"
+        f"LOCAL-1 | {clasificacion} | Comunidad | 87,35\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigError) as error:
+        cargar_apuntes_automaticos(
+            "principal",
+            ruta_config,
+        )
+
+    mensaje = str(error.value)
+
+    assert "CATEGORIA.SUBCATEGORIA" in mensaje
+    assert "línea 2" in mensaje
+    assert ruta_archivo.name in mensaje
 
 
 @pytest.mark.parametrize(
@@ -1268,13 +1297,8 @@ def test_cargar_apuntes_automaticos_rechaza_importes_invalidos(
         tmp_path / "apuntes-automaticos-principal.txt"
     )
 
-    ruta_config.write_text(
-        "[app]\nsecret_key = prueba\n",
-        encoding="utf-8",
-    )
-
     ruta_archivo.write_text(
-        f"LOCAL-1 | GAS_COMUNIDAD | Comunidad | {importe}\n",
+        f"LOCAL-1 | GAS_COMUNIDAD.CUOTAS | Comunidad | {importe}\n",
         encoding="utf-8",
     )
 
@@ -1308,13 +1332,8 @@ def test_cargar_apuntes_automaticos_convierte_importes(
         tmp_path / "apuntes-automaticos-principal.txt"
     )
 
-    ruta_config.write_text(
-        "[app]\nsecret_key = prueba\n",
-        encoding="utf-8",
-    )
-
     ruta_archivo.write_text(
-        f"LOCAL-1 | GAS_COMUNIDAD | Comunidad | {importe}\n",
+        f"LOCAL-1 | GAS_COMUNIDAD.CUOTAS | Comunidad | {importe}\n",
         encoding="utf-8",
     )
 
