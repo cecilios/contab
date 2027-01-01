@@ -1866,3 +1866,168 @@ def test_reembolsos_restaurar_conserva_ejercicio(
     assert "Gasto 15" in response.text
 
 
+def test_reembolsos_bloquea_reparto_excesivo(app) -> None:
+    """Informa del conflicto e impide nuevas imputaciones."""
+
+    session_factory = app.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        contrato_actual = _crear_contrato(
+            session,
+            fecha_inicio=date(2026, 10, 1),
+        )
+
+        contrato_anterior = Contrato(
+            inmueble=contrato_actual.inmueble,
+            fecha_inicio=date(2026, 1, 1),
+            fecha_fin=date(2026, 9, 30),
+            fecha_vencimiento=date(2026, 9, 30),
+            genera_factura=True,
+            fecha_inicio_facturacion=date(2026, 1, 1),
+            fianza=0,
+            direccion_facturacion="Dirección",
+            poblacion_facturacion="Pontevedra",
+            provincia_facturacion="Pontevedra",
+            concepto_factura="Alquiler",
+        )
+
+        # El usuario tiene registrado un gasto anual.
+        apunte = crear_apunte_contable(
+            inmueble=contrato_actual.inmueble,
+            categorias=_categorias_gastos(),
+            fecha=date(2026, 10, 1),
+            naturaleza="GASTO",
+            categoria="GAS_COMUNIDAD",
+            concepto="Tasa anual",
+            base=12700,
+            periodo_desde=date(2026, 1, 1),
+            periodo_hasta=date(2026, 12, 31),
+            dia_hasta_incluido=True,
+            tratamiento="REPERCUTIR",
+        )
+
+        # El gasto completo ya se había atribuido
+        # al contrato actual en una solicitud anterior.
+        imputacion = ImputacionContrato(
+            apunte=apunte,
+            contrato=contrato_actual,
+            importe=12700,
+            base=12700,
+            iva_importe=0,
+            retencion_importe=0,
+        )
+
+        solicitud = SolicitudReembolso(
+            contrato=contrato_actual,
+            fecha_envio=date(2026, 12, 9),
+        )
+
+        solicitud.lineas.append(
+            SolicitudReembolsoLinea(
+                apunte=apunte,
+                concepto=apunte.concepto,
+                importe=12700,
+            )
+        )
+
+        movimiento = MovimientoPrevisto(
+            inmueble=contrato_actual.inmueble,
+            contrato=contrato_actual,
+            solicitud_reembolso=solicitud,
+            naturaleza="INGRESO",
+            concepto="Reembolso. Tasa anual",
+            importe_esperado=12700,
+            estado="CANCELADO",
+        )
+
+        # Existe otro gasto que sí puede repercutirse
+        # al contrato anterior con normalidad.
+        otro_apunte = crear_apunte_contable(
+            inmueble=contrato_actual.inmueble,
+            categorias=_categorias_gastos(),
+            fecha=date(2026, 7, 1),
+            naturaleza="GASTO",
+            categoria="GAS_COMUNIDAD",
+            concepto="Otro gasto",
+            base=2000,
+            tratamiento="REPERCUTIR",
+        )
+
+        session.add_all([
+            contrato_anterior,
+            apunte,
+            imputacion,
+            solicitud,
+            movimiento,
+            otro_apunte,
+        ])
+        session.commit()
+
+        contrato_id = contrato_anterior.id
+        apunte_id = apunte.id
+        otro_apunte_id = otro_apunte.id
+
+    client = app.test_client()
+    _seleccionar_base(client)
+
+    # El usuario consulta los reembolsos pendientes.
+    response = client.get("/reembolsos/")
+
+    assert response.status_code == 200
+
+    html = response.get_data(as_text=True)
+
+    # La pantalla informa del reparto incompatible.
+    assert "Repartos pendientes de revisión" in html
+    assert "Tasa anual" in html
+
+    # El gasto bloqueado no se puede seleccionar.
+    assert f'value="A:{apunte_id}"' not in html
+
+    # Los restantes gastos se pueden gestionar normalmente.
+    assert f'value="A:{otro_apunte_id}"' in html
+
+    # Desde una página obsoleta, el usuario intenta
+    # preparar, confirmar o asumir el gasto bloqueado.
+    for accion in ("preparar", "enviar", "asumir"):
+        response = client.post(
+            f"/reembolsos/{contrato_id}/{accion}",
+            data={
+                "origen": [
+                    f"A:{otro_apunte_id}",
+                    f"A:{apunte_id}",
+                ],
+            },
+        )
+
+        assert response.status_code == 400
+
+    # Ninguno de los intentos produce efectos parciales.
+    with session_factory() as session:
+        imputaciones = session.scalars(
+            select(ImputacionContrato)
+        ).all()
+
+        solicitudes = session.scalars(
+            select(SolicitudReembolso)
+        ).all()
+
+        movimientos = session.scalars(
+            select(MovimientoPrevisto)
+        ).all()
+
+        assert len(imputaciones) == 1
+        assert imputaciones[0].importe == 12700
+
+        assert len(solicitudes) == 1
+        assert solicitudes[0].total == 12700
+
+        assert len(movimientos) == 1
+        assert movimientos[0].importe_esperado == 12700
+        assert movimientos[0].estado == "CANCELADO"
+
+
+
+

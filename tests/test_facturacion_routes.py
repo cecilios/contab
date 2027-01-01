@@ -3346,8 +3346,20 @@ def test_listar_facturacion_propaga_fecha_emision_a_acciones() -> None:
     )
 
 
-def test_listar_facturas_muestra_facturas_emitidas() -> None:
+def test_listar_facturas_muestra_facturas_emitidas(
+    monkeypatch,
+) -> None:
     """Muestra las facturas persistidas y permite consultar su detalle."""
+
+    class FechaPrueba(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 10, 15)
+
+    monkeypatch.setattr(
+        "contab.facturacion.routes.date",
+        FechaPrueba,
+    )
 
     app = _crear_app_test()
 

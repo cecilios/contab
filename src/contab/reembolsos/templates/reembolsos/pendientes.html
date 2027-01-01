@@ -7,6 +7,77 @@
 {% block content %}
 <h1>Reembolsos pendientes</h1>
 
+{% if conflictos %}
+    <h2>Repartos pendientes de revisión</h2>
+
+    <p>
+        Los siguientes gastos superan su importe original
+        al sumar las imputaciones gestionadas y las pendientes.
+        Se ha bloqueado su repercusión hasta que se revise
+        el reparto.
+    </p>
+
+    <table class="reembolsos-pendientes">
+        <thead>
+            <tr>
+                <th>Fecha</th>
+                <th>Inmueble</th>
+                <th>Concepto</th>
+                <th>Importe original</th>
+                <th>Gestionado</th>
+                <th>Pendiente bloqueado</th>
+                <th>Exceso</th>
+            </tr>
+        </thead>
+
+        <tbody>
+            {% for conflicto in conflictos %}
+                {% set signo = -1 if conflicto.apunte.importe_negativo else 1 %}
+
+                <tr>
+                    <td>
+                        {{ fecha_a_texto(conflicto.apunte.fecha) }}
+                    </td>
+
+                    <td>
+                        {{ conflicto.inmueble.referencia }}
+                    </td>
+
+                    <td>
+                        {{ conflicto.apunte.concepto }}
+                    </td>
+
+                    <td class="numero">
+                        {{ importe_a_texto(
+                            signo * conflicto.importe_original
+                        ) }}
+                    </td>
+
+                    <td class="numero">
+                        {{ importe_a_texto(
+                            signo * conflicto.importe_gestionado
+                        ) }}
+                    </td>
+
+                    <td class="numero">
+                        {{ importe_a_texto(
+                            signo * conflicto.importe_pendiente
+                        ) }}
+                    </td>
+
+                    <td class="numero">
+                        {{ importe_a_texto(
+                            conflicto.importe_gestionado
+                            + conflicto.importe_pendiente
+                            - conflicto.importe_original
+                        ) }}
+                    </td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+{% endif %}
+
 {% if grupos %}
     {% for grupo in grupos %}
         <section class="reembolso-grupo">

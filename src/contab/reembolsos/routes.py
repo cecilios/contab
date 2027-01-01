@@ -19,6 +19,7 @@ from contab.context import (
 from contab.contabilidad.services import (
     GastoRepercutiblePendiente,
     buscar_gastos_repercutibles_pendientes,
+    consultar_gastos_repercutibles,
 )
 from contab.formato import (
     fecha_a_texto,
@@ -309,16 +310,17 @@ def listar_pendientes():
             .order_by(Contrato.id)
         ).all()
 
+        consulta = consultar_gastos_repercutibles(
+            session
+        )
+
         grupos: list[
             ReembolsosContratoPendientes
         ] = []
 
         for contrato in contratos:
-            gastos = (
-                buscar_gastos_repercutibles_pendientes(
-                    session,
-                    contrato=contrato,
-                )
+            gastos = consulta.pendientes_por_contrato.get(
+                contrato.id, []
             )
 
             if not gastos:
@@ -411,6 +413,7 @@ def listar_pendientes():
         return render_template(
             "reembolsos/pendientes.html",
             grupos=grupos,
+            conflictos=consulta.conflictos,
             solicitudes=solicitudes,
             database_name=get_database_name(),
             fecha_a_texto=fecha_a_texto,

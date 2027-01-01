@@ -1,6 +1,7 @@
 
 """Pruebas de la pantalla de resumen económico de contratos."""
 
+import pytest
 import re
 
 from datetime import date
@@ -32,6 +33,23 @@ DATOS_PROPIEDAD = {
     "gastos_adquisicion": 0,
 }
 
+
+
+@pytest.fixture
+def fecha_resumen(monkeypatch):
+    """Fija la fecha actual para las pruebas del resumen."""
+
+    class FechaPrueba(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 10, 15)
+
+    monkeypatch.setattr(
+        "contab.contratos.routes.date",
+        FechaPrueba,
+    )
+
+    return date(2026, 10, 15)
 
 
 def _crear_app_test():
@@ -372,7 +390,9 @@ def test_resumen_separa_contratos_y_acumula_saldos():
     assert "400,00" in html
 
 
-def test_resumen_filtra_contratos_por_vigencia_y_saldo():
+def test_resumen_filtra_contratos_por_vigencia_y_saldo(
+    fecha_resumen,
+):
     """Solo muestra vigentes y finalizados del año con saldo."""
 
     app = _crear_app_test()
@@ -380,7 +400,7 @@ def test_resumen_filtra_contratos_por_vigencia_y_saldo():
         "contab_databases"
     ]["test"]
 
-    hoy = date.today()
+    hoy = fecha_resumen
     ejercicio = hoy.year
 
     with session_factory() as session:
@@ -685,7 +705,9 @@ def test_resumen_muestra_saldo_negativo_sin_columna_conciliacion():
     ) == 4
 
 
-def test_resumen_muestra_reembolsos_pendientes_de_solicitar():
+def test_resumen_muestra_reembolsos_pendientes_de_solicitar(
+    fecha_resumen,
+):
     """Muestra gastos repercutibles aún no solicitados."""
 
     app = _crear_app_test()
@@ -693,7 +715,7 @@ def test_resumen_muestra_reembolsos_pendientes_de_solicitar():
         "contab_databases"
     ]["test"]
 
-    hoy = date.today()
+    hoy = fecha_resumen
 
     with session_factory() as session:
         inmueble = Inmueble(
@@ -752,7 +774,7 @@ def test_resumen_muestra_reembolsos_pendientes_de_solicitar():
     response = client.get(
         "/contratos/resumen",
         query_string={
-            "fecha_hasta": date.today().strftime("%d/%m/%Y"),
+            "fecha_hasta": fecha_resumen.strftime("%d/%m/%Y"),
         },
     )
 
@@ -779,14 +801,16 @@ def test_resumen_muestra_reembolsos_pendientes_de_solicitar():
         ) == 0
 
 
-def test_resumen_no_duplica_reembolsos_ya_solicitados():
+def test_resumen_no_duplica_reembolsos_ya_solicitados(
+    fecha_resumen,
+):
     """Solo suma gastos todavía pendientes de solicitar."""
 
     app = _crear_app_test()
     session_factory = app.extensions[
         "contab_databases"
     ]["test"]
-    ejercicio = date.today().year
+    ejercicio = fecha_resumen.year
 
     with session_factory() as session:
         inmueble = Inmueble(
@@ -866,7 +890,7 @@ def test_resumen_no_duplica_reembolsos_ya_solicitados():
     response = client.get(
         "/contratos/resumen",
         query_string={
-            "fecha_hasta": date.today().strftime("%d/%m/%Y"),
+            "fecha_hasta": fecha_resumen.strftime("%d/%m/%Y"),
         },
     )
 
@@ -880,14 +904,16 @@ def test_resumen_no_duplica_reembolsos_ya_solicitados():
     assert "66,37 €" not in fila
 
 
-def test_resumen_reembolsos_pendientes_compensa_abonos():
+def test_resumen_reembolsos_pendientes_compensa_abonos(
+    fecha_resumen,
+):
     """Un gasto negativo reduce el reembolso pendiente."""
 
     app = _crear_app_test()
     session_factory = app.extensions[
         "contab_databases"
     ]["test"]
-    ejercicio = date.today().year
+    ejercicio = fecha_resumen.year
 
     with session_factory() as session:
         inmueble = Inmueble(
@@ -931,7 +957,7 @@ def test_resumen_reembolsos_pendientes_compensa_abonos():
     response = client.get(
         "/contratos/resumen",
         query_string={
-            "fecha_hasta": date.today().strftime("%d/%m/%Y"),
+            "fecha_hasta": fecha_resumen.strftime("%d/%m/%Y"),
         },
     )
 
@@ -945,14 +971,16 @@ def test_resumen_reembolsos_pendientes_compensa_abonos():
     assert "15,77 €" in fila
 
 
-def test_resumen_incluye_finalizado_con_reembolso_pendiente():
+def test_resumen_incluye_finalizado_con_reembolso_pendiente(
+    fecha_resumen,
+):
     """No oculta un contrato saldado con gastos por reclamar."""
 
     app = _crear_app_test()
     session_factory = app.extensions[
         "contab_databases"
     ]["test"]
-    ejercicio = date.today().year
+    ejercicio = fecha_resumen.year
 
     with session_factory() as session:
         inmueble = Inmueble(
@@ -989,7 +1017,7 @@ def test_resumen_incluye_finalizado_con_reembolso_pendiente():
     response = client.get(
         "/contratos/resumen",
         query_string={
-            "fecha_hasta": date.today().strftime("%d/%m/%Y"),
+            "fecha_hasta": fecha_resumen.strftime("%d/%m/%Y"),
         },
     )
 

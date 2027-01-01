@@ -5904,3 +5904,188 @@ def test_modificar_apunte_sustituye_inmueble_inactivo(
     assert apunte.total == 10000
 
 
+@pytest.mark.parametrize(
+    ("importe_guardado", "asumido", "se_permite"),
+    [
+        (3201, False, True),
+        (8000, False, False),
+        (8000, True, False),
+        (12700, False, False),
+        (13000, False, False),
+    ],
+)
+@pytest.mark.parametrize(
+    "subdividido",
+    [False, True],
+)
+@pytest.mark.parametrize(
+    "importe_negativo",
+    [False, True],
+)
+def test_gastos_repercutibles_no_superan_importe_original(
+    session,
+    inmueble,
+    importe_guardado,
+    asumido,
+    se_permite,
+    subdividido,
+    importe_negativo,
+) -> None:
+    """Protege el importe disponible de cada origen contable."""
+
+    categorias = _categorias_gastos_comunes()
+
+    if subdividido:
+        padre, local_a, local_b = (
+            _inmueble_subdividido_para_distribuir()
+        )
+
+        local_a.participacion = 3801
+        local_b.participacion = 6199
+
+        inmueble_apunte = padre
+        inmueble_contratos = local_a
+        base = 33411
+
+        otro_contrato = _contrato_para_imputacion(
+            local_b,
+            fecha_inicio=date(2026, 1, 1),
+            fecha_fin=None,
+        )
+
+        session.add_all([
+            padre,
+            otro_contrato,
+        ])
+    else:
+        inmueble_apunte = inmueble
+        inmueble_contratos = inmueble
+        base = 12700
+
+    contrato_1 = _contrato_para_imputacion(
+        inmueble_contratos,
+        fecha_inicio=date(2026, 1, 1),
+        fecha_fin=date(2026, 4, 30),
+    )
+
+    contrato_2 = _contrato_para_imputacion(
+        inmueble_contratos,
+        fecha_inicio=date(2026, 5, 1),
+        fecha_fin=date(2026, 9, 30),
+    )
+
+    contrato_3 = _contrato_para_imputacion(
+        inmueble_contratos,
+        fecha_inicio=date(2026, 10, 1),
+        fecha_fin=None,
+    )
+
+    # El usuario registra un gasto anual repercutible.
+    apunte = crear_apunte_contable(
+        inmueble=inmueble_apunte,
+        categorias=categorias,
+        fecha=date(2026, 10, 1),
+        naturaleza="GASTO",
+        categoria="GAS_COMUNIDAD",
+        concepto="Gasto anual",
+        base=base,
+        periodo_desde=date(2026, 1, 1),
+        periodo_hasta=date(2026, 12, 31),
+        dia_hasta_incluido=True,
+        tratamiento="REPERCUTIR",
+        importe_negativo=importe_negativo,
+    )
+
+    session.add_all([
+        contrato_1,
+        contrato_2,
+        contrato_3,
+        apunte,
+    ])
+    session.commit()
+
+    if subdividido:
+        distribucion = next(
+            distribucion
+            for distribucion in apunte.distribuciones
+            if distribucion.inmueble is inmueble_contratos
+        )
+
+        assert distribucion.total == 12700
+
+        datos_origen = {
+            "distribucion_apunte": distribucion,
+        }
+    else:
+        assert apunte.total == 12700
+
+        datos_origen = {
+            "apunte": apunte,
+        }
+
+    # Existe una imputación histórica correspondiente
+    # al tercer contrato, cuyo importe puede no coincidir
+    # con el reparto calculado actualmente.
+    guardada = ImputacionContrato(
+        contrato=contrato_3,
+        importe=importe_guardado,
+        base=importe_guardado,
+        iva_importe=0,
+        retencion_importe=0,
+        asumido_por_propietario=asumido,
+        **datos_origen,
+    )
+
+    session.add(guardada)
+    session.commit()
+
+    # El usuario consulta los reembolsos de los dos
+    # contratos anteriores.
+    pendientes_1 = buscar_gastos_repercutibles_pendientes(
+        session,
+        contrato=contrato_1,
+    )
+
+    pendientes_2 = buscar_gastos_repercutibles_pendientes(
+        session,
+        contrato=contrato_2,
+    )
+
+    if se_permite:
+        assert len(pendientes_1) == 1
+        assert pendientes_1[0].imputacion.importe == 4175
+
+        assert len(pendientes_2) == 1
+        assert pendientes_2[0].imputacion.importe == 5324
+    else:
+        assert pendientes_1 == []
+        assert pendientes_2 == []
+
+    # El contrato que ya tiene una imputación guardada
+    # no vuelve a ofrecer el mismo gasto.
+    assert buscar_gastos_repercutibles_pendientes(
+        session,
+        contrato=contrato_3,
+    ) == []
+
+    if subdividido:
+        # El conflicto de un local no afecta al otro.
+        pendientes_otro = buscar_gastos_repercutibles_pendientes(
+            session,
+            contrato=otro_contrato,
+        )
+
+        assert len(pendientes_otro) == 1
+        assert pendientes_otro[0].imputacion.importe == 20711
+
+    # La consulta no modifica las imputaciones históricas.
+    imputaciones = session.scalars(
+        select(ImputacionContrato)
+    ).all()
+
+    assert len(imputaciones) == 1
+    assert imputaciones[0].id == guardada.id
+    assert imputaciones[0].importe == importe_guardado
+    assert imputaciones[0].asumido_por_propietario == asumido
+
+

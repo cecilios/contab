@@ -48,6 +48,27 @@ class GastoRepercutiblePendiente:
 
 
 @dataclass(frozen=True)
+class ConflictoRepartoReembolso:
+    """Describe un reparto que supera el importe de su origen."""
+
+    apunte: ApunteContable
+    inmueble: Inmueble
+    importe_original: int
+    importe_gestionado: int
+    importe_pendiente: int
+
+
+@dataclass(frozen=True)
+class ConsultaGastosRepercutibles:
+    """Agrupa los gastos pendientes y los repartos conflictivos."""
+
+    pendientes_por_contrato: dict[
+        int, list[GastoRepercutiblePendiente]
+    ]
+    conflictos: list[ConflictoRepartoReembolso]
+
+
+@dataclass(frozen=True)
 class RepartoContratoCalculado:
     """Describe la parte de un importe atribuida a un contrato."""
 
@@ -1076,33 +1097,29 @@ def preparar_imputaciones_contrato(
     return imputaciones, propietario
 
 
-def buscar_gastos_repercutibles_pendientes(
+def consultar_gastos_repercutibles(
     session: Session,
-    *,
-    contrato: Contrato,
-) -> list[GastoRepercutiblePendiente]:
-    """Obtiene gastos todavía pendientes de repercutir a un contrato."""
+) -> ConsultaGastosRepercutibles:
+    """Obtiene los pendientes y detecta repartos excesivos."""
 
     imputaciones_existentes = session.scalars(
         select(ImputacionContrato)
-        .where(
-            ImputacionContrato.contrato_id
-            == contrato.id
-        )
     ).all()
 
-    apuntes_gestionados = {
-        imputacion.apunte_id
-        for imputacion in imputaciones_existentes
-        if imputacion.apunte_id is not None
-    }
+    guardadas_por_origen: dict[
+        tuple[int | None, int | None],
+        list[ImputacionContrato],
+    ] = {}
 
-    distribuciones_gestionadas = {
-        imputacion.distribucion_apunte_id
-        for imputacion in imputaciones_existentes
-        if imputacion.distribucion_apunte_id
-        is not None
-    }
+    for imputacion in imputaciones_existentes:
+        clave = (
+            imputacion.apunte_id,
+            imputacion.distribucion_apunte_id,
+        )
+
+        guardadas_por_origen.setdefault(
+            clave, []
+        ).append(imputacion)
 
     apuntes = session.scalars(
         select(ApunteContable)
@@ -1116,47 +1133,106 @@ def buscar_gastos_repercutibles_pendientes(
         )
     ).all()
 
-    pendientes: list[
-        GastoRepercutiblePendiente
-    ] = []
+    pendientes_por_contrato: dict[
+        int, list[GastoRepercutiblePendiente]
+    ] = {}
+
+    conflictos: list[ConflictoRepartoReembolso] = []
 
     for apunte in apuntes:
-        imputaciones, _ = (
-            preparar_imputaciones_contrato(
-                apunte=apunte,
-            )
+        imputaciones, _ = preparar_imputaciones_contrato(
+            apunte=apunte,
         )
 
-        for imputacion in imputaciones:
-            if imputacion.contrato is not contrato:
-                continue
+        origenes = (
+            apunte.distribuciones
+            if apunte.inmueble.tipo == "T"
+            else [apunte]
+        )
 
-            if imputacion.apunte is not None:
-                if (
-                    imputacion.apunte.id
-                    in apuntes_gestionados
-                ):
-                    continue
-
-            else:
-                distribucion = (
-                    imputacion.distribucion_apunte
-                )
-
-                if (
-                    distribucion.id
-                    in distribuciones_gestionadas
-                ):
-                    continue
-
-            pendientes.append(
-                GastoRepercutiblePendiente(
-                    apunte=apunte,
-                    imputacion=imputacion,
-                )
+        for origen in origenes:
+            clave = (
+                (apunte.id, None)
+                if origen is apunte
+                else (None, origen.id)
             )
 
-    return pendientes
+            guardadas = guardadas_por_origen.get(
+                clave, []
+            )
+
+            contratos_gestionados = {
+                imputacion.contrato_id
+                for imputacion in guardadas
+            }
+
+            nuevas = [
+                imputacion
+                for imputacion in imputaciones
+                if (
+                    (
+                        imputacion.apunte_id,
+                        imputacion.distribucion_apunte_id,
+                    ) == clave
+                    and imputacion.contrato_id
+                    not in contratos_gestionados
+                )
+            ]
+
+            importe_gestionado = sum(
+                imputacion.importe
+                for imputacion in guardadas
+            )
+
+            importe_pendiente = sum(
+                imputacion.importe
+                for imputacion in nuevas
+            )
+
+            if (
+                importe_gestionado + importe_pendiente
+                > origen.total
+            ):
+                conflictos.append(
+                    ConflictoRepartoReembolso(
+                        apunte=apunte,
+                        inmueble=origen.inmueble,
+                        importe_original=origen.total,
+                        importe_gestionado=importe_gestionado,
+                        importe_pendiente=importe_pendiente,
+                    )
+                )
+
+                continue
+
+            for imputacion in nuevas:
+                pendientes_por_contrato.setdefault(
+                    imputacion.contrato_id, []
+                ).append(
+                    GastoRepercutiblePendiente(
+                        apunte=apunte,
+                        imputacion=imputacion,
+                    )
+                )
+
+    return ConsultaGastosRepercutibles(
+        pendientes_por_contrato=pendientes_por_contrato,
+        conflictos=conflictos,
+    )
+
+
+def buscar_gastos_repercutibles_pendientes(
+    session: Session,
+    *,
+    contrato: Contrato,
+) -> list[GastoRepercutiblePendiente]:
+    """Obtiene gastos todavía pendientes de repercutir a un contrato."""
+
+    consulta = consultar_gastos_repercutibles(session)
+
+    return consulta.pendientes_por_contrato.get(
+        contrato.id, []
+    )
 
 
 def proponer_nombre_documento(
