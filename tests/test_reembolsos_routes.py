@@ -1,6 +1,8 @@
 """Pruebas de las rutas web del módulo de reembolsos."""
 
 import pytest
+import re
+
 from datetime import date
 from sqlalchemy import select
 
@@ -12,15 +14,18 @@ from contab.contabilidad.services import (
 from contab.database import Base
 from contab.models import (
     ApunteContable,
+    Conciliacion,
     Contrato,
     ContratoInquilino,
     ImputacionContrato,
     Inmueble,
     Inquilino,
+    MovimientoBancario,
     MovimientoPrevisto,
     SolicitudReembolso,
     SolicitudReembolsoLinea,
 )
+
 
 
 @pytest.fixture
@@ -162,6 +167,369 @@ def _crear_apuntes_compensados(session) -> tuple[int, list[int]]:
     session.commit()
 
     return contrato.id, [gasto.id, abono.id]
+
+
+@pytest.fixture
+def escenario_historico_reembolsos(app, monkeypatch):
+    """Prepara solicitudes de distintos ejercicios y estados."""
+
+    class FechaPrueba(date):
+        @classmethod
+        def today(cls):
+            return cls(2027, 6, 15)
+
+    monkeypatch.setattr(
+        "contab.reembolsos.routes.date",
+        FechaPrueba,
+    )
+
+    monkeypatch.setattr(
+        "contab.contratos.routes.date",
+        FechaPrueba,
+    )
+
+    session_factory = app.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+
+        anterior = _crear_contrato(
+            session,
+            fecha_inicio=date(2024, 1, 1),
+        )
+
+        anterior.fecha_fin = date(2025, 12, 31)
+
+        inmueble_a = anterior.inmueble
+
+        inmueble_b = Inmueble(
+            referencia="LOCAL-HIST-INACTIVO",
+            tipo="L",
+            codigo_facturacion="B",
+            descripcion="Local inactivo",
+            direccion="Dirección",
+            poblacion="Pontevedra",
+            provincia="Pontevedra",
+            activo=False,
+            porcentaje_titular=10000,
+            tipo_derecho="PLENA_PROPIEDAD",
+            porcentaje_derecho=10000,
+            fecha_adquisicion=date(2020, 1, 1),
+            tipo_adquisicion="ONEROSA",
+            importe_adquisicion=0,
+            gastos_adquisicion=0,
+        )
+
+        def crear_contrato(
+            inmueble,
+            inicio,
+            nombre,
+            nif,
+            fin=None,
+        ):
+            contrato = Contrato(
+                inmueble=inmueble,
+                fecha_inicio=inicio,
+                fecha_fin=fin,
+                fecha_vencimiento=date(2035, 12, 31),
+                fecha_inicio_facturacion=inicio,
+                genera_factura=False,
+                fianza=0,
+                direccion_facturacion="Dirección",
+                poblacion_facturacion="Pontevedra",
+                provincia_facturacion="Pontevedra",
+                concepto_factura="Alquiler",
+            )
+
+            contrato.titulares.append(
+                ContratoInquilino(
+                    inquilino=Inquilino(
+                        nombre=nombre,
+                        nif=nif,
+                    ),
+                    orden=1,
+                )
+            )
+
+            session.add(contrato)
+
+            return contrato
+
+        actual = crear_contrato(
+            inmueble_a,
+            date(2026, 1, 1),
+            "Inquilino actual",
+            "12345678Z",
+        )
+
+        finalizado = crear_contrato(
+            inmueble_b,
+            date(2023, 1, 1),
+            "Inquilino del local inactivo",
+            "11111111H",
+            fin=date(2025, 12, 31),
+        )
+
+        def crear_solicitud(
+            contrato,
+            fecha_gasto,
+            fecha_envio,
+            importes,
+            estado,
+        ):
+            solicitud = SolicitudReembolso(
+                contrato=contrato,
+                fecha_envio=fecha_envio,
+            )
+
+            for importe in importes:
+                concepto = (
+                    f"Abono del {fecha_gasto:%d/%m/%Y}"
+                    if importe < 0
+                    else f"Gasto del {fecha_gasto:%d/%m/%Y}"
+                )
+
+                apunte = ApunteContable(
+                    inmueble=contrato.inmueble,
+                    fecha=fecha_gasto,
+                    naturaleza="GASTO",
+                    categoria="GAS_COMUNIDAD",
+                    concepto=concepto,
+                    tratamiento="REPERCUTIR",
+                    importe_negativo=importe < 0,
+                    base=abs(importe),
+                    iva_importe=0,
+                    retencion_importe=0,
+                    total=abs(importe),
+                )
+
+                imputacion = ImputacionContrato(
+                    apunte=apunte,
+                    contrato=contrato,
+                    base=abs(importe),
+                    iva_importe=0,
+                    retencion_importe=0,
+                    importe=abs(importe),
+                )
+
+                solicitud.lineas.append(
+                    SolicitudReembolsoLinea(
+                        apunte=apunte,
+                        concepto=apunte.concepto,
+                        importe=abs(importe),
+                    )
+                )
+
+                session.add(imputacion)
+
+            session.add(solicitud)
+
+            if solicitud.total != 0:
+                movimiento = MovimientoPrevisto(
+                    inmueble=contrato.inmueble,
+                    contrato=contrato,
+                    solicitud_reembolso=solicitud,
+                    naturaleza=(
+                        "INGRESO"
+                        if solicitud.total > 0
+                        else "GASTO"
+                    ),
+                    concepto="Reembolso del histórico",
+                    importe_esperado=abs(solicitud.total),
+                    estado=estado,
+                )
+
+                session.add(movimiento)
+
+                if estado in {"PARCIAL", "CONCILIADO"}:
+                    importe_asociado = (
+                        abs(solicitud.total)
+                        if estado == "CONCILIADO"
+                        else abs(solicitud.total) // 2
+                    )
+
+                    bancario = MovimientoBancario(
+                        fecha=fecha_envio,
+                        naturaleza=movimiento.naturaleza,
+                        importe=importe_asociado,
+                        tipo_original="TRANSFERENCIA",
+                        descripcion_original="Cobro de reembolso",
+                        huella_importacion=(
+                            f"historico-{fecha_envio.isoformat()}"
+                        ),
+                        estado="CONCILIADO",
+                    )
+
+                    session.add(
+                        Conciliacion(
+                            movimiento_previsto=movimiento,
+                            movimiento_bancario=bancario,
+                            importe_asociado=importe_asociado,
+                        )
+                    )
+
+            session.flush()
+
+            return solicitud
+
+        solicitudes = {}
+
+        # Solicitud de un ejercicio anterior.
+        solicitudes["antigua"] = crear_solicitud(
+            anterior,
+            date(2025, 12, 1),
+            date(2025, 12, 31),
+            [1000],
+            "CONCILIADO",
+        )
+
+        # Solicitud enviada después de finalizar el contrato.
+        solicitudes["pendiente"] = crear_solicitud(
+            anterior,
+            date(2025, 12, 10),
+            date(2026, 1, 10),
+            [2000],
+            "PENDIENTE",
+        )
+
+        solicitudes["parcial"] = crear_solicitud(
+            actual,
+            date(2026, 1, 15),
+            date(2026, 2, 1),
+            [3000],
+            "PARCIAL",
+        )
+
+        solicitudes["cancelada"] = crear_solicitud(
+            finalizado,
+            date(2025, 12, 1),
+            date(2026, 2, 15),
+            [5000],
+            "CANCELADO",
+        )
+
+        solicitudes["negativa"] = crear_solicitud(
+            finalizado,
+            date(2025, 12, 20),
+            date(2026, 6, 1),
+            [-6000],
+            "PENDIENTE",
+        )
+
+        solicitudes["conciliada"] = crear_solicitud(
+            actual,
+            date(2026, 12, 15),
+            date(2026, 12, 31),
+            [4000],
+            "CONCILIADO",
+        )
+
+        # Una solicitud compensada no tiene movimiento previsto.
+        solicitudes["cero"] = crear_solicitud(
+            actual,
+            date(2026, 12, 20),
+            date(2026, 12, 31),
+            [2500, -2500],
+            None,
+        )
+
+        # Gasto de 2026 solicitado en el ejercicio siguiente.
+        solicitudes["actual"] = crear_solicitud(
+            actual,
+            date(2026, 12, 30),
+            date(2027, 1, 1),
+            [7000],
+            "PENDIENTE",
+        )
+
+        # Otro gasto todavía no se ha incluido en ninguna solicitud.
+        gasto_pendiente = ApunteContable(
+            inmueble=inmueble_a,
+            fecha=date(2026, 11, 15),
+            naturaleza="GASTO",
+            categoria="GAS_COMUNIDAD",
+            concepto="Gasto aún no solicitado",
+            tratamiento="REPERCUTIR",
+            base=1234,
+            iva_importe=0,
+            retencion_importe=0,
+            total=1234,
+        )
+
+        session.add(gasto_pendiente)
+        session.flush()
+
+        ids = {
+            clave: solicitud.id
+            for clave, solicitud in solicitudes.items()
+        }
+
+        ids.update({
+            "inmueble_a": inmueble_a.id,
+            "inmueble_b": inmueble_b.id,
+            "contrato_anterior": anterior.id,
+            "contrato_actual": actual.id,
+            "contrato_finalizado": finalizado.id,
+            "gasto_pendiente": gasto_pendiente.id,
+        })
+
+        session.commit()
+
+    client = app.test_client()
+    _seleccionar_base(client)
+
+    return client, ids
+
+
+def _ids_historico_reembolsos(html):
+    """Obtiene los identificadores de las solicitudes visibles."""
+
+    return [
+        int(identificador)
+        for identificador in re.findall(
+            r'data-solicitud-id="(\d+)"',
+            html,
+        )
+    ]
+
+
+def _fila_historico_reembolso(html, solicitud_id):
+    """Localiza una solicitud concreta dentro del histórico."""
+
+    coincidencia = re.search(
+        rf'<tr[^>]*data-solicitud-id="{solicitud_id}"'
+        rf'[^>]*>(.*?)</tr>',
+        html,
+        re.DOTALL,
+    )
+
+    assert coincidencia is not None
+
+    return coincidencia.group(1)
+
+
+def _opciones_historico_reembolsos(html, nombre):
+    """Obtiene los valores numéricos de un selector."""
+
+    coincidencia = re.search(
+        rf'<select[^>]*name="{nombre}"[^>]*>'
+        rf'(.*?)</select>',
+        html,
+        re.DOTALL,
+    )
+
+    assert coincidencia is not None
+
+    return {
+        int(valor)
+        for valor in re.findall(
+            r'<option[^>]*value="(\d+)"',
+            coincidencia.group(1),
+        )
+    }
+
+
 
 
 
@@ -1983,6 +2351,12 @@ def test_reembolsos_bloquea_reparto_excesivo(app) -> None:
     assert "Repartos pendientes de revisión" in html
     assert "Tasa anual" in html
 
+    # El usuario puede investigar el origen del conflicto.
+    assert (
+        f'href="/conciliacion/relaciones/apunte/{apunte_id}"'
+        in html
+    )
+
     # El gasto bloqueado no se puede seleccionar.
     assert f'value="A:{apunte_id}"' not in html
 
@@ -2029,5 +2403,387 @@ def test_reembolsos_bloquea_reparto_excesivo(app) -> None:
         assert movimientos[0].estado == "CANCELADO"
 
 
+def test_historico_reembolsos_ejercicio_y_estados(
+    escenario_historico_reembolsos,
+):
+    client, ids = escenario_historico_reembolsos
+
+    # El usuario abre el histórico sin seleccionar ejercicio.
+    response = client.get("/reembolsos/historico")
+
+    assert response.status_code == 200
+    assert "Histórico de reembolsos" in response.text
+
+    assert _ids_historico_reembolsos(response.text) == [
+        ids["actual"],
+    ]
+
+    assert _opciones_historico_reembolsos(
+        response.text,
+        "ejercicio",
+    ) == {2025, 2026, 2027}
+
+    # Selecciona el ejercicio anterior.
+    response = client.get(
+        "/reembolsos/historico",
+        query_string={"ejercicio": 2026},
+    )
+
+    assert response.status_code == 200
+    html = response.text
+
+    # Las solicitudes se muestran por fecha descendente
+    # y, a igualdad de fecha, por identificador descendente.
+    esperadas = [
+        "cero",
+        "conciliada",
+        "negativa",
+        "cancelada",
+        "parcial",
+        "pendiente",
+    ]
+
+    assert _ids_historico_reembolsos(html) == [
+        ids[clave]
+        for clave in esperadas
+    ]
+
+    datos = {
+        "pendiente": ("20,00", "PENDIENTE"),
+        "parcial": ("30,00", "PARCIAL"),
+        "cancelada": ("50,00", "CANCELADO"),
+        "negativa": ("-60,00", "PENDIENTE"),
+        "conciliada": ("40,00", "CONCILIADO"),
+        "cero": ("0,00", "Sin movimiento previsto"),
+    }
+
+    # Comprueba el importe, el estado y el acceso a Relaciones.
+    for clave, (importe, estado) in datos.items():
+        fila = _fila_historico_reembolso(
+            html,
+            ids[clave],
+        )
+
+        assert importe in fila
+        assert estado in fila
+
+        assert (
+            f'href="/conciliacion/relaciones/reembolso/'
+            f'{ids[clave]}"'
+            in fila
+        )
+
+    # Puede consultar una solicitud de un inmueble inactivo.
+    fila = _fila_historico_reembolso(
+        html,
+        ids["cancelada"],
+    )
+
+    assert "LOCAL-HIST-INACTIVO" in fila
+    assert "Gasto del 01/12/2025" in fila
+    assert "Inquilino del local inactivo" not in fila
+    assert "01/01/2023" in fila
+
+    # Una solicitud compensada muestra todos sus conceptos.
+    fila = _fila_historico_reembolso(
+        html,
+        ids["cero"],
+    )
+
+    assert "Gasto del 20/12/2026" in fila
+    assert "Abono del 20/12/2026" in fila
+
+    # Una solicitud negativa conserva su concepto.
+    fila = _fila_historico_reembolso(
+        html,
+        ids["negativa"],
+    )
+
+    assert "Abono del 20/12/2025" in fila
+
+    # Consulta un ejercicio más antiguo.
+    response = client.get(
+        "/reembolsos/historico",
+        query_string={"ejercicio": 2025},
+    )
+
+    assert response.status_code == 200
+
+    assert _ids_historico_reembolsos(response.text) == [
+        ids["antigua"],
+    ]
+
+    # Consultar el histórico no crea ni modifica registros.
+    with client.application.extensions[
+        "contab_databases"
+    ]["test"]() as session:
+
+        solicitudes = session.scalars(
+            select(SolicitudReembolso)
+        ).all()
+
+        imputaciones = session.scalars(
+            select(ImputacionContrato)
+        ).all()
+
+        assert len(solicitudes) == 8
+        assert len(imputaciones) == 9
+
+
+@pytest.mark.parametrize(
+    "filtros, esperadas",
+    [
+        (
+            {"inmueble_id": "inmueble_a"},
+            [
+                "cero",
+                "conciliada",
+                "parcial",
+                "pendiente",
+            ],
+        ),
+        (
+            {"inmueble_id": "inmueble_b"},
+            [
+                "negativa",
+                "cancelada",
+            ],
+        ),
+        (
+            {"contrato_id": "contrato_anterior"},
+            ["pendiente"],
+        ),
+        (
+            {
+                "inmueble_id": "inmueble_a",
+                "contrato_id": "contrato_actual",
+            },
+            [
+                "cero",
+                "conciliada",
+                "parcial",
+            ],
+        ),
+    ],
+)
+def test_historico_reembolsos_filtra_inmueble_y_contrato(
+    escenario_historico_reembolsos,
+    filtros,
+    esperadas,
+):
+    client, ids = escenario_historico_reembolsos
+
+    # El usuario selecciona el ejercicio y los filtros.
+    response = client.get(
+        "/reembolsos/historico",
+        query_string={
+            "ejercicio": 2026,
+            **{
+                nombre: ids[clave]
+                for nombre, clave in filtros.items()
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    html = response.text
+
+    assert _ids_historico_reembolsos(html) == [
+        ids[clave]
+        for clave in esperadas
+    ]
+
+    # Los inmuebles inactivos siguen disponibles.
+    assert _opciones_historico_reembolsos(
+        html,
+        "inmueble_id",
+    ) == {
+        ids["inmueble_a"],
+        ids["inmueble_b"],
+    }
+
+    # Los contratos se limitan al inmueble seleccionado,
+    # pero nunca se excluyen por estar finalizados.
+    if filtros.get("inmueble_id") == "inmueble_a":
+        assert _opciones_historico_reembolsos(
+            html,
+            "contrato_id",
+        ) == {
+            ids["contrato_anterior"],
+            ids["contrato_actual"],
+        }
+
+    elif filtros.get("inmueble_id") == "inmueble_b":
+        assert _opciones_historico_reembolsos(
+            html,
+            "contrato_id",
+        ) == {
+            ids["contrato_finalizado"],
+        }
+
+    else:
+        assert _opciones_historico_reembolsos(
+            html,
+            "contrato_id",
+        ) == {
+            ids["contrato_anterior"],
+            ids["contrato_actual"],
+            ids["contrato_finalizado"],
+        }
+
+
+def test_historico_reembolsos_rechaza_filtros_invalidos(
+    escenario_historico_reembolsos,
+):
+    client, ids = escenario_historico_reembolsos
+
+    casos = [
+        (
+            {"ejercicio": "incorrecto"},
+            400,
+        ),
+        (
+            {"ejercicio": 0},
+            400,
+        ),
+        (
+            {"inmueble_id": "incorrecto"},
+            400,
+        ),
+        (
+            {"contrato_id": "incorrecto"},
+            400,
+        ),
+        (
+            {"inmueble_id": 999999},
+            404,
+        ),
+        (
+            {"contrato_id": 999999},
+            404,
+        ),
+        (
+            {
+                "inmueble_id": ids["inmueble_a"],
+                "contrato_id": ids["contrato_finalizado"],
+            },
+            400,
+        ),
+    ]
+
+    for filtros, estado in casos:
+        response = client.get(
+            "/reembolsos/historico",
+            query_string=filtros,
+        )
+
+        assert response.status_code == estado
+
+
+def test_historico_reembolsos_sin_solicitudes(app):
+    client = app.test_client()
+    _seleccionar_base(client)
+
+    # El usuario abre el histórico de una base de datos vacía.
+    response = client.get("/reembolsos/historico")
+
+    assert response.status_code == 200
+
+    assert "Histórico de reembolsos" in response.text
+
+    assert (
+        "No hay solicitudes en el ejercicio seleccionado."
+        in response.text
+    )
+
+    assert _ids_historico_reembolsos(
+        response.text
+    ) == []
+
+    assert _opciones_historico_reembolsos(
+        response.text,
+        "ejercicio",
+    ) == {date.today().year}
+
+
+def test_historico_reembolsos_accesos_desde_pendientes(
+    escenario_historico_reembolsos,
+):
+    client, ids = escenario_historico_reembolsos
+
+    # El usuario abre la pantalla habitual de Reembolsos.
+    response = client.get("/reembolsos/")
+
+    assert response.status_code == 200
+    html = response.text
+
+    # Puede abrir el histórico completo.
+    assert 'href="/reembolsos/historico"' in html
+
+    # Puede consultar las relaciones de un gasto
+    # que todavía no ha solicitado.
+    assert (
+        f'href="/conciliacion/relaciones/apunte/'
+        f'{ids["gasto_pendiente"]}"'
+        in html
+    )
+
+    # También puede consultar las relaciones de una
+    # solicitud ya enviada.
+    assert (
+        f'href="/conciliacion/relaciones/reembolso/'
+        f'{ids["pendiente"]}"'
+        in html
+    )
+
+    assert (
+        f'href="/conciliacion/relaciones/reembolso/'
+        f'{ids["cero"]}"'
+        in html
+    )
+
+
+def test_historico_reembolsos_acceso_desde_situacion_contrato(
+    escenario_historico_reembolsos,
+):
+    client, ids = escenario_historico_reembolsos
+
+    # El usuario consulta la situación económica
+    # de un contrato durante 2026.
+    response = client.get(
+        "/contratos/situacion",
+        query_string={
+            "inmueble_id": ids["inmueble_a"],
+            "contrato_id": ids["contrato_actual"],
+            "fecha_desde": "01/01/2026",
+            "fecha_hasta": "31/12/2026",
+        },
+    )
+
+    assert response.status_code == 200
+    html = response.text
+
+    # Cada obligación procedente de un reembolso
+    # permite acceder a las relaciones de su solicitud.
+    for clave in ("parcial", "conciliada", "cero"):
+        assert (
+            f'href="/conciliacion/relaciones/reembolso/'
+            f'{ids[clave]}"'
+            in html
+        )
+
+    # No se mezclan las solicitudes de otros contratos
+    # ni de ejercicios posteriores.
+    for clave in (
+        "pendiente",
+        "cancelada",
+        "negativa",
+        "actual",
+    ):
+        assert (
+            f'href="/conciliacion/relaciones/reembolso/'
+            f'{ids[clave]}"'
+            not in html
+        )
 
 

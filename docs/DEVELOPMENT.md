@@ -1386,6 +1386,49 @@ Do not add a generic independent editor for reimbursement lines or imputations.
 The current lifecycle deliberately keeps those records tied to the reimbursement operation that created them.
 
 
+### Reimbursement allocation integrity and traceability
+
+`contabilidad/services.py` centralizes reimbursement allocation
+analysis in `consultar_repartos_repercutibles()`.
+
+The calculation compares current allocation candidates with
+persisted imputations independently for each accounting entry
+or child distribution.
+
+All persisted imputations count towards the allocated amount,
+including owner-assumed expenses and cancelled reimbursements.
+
+New allocations are blocked when they would exceed the original
+amount. Existing historical allocations are never automatically
+modified.
+
+`consultar_gastos_repercutibles()` and the accounting entry
+relations screen reuse this analysis.
+
+The relations screen supports `reembolso` as an origin and
+allows navigation between requests, accounting sources,
+expected movements and bank reconciliations.
+
+Reimbursement deletion reuses the existing reversible operation.
+
+`GET /reembolsos/historico` lists persisted requests by sending
+year, with optional property and contract filters, regardless
+of contract validity or expected movement state.
+
+Zero-balance requests are included. The history is not an
+audit log of deleted requests.
+
+`MovimientoEconomico.solicitud_reembolso_id` provides navigation
+from contract obligations to reimbursement relations.
+
+Relevant regression tests:
+
+- `tests/test_contabilidad_services.py`
+- `tests/test_reembolsos_routes.py`
+- `tests/test_relaciones_routes.py`
+- `tests/test_situacion_contrato_routes.py`
+
+
 ## Accounting reports
 
 Implemented reports:

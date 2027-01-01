@@ -1,0 +1,179 @@
+{% extends "base.html" %}
+
+{% block title %}
+    Histórico de reembolsos - Contab
+{% endblock %}
+
+{% block content %}
+
+<h1>Histórico de reembolsos</h1>
+
+<nav class="submenu-navegacion">
+    <a href="{{ url_for('reembolsos.listar_pendientes') }}">
+        Reembolsos pendientes
+    </a>
+</nav>
+
+<form
+    method="get"
+    class="reembolsos-historico__filtros"
+    action="{{ url_for('reembolsos.historico_reembolsos') }}"
+>
+    <label for="ejercicio">Ejercicio:</label>
+
+    <select
+        id="ejercicio"
+        name="ejercicio"
+        class="campo-ejercicio"
+    >
+        {% for anio in ejercicios %}
+            <option
+                value="{{ anio }}"
+                {% if anio == ejercicio %}selected{% endif %}
+            >
+                {{ anio }}
+            </option>
+        {% endfor %}
+    </select>
+
+    <label for="inmueble_id">Inmueble:</label>
+
+    <select
+        id="inmueble_id"
+        name="inmueble_id"
+        class="ch15"
+        onchange="
+            this.form.elements['contrato_id'].value = '';
+            this.form.requestSubmit();
+        "
+    >
+        <option value="">Todos</option>
+
+        {% for inmueble in inmuebles %}
+            <option
+                value="{{ inmueble.id }}"
+                {% if inmueble.id == inmueble_id %}selected{% endif %}
+            >
+                {{ inmueble.referencia }}
+
+                {% if not inmueble.activo %}
+                    (inactivo)
+                {% endif %}
+            </option>
+        {% endfor %}
+    </select>
+
+    <label for="contrato_id">Contrato:</label>
+
+    <select
+        id="contrato_id"
+        name="contrato_id"
+    >
+        <option value="">Todos</option>
+
+        {% for contrato in contratos %}
+            <option
+                value="{{ contrato.id }}"
+                {% if contrato.id == contrato_id %}selected{% endif %}
+            >
+                {{ contrato.inmueble.referencia }}
+                -
+                {{ fecha_a_texto(contrato.fecha_inicio) }}
+                -
+                {{ destinatarios[contrato.id] }}
+            </option>
+        {% endfor %}
+    </select>
+
+    <button type="submit">
+        Consultar
+    </button>
+
+    <a href="{{ url_for('reembolsos.historico_reembolsos') }}">
+        Limpiar
+    </a>
+</form>
+
+{% if solicitudes %}
+
+    <table class="reembolsos-enviados">
+        <thead>
+            <tr>
+                <th>Fecha de envío</th>
+                <th>Inmueble</th>
+                <th>Contrato desde</th>
+                <th>Concepto</th>
+                <th>Total</th>
+                <th>Estado</th>
+                <th></th>
+            </tr>
+        </thead>
+
+        <tbody>
+
+            {% for solicitud in solicitudes %}
+                {% set contrato = solicitud.contrato %}
+                {% set movimiento = solicitud.movimiento_previsto %}
+
+                <tr data-solicitud-id="{{ solicitud.id }}">
+                    <td>
+                        {{ fecha_a_texto(
+                            solicitud.fecha_envio
+                        ) }}
+                    </td>
+
+                    <td>
+                        {{ contrato.inmueble.referencia }}
+                    </td>
+
+                    <td>
+                        {{ fecha_a_texto(
+                            contrato.fecha_inicio
+                        ) }}
+                    </td>
+
+                    <td>
+                        {{ solicitud.lineas
+                            | sort(attribute="id")
+                            | map(attribute="concepto")
+                            | join("; ")
+                        }}
+                    </td>
+
+                    <td class="numero">
+                        {{ importe_a_texto(
+                            solicitud.total
+                        ) }}
+                    </td>
+
+                    <td>
+                        {% if movimiento %}
+                            {{ movimiento.estado }}
+                        {% else %}
+                            Sin movimiento previsto
+                        {% endif %}
+                    </td>
+
+                    <td>
+                        <a href="{{ url_for(
+                            'conciliacion.ver_relaciones',
+                            tipo='reembolso',
+                            identificador=solicitud.id
+                        ) }}">
+                            Relaciones
+                        </a>
+                    </td>
+                </tr>
+
+            {% endfor %}
+
+        </tbody>
+    </table>
+
+{% else %}
+
+    <p>No hay solicitudes en el ejercicio seleccionado.</p>
+
+{% endif %}
+
+{% endblock %}

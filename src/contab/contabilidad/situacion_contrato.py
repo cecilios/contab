@@ -25,6 +25,7 @@ class MovimientoEconomico:
     concepto: str
     importe: int
     notas: str | None = None
+    solicitud_reembolso_id: int | None = None
 
 
 @dataclass
@@ -189,6 +190,7 @@ def calcular_situacion_contrato(
                 fecha=solicitud.fecha_envio,
                 concepto=f"Reembolso {solicitud.fecha_envio:%d/%m/%Y}",
                 importe=solicitud.total,
+                solicitud_reembolso_id=solicitud.id,
             )
         )
 

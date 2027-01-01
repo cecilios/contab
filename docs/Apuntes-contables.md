@@ -299,6 +299,25 @@ Cuando una parte del gasto no pueda atribuirse a ningún contrato, queda a cargo
 
 No existe un indicador genérico de «gestionado». El estado se deduce del proceso correspondiente: imputación a contratos, solicitud de reembolso o inclusión en factura.
 
+
+### Reembolsos de gastos
+
+Desde **Reembolsos pendientes** se pueden preparar solicitudes
+de reembolso y consultar los gastos pendientes de repercutir
+a cada contrato.
+
+Cuando se detecta un reparto que excede el importe del gasto,
+Contab bloquea las nuevas repercusiones y permite consultar
+el reparto desde Relaciones.
+
+El **Histórico de reembolsos** permite consultar las solicitudes
+por ejercicio de envío, inmueble y contrato, incluyendo las
+correspondientes a contratos finalizados y movimientos cancelados.
+
+Desde cada solicitud se puede acceder a sus relaciones y
+realizar las correcciones permitidas.
+
+
 ### Gastos asumidos por el propietario
 
 Desde Reembolsos pendientes, el usuario puede seleccionar uno o varios gastos de un contrato y pulsar **Asumir gasto**, en lugar de preparar una solicitud de reembolso.

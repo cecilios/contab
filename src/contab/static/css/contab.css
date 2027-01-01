@@ -1204,6 +1204,11 @@ tbody tr:has(.acciones-factura details[open]) {
     margin-top: 2rem;
 }
 
+.reembolsos-historico__filtros {
+    margin-bottom: 1.5rem;
+}
+
+
 /* ==========================================================
    15. Conciliación: revisión de propuestas
    ========================================================== */

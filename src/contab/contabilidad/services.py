@@ -59,6 +59,24 @@ class ConflictoRepartoReembolso:
 
 
 @dataclass(frozen=True)
+class RepartoGastoRepercutible:
+    """Describe el reparto de un apunte o de una distribución."""
+
+    apunte: ApunteContable
+    origen: ApunteContable | DistribucionApunte
+
+    calculadas: list[ImputacionContrato]
+    guardadas: list[ImputacionContrato]
+    nuevas: list[ImputacionContrato]
+
+    importe_gestionado: int
+    importe_pendiente: int
+    importe_bloqueado: int
+    exceso: int
+    importe_sin_asignar: int
+
+
+@dataclass(frozen=True)
 class ConsultaGastosRepercutibles:
     """Agrupa los gastos pendientes y los repartos conflictivos."""
 
@@ -1097,13 +1115,45 @@ def preparar_imputaciones_contrato(
     return imputaciones, propietario
 
 
-def consultar_gastos_repercutibles(
+def consultar_repartos_repercutibles(
     session: Session,
-) -> ConsultaGastosRepercutibles:
-    """Obtiene los pendientes y detecta repartos excesivos."""
+    *,
+    apunte_id: int | None = None,
+) -> list[RepartoGastoRepercutible]:
+    """Obtiene el reparto actual y las imputaciones guardadas."""
+
+    consulta_imputaciones = select(ImputacionContrato)
+
+    consulta_apuntes = (
+        select(ApunteContable)
+        .where(
+            ApunteContable.naturaleza == "GASTO",
+            ApunteContable.tratamiento == "REPERCUTIR",
+        )
+        .order_by(
+            ApunteContable.fecha,
+            ApunteContable.id,
+        )
+    )
+
+    if apunte_id is not None:
+        consulta_apuntes = consulta_apuntes.where(
+            ApunteContable.id == apunte_id
+        )
+
+        consulta_imputaciones = consulta_imputaciones.where(
+            or_(
+                ImputacionContrato.apunte_id == apunte_id,
+                ImputacionContrato.distribucion_apunte_id.in_(
+                    select(DistribucionApunte.id).where(
+                        DistribucionApunte.apunte_id == apunte_id
+                    )
+                ),
+            )
+        )
 
     imputaciones_existentes = session.scalars(
-        select(ImputacionContrato)
+        consulta_imputaciones
     ).all()
 
     guardadas_por_origen: dict[
@@ -1122,22 +1172,10 @@ def consultar_gastos_repercutibles(
         ).append(imputacion)
 
     apuntes = session.scalars(
-        select(ApunteContable)
-        .where(
-            ApunteContable.naturaleza == "GASTO",
-            ApunteContable.tratamiento == "REPERCUTIR",
-        )
-        .order_by(
-            ApunteContable.fecha,
-            ApunteContable.id,
-        )
+        consulta_apuntes
     ).all()
 
-    pendientes_por_contrato: dict[
-        int, list[GastoRepercutiblePendiente]
-    ] = {}
-
-    conflictos: list[ConflictoRepartoReembolso] = []
+    repartos: list[RepartoGastoRepercutible] = []
 
     for apunte in apuntes:
         imputaciones, _ = preparar_imputaciones_contrato(
@@ -1161,6 +1199,15 @@ def consultar_gastos_repercutibles(
                 clave, []
             )
 
+            calculadas = [
+                imputacion
+                for imputacion in imputaciones
+                if (
+                    imputacion.apunte_id,
+                    imputacion.distribucion_apunte_id,
+                ) == clave
+            ]
+
             contratos_gestionados = {
                 imputacion.contrato_id
                 for imputacion in guardadas
@@ -1168,15 +1215,9 @@ def consultar_gastos_repercutibles(
 
             nuevas = [
                 imputacion
-                for imputacion in imputaciones
-                if (
-                    (
-                        imputacion.apunte_id,
-                        imputacion.distribucion_apunte_id,
-                    ) == clave
-                    and imputacion.contrato_id
-                    not in contratos_gestionados
-                )
+                for imputacion in calculadas
+                if imputacion.contrato_id
+                not in contratos_gestionados
             ]
 
             importe_gestionado = sum(
@@ -1184,36 +1225,86 @@ def consultar_gastos_repercutibles(
                 for imputacion in guardadas
             )
 
-            importe_pendiente = sum(
+            importe_nuevo = sum(
                 imputacion.importe
                 for imputacion in nuevas
             )
 
-            if (
-                importe_gestionado + importe_pendiente
-                > origen.total
-            ):
-                conflictos.append(
-                    ConflictoRepartoReembolso(
-                        apunte=apunte,
-                        inmueble=origen.inmueble,
-                        importe_original=origen.total,
-                        importe_gestionado=importe_gestionado,
-                        importe_pendiente=importe_pendiente,
-                    )
-                )
+            exceso = max(
+                0,
+                importe_gestionado
+                + importe_nuevo
+                - origen.total,
+            )
 
-                continue
+            importe_sin_asignar = max(
+                0,
+                origen.total - sum(
+                    imputacion.importe
+                    for imputacion in calculadas
+                ),
+            )
 
-            for imputacion in nuevas:
-                pendientes_por_contrato.setdefault(
-                    imputacion.contrato_id, []
-                ).append(
-                    GastoRepercutiblePendiente(
-                        apunte=apunte,
-                        imputacion=imputacion,
-                    )
+            repartos.append(
+                RepartoGastoRepercutible(
+                    apunte=apunte,
+                    origen=origen,
+                    calculadas=calculadas,
+                    guardadas=guardadas,
+                    nuevas=nuevas,
+                    importe_gestionado=importe_gestionado,
+                    importe_pendiente=(
+                        0 if exceso else importe_nuevo
+                    ),
+                    importe_bloqueado=(
+                        importe_nuevo if exceso else 0
+                    ),
+                    exceso=exceso,
+                    importe_sin_asignar=importe_sin_asignar,
                 )
+            )
+
+    return repartos
+
+
+def consultar_gastos_repercutibles(
+    session: Session,
+) -> ConsultaGastosRepercutibles:
+    """Obtiene los pendientes y detecta repartos excesivos."""
+
+    pendientes_por_contrato: dict[
+        int, list[GastoRepercutiblePendiente]
+    ] = {}
+
+    conflictos: list[ConflictoRepartoReembolso] = []
+
+    for reparto in consultar_repartos_repercutibles(session):
+        if reparto.exceso:
+            conflictos.append(
+                ConflictoRepartoReembolso(
+                    apunte=reparto.apunte,
+                    inmueble=reparto.origen.inmueble,
+                    importe_original=reparto.origen.total,
+                    importe_gestionado=(
+                        reparto.importe_gestionado
+                    ),
+                    importe_pendiente=(
+                        reparto.importe_bloqueado
+                    ),
+                )
+            )
+
+            continue
+
+        for imputacion in reparto.nuevas:
+            pendientes_por_contrato.setdefault(
+                imputacion.contrato_id, []
+            ).append(
+                GastoRepercutiblePendiente(
+                    apunte=reparto.apunte,
+                    imputacion=imputacion,
+                )
+            )
 
     return ConsultaGastosRepercutibles(
         pendientes_por_contrato=pendientes_por_contrato,

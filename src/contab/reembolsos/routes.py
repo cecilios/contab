@@ -29,6 +29,7 @@ from contab.models import (
     ApunteContable,
     Contrato,
     ImputacionContrato,
+    Inmueble,
     MovimientoPrevisto,
     SolicitudReembolso,
 )
@@ -422,6 +423,165 @@ def listar_pendientes():
             gastos_asumidos=gastos_asumidos,
             ejercicios=ejercicios,
             ejercicio=ejercicio,
+        )
+
+
+@bp.get("/historico")
+def historico_reembolsos():
+    """Consulta las solicitudes enviadas en un ejercicio."""
+
+    anio_actual = date.today().year
+
+    ejercicio_texto = request.args.get(
+        "ejercicio", ""
+    ).strip()
+
+    inmueble_texto = request.args.get(
+        "inmueble_id", ""
+    ).strip()
+
+    contrato_texto = request.args.get(
+        "contrato_id", ""
+    ).strip()
+
+    try:
+        ejercicio = (
+            int(ejercicio_texto)
+            if ejercicio_texto
+            else anio_actual
+        )
+
+        inmueble_id = (
+            int(inmueble_texto)
+            if inmueble_texto
+            else None
+        )
+
+        contrato_id = (
+            int(contrato_texto)
+            if contrato_texto
+            else None
+        )
+
+    except ValueError:
+        return "Los filtros seleccionados no son válidos.", 400
+
+    if not 1 <= ejercicio <= 9999:
+        return "El ejercicio no es válido.", 400
+
+    session_factory = get_session_factory()
+
+    with session_factory() as session:
+        fechas_solicitudes = session.scalars(
+            select(SolicitudReembolso.fecha_envio)
+            .distinct()
+        ).all()
+
+        ejercicios = sorted(
+            {anio_actual, ejercicio}
+            | {
+                fecha.year
+                for fecha in fechas_solicitudes
+            },
+            reverse=True,
+        )
+
+        inmuebles = session.scalars(
+            select(Inmueble)
+            .where(Inmueble.tipo != "T")
+            .order_by(Inmueble.referencia)
+        ).all()
+
+        if inmueble_id is not None:
+            if not any(
+                inmueble.id == inmueble_id
+                for inmueble in inmuebles
+            ):
+                return "Inmueble no encontrado.", 404
+
+        if contrato_id is not None:
+            contrato = session.get(
+                Contrato,
+                contrato_id,
+            )
+
+            if contrato is None:
+                return "Contrato no encontrado.", 404
+
+            if (
+                inmueble_id is not None
+                and contrato.inmueble_id != inmueble_id
+            ):
+                return (
+                    "El contrato no pertenece al inmueble "
+                    "seleccionado.",
+                    400,
+                )
+
+        consulta_contratos = (
+            select(Contrato)
+            .join(Contrato.inmueble)
+            .order_by(
+                Inmueble.referencia,
+                Contrato.fecha_inicio.desc(),
+                Contrato.id.desc(),
+            )
+        )
+
+        if inmueble_id is not None:
+            consulta_contratos = consulta_contratos.where(
+                Contrato.inmueble_id == inmueble_id
+            )
+
+        contratos = session.scalars(
+            consulta_contratos
+        ).all()
+
+        destinatarios = {
+            contrato.id: _destinatario_contrato(contrato)
+            for contrato in contratos
+        }
+
+        consulta = (
+            select(SolicitudReembolso)
+            .join(SolicitudReembolso.contrato)
+            .where(
+                SolicitudReembolso.fecha_envio
+                >= date(ejercicio, 1, 1),
+                SolicitudReembolso.fecha_envio
+                <= date(ejercicio, 12, 31),
+            )
+            .order_by(
+                SolicitudReembolso.fecha_envio.desc(),
+                SolicitudReembolso.id.desc(),
+            )
+        )
+
+        if inmueble_id is not None:
+            consulta = consulta.where(
+                Contrato.inmueble_id == inmueble_id
+            )
+
+        if contrato_id is not None:
+            consulta = consulta.where(
+                SolicitudReembolso.contrato_id == contrato_id
+            )
+
+        solicitudes = session.scalars(consulta).all()
+
+        return render_template(
+            "reembolsos/historico.html",
+            solicitudes=solicitudes,
+            inmuebles=inmuebles,
+            contratos=contratos,
+            destinatarios=destinatarios,
+            ejercicios=ejercicios,
+            ejercicio=ejercicio,
+            inmueble_id=inmueble_id,
+            contrato_id=contrato_id,
+            fecha_a_texto=fecha_a_texto,
+            importe_a_texto=importe_a_texto,
+            database_name=get_database_name(),
         )
 
 

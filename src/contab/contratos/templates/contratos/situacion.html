@@ -189,7 +189,21 @@
                                     </td>
 
                                     <td class="situacion-contrato__concepto">
-                                        {{ movimiento.concepto }}
+                                        {% if movimiento.solicitud_reembolso_id is not none %}
+
+                                            <a href="{{ url_for(
+                                                'conciliacion.ver_relaciones',
+                                                tipo='reembolso',
+                                                identificador=movimiento.solicitud_reembolso_id
+                                            ) }}">
+                                                {{ movimiento.concepto }}
+                                            </a>
+
+                                        {% else %}
+
+                                            {{ movimiento.concepto }}
+
+                                        {% endif %}
                                     </td>
 
                                     <td class="situacion-contrato__importe">

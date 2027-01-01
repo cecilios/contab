@@ -82,15 +82,36 @@
                 Confirmar conciliación manual
             </button>
 
-            <a href="{% if desde_listado %}{{ url_for(
+            {% if desde_relaciones and relaciones_tipo and relaciones_id %}
+
+                <a href="{{ url_for(
+                    'conciliacion.ver_relaciones',
+                    tipo=relaciones_tipo,
+                    identificador=relaciones_id
+                ) }}">
+                    Volver
+                </a>
+
+            {% elif desde_listado %}
+
+                <a href="{{ url_for(
                     'conciliacion.listar_movimientos_previstos',
                     **filtros_retorno
-               ) }}{% else %}{{ url_for(
+                ) }}">
+                    Volver
+                </a>
+
+            {% else %}
+
+                <a href="{{ url_for(
                     'conciliacion.listar_movimientos_previstos',
                     estado='PENDIENTE'
-               ) }}{% endif %}">
-                Volver
-            </a>
+                ) }}">
+                    Volver
+                </a>
+
+            {% endif %}
+
         </p>
     </form>
 {% endblock %}

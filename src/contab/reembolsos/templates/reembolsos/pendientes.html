@@ -7,6 +7,12 @@
 {% block content %}
 <h1>Reembolsos pendientes</h1>
 
+<nav class="submenu-navegacion">
+    <a href="{{ url_for('reembolsos.historico_reembolsos') }}">
+        Histórico de reembolsos
+    </a>
+</nav>
+
 {% if conflictos %}
     <h2>Repartos pendientes de revisión</h2>
 
@@ -44,7 +50,13 @@
                     </td>
 
                     <td>
-                        {{ conflicto.apunte.concepto }}
+                        <a href="{{ url_for(
+                            'conciliacion.ver_relaciones',
+                            tipo='apunte',
+                            identificador=conflicto.apunte.id
+                        ) }}">
+                            {{ conflicto.apunte.concepto }}
+                        </a>
                     </td>
 
                     <td class="numero">
@@ -125,7 +137,13 @@
                                 </td>
 
                                 <td>
-                                    {{ gasto.apunte.concepto }}
+                                    <a href="{{ url_for(
+                                        'conciliacion.ver_relaciones',
+                                        tipo='apunte',
+                                        identificador=gasto.apunte.id
+                                    ) }}">
+                                        {{ gasto.apunte.concepto }}
+                                    </a>
                                 </td>
 
                                 <td>
@@ -226,6 +244,15 @@
                     </td>
 
                     <td>
+                    <td>
+                        <a href="{{ url_for(
+                            'conciliacion.ver_relaciones',
+                            tipo='reembolso',
+                            identificador=solicitud.id
+                        ) }}">
+                            Relaciones
+                        </a>
+
                         {% if (
                             movimiento
                             and movimiento.estado

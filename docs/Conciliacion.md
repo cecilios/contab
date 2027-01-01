@@ -180,28 +180,33 @@ y acceder a las relaciones de cada movimiento bancario.
 
 ## Relaciones entre registros
 
-La pantalla **Relaciones** permite consultar conjuntamente los
-movimientos bancarios, movimientos previstos, apuntes contables y
-facturas vinculados a una operación.
+La pantalla **Relaciones** permite consultar los movimientos
+bancarios, movimientos previstos, apuntes contables, facturas
+y solicitudes de reembolso vinculados a una operación.
 
-Se accede desde los listados de apuntes contables, movimientos
-previstos y movimientos bancarios. La consulta parte de un registro
-de origen y muestra sus relaciones, sin extender automáticamente
-la búsqueda a todas las relaciones indirectas. Los enlaces
-**Relaciones** permiten consultar individualmente otro registro.
+Se accede desde los correspondientes listados, el histórico
+de reembolsos y la situación económica del contrato.
 
-Desde esta pantalla pueden realizarse las operaciones de corrección
-permitidas por el estado y las reglas de negocio: deshacer una
-asociación bancaria concreta, conciliar o deshacer una conciliación
-manual, anular o restaurar un previsto y eliminar apuntes o facturas.
+La consulta parte de un registro de origen y permite navegar
+entre los registros relacionados.
 
-Las acciones sólo se ofrecen cuando son aplicables. Deshacer una
-asociación bancaria afecta exclusivamente a esa asociación, aunque
-el movimiento participe en otras conciliaciones.
+En los gastos repercutibles se muestra el reparto por inmuebles
+y contratos, distinguiendo los importes calculados, los ya
+gestionados, los pendientes y los bloqueados por inconsistencias.
 
-La eliminación de un apunte vinculado a una factura debe realizarse
-mediante la eliminación de la factura, respetando las restricciones
-de facturación. No se permite eliminar directamente ese apunte.
+En las solicitudes de reembolso se pueden consultar los gastos
+que las originaron y su estado de conciliación.
+
+Desde Relaciones pueden realizarse las correcciones permitidas:
+deshacer conciliaciones, conciliar sin banco, anular o restaurar
+movimientos previstos y eliminar apuntes, facturas o solicitudes
+de reembolso cuando sea posible.
+
+Deshacer una asociación bancaria afecta exclusivamente a esa
+asociación, aunque el movimiento participe en otras conciliaciones.
+
+Cancelar un movimiento previsto de reembolso no deshace la
+solicitud ni libera los gastos incluidos en ella.
 
 
 ## Situación económica del contrato

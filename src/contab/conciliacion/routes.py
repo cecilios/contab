@@ -10,7 +10,7 @@ from flask import (
     session,
     url_for,
 )
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import joinedload, selectinload
 
 from contab.conciliacion.importacion import (
@@ -41,6 +41,7 @@ from contab.conciliacion.services import (
 )
 from contab.contabilidad.services import (
     ContabilidadError,
+    consultar_repartos_repercutibles,
     validar_eliminacion_apunte_contable,
 )
 from contab.context import (
@@ -64,7 +65,14 @@ from contab.models import (
     Inmueble,
     MovimientoBancario,
     MovimientoPrevisto,
+    SolicitudReembolso,
+    SolicitudReembolsoLinea,
 )
+from contab.reembolsos.services import (
+    ReembolsoError,
+    preparar_eliminacion_solicitud_reembolso,
+)
+
 
 
 bp = Blueprint(
@@ -258,7 +266,12 @@ def _url_retorno_tras_accion_previsto() -> str:
     )
 
     if (
-        tipo in {"apunte", "previsto", "bancario"}
+        tipo in {
+            "apunte",
+            "previsto",
+            "bancario",
+            "reembolso",
+        }
         and identificador is not None
         and identificador > 0
     ):
@@ -342,6 +355,139 @@ def _obtener_revision_conciliacion(db_session):
         movimientos_previstos,
         propuestas,
     )
+
+
+def _preparar_repartos_relaciones(
+    db_session,
+    apunte: ApunteContable,
+) -> list[dict]:
+    """Prepara el reparto y sus solicitudes relacionadas."""
+
+    repartos = consultar_repartos_repercutibles(
+        db_session,
+        apunte_id=apunte.id,
+    )
+
+    lineas = db_session.scalars(
+        select(SolicitudReembolsoLinea).where(
+            or_(
+                SolicitudReembolsoLinea.apunte_id
+                == apunte.id,
+                SolicitudReembolsoLinea.distribucion_apunte_id.in_(
+                    [
+                        distribucion.id
+                        for distribucion in apunte.distribuciones
+                    ]
+                ),
+            )
+        )
+    ).all()
+
+    solicitudes_por_origen = {}
+
+    for linea in lineas:
+        clave = (
+            linea.apunte_id,
+            linea.distribucion_apunte_id,
+            linea.solicitud.contrato_id,
+        )
+
+        solicitudes_por_origen.setdefault(
+            clave, []
+        ).append(linea.solicitud)
+
+    resultado = []
+
+    for reparto in repartos:
+        calculadas = {
+            imputacion.contrato_id: imputacion
+            for imputacion in reparto.calculadas
+        }
+
+        guardadas = {
+            imputacion.contrato_id: imputacion
+            for imputacion in reparto.guardadas
+        }
+
+        contratos = {
+            imputacion.contrato_id: imputacion.contrato
+            for imputacion in (
+                reparto.calculadas + reparto.guardadas
+            )
+        }
+
+        filas = []
+
+        for contrato in sorted(
+            contratos.values(),
+            key=lambda contrato: (
+                contrato.fecha_inicio,
+                contrato.id,
+            ),
+        ):
+            calculada = calculadas.get(contrato.id)
+            guardada = guardadas.get(contrato.id)
+
+            imputacion = (
+                guardada
+                if guardada is not None
+                else calculada
+            )
+
+            clave = (
+                imputacion.apunte_id,
+                imputacion.distribucion_apunte_id,
+                contrato.id,
+            )
+
+            solicitudes = solicitudes_por_origen.get(
+                clave, []
+            )
+
+            if guardada is None:
+                estado = (
+                    "Bloqueado"
+                    if reparto.exceso
+                    else "Pendiente de repercutir"
+                )
+
+            elif guardada.asumido_por_propietario:
+                estado = "Asumido por el propietario"
+
+            elif solicitudes:
+                estado = " / ".join(
+                    solicitud.movimiento_previsto.estado
+                    if solicitud.movimiento_previsto is not None
+                    else "Sin movimiento previsto"
+                    for solicitud in solicitudes
+                )
+
+            else:
+                estado = "Imputado sin solicitud"
+
+            filas.append({
+                "contrato": contrato,
+                "calculado": (
+                    calculada.importe
+                    if calculada is not None
+                    else None
+                ),
+                "imputado": (
+                    guardada.importe
+                    if guardada is not None
+                    else None
+                ),
+                "estado": estado,
+                "solicitudes": solicitudes,
+            })
+
+        resultado.append({
+            "reparto": reparto,
+            "filas": filas,
+        })
+
+    return resultado
+
 
 
 @bp.get("/revisar")
@@ -1595,12 +1741,13 @@ def debug_revision():
 
 @bp.get("/relaciones/<tipo>/<int:identificador>")
 def ver_relaciones(tipo: str, identificador: int):
-    """Muestra el entorno contable de un apunte, previsto o bancario."""
+    """Muestra el entorno contable del registro seleccionado."""
 
     modelos = {
         "apunte": ApunteContable,
         "previsto": MovimientoPrevisto,
         "bancario": MovimientoBancario,
+        "reembolso": SolicitudReembolso,
     }
 
     modelo = modelos.get(tipo)
@@ -1618,8 +1765,17 @@ def ver_relaciones(tipo: str, identificador: int):
 
         if tipo == "apunte":
             previstos = list(origen.movimientos_previstos)
+
         elif tipo == "previsto":
             previstos = [origen]
+
+        elif tipo == "reembolso":
+            previstos = (
+                [origen.movimiento_previsto]
+                if origen.movimiento_previsto is not None
+                else []
+            )
+
         else:
             previstos = [
                 conciliacion.movimiento_previsto
@@ -1685,6 +1841,29 @@ def ver_relaciones(tipo: str, identificador: int):
             else:
                 facturas_eliminables.add(factura.id)
 
+        repartos = []
+
+        if (
+            tipo == "apunte"
+            and origen.naturaleza == "GASTO"
+            and origen.tratamiento == "REPERCUTIR"
+        ):
+            repartos = _preparar_repartos_relaciones(
+                db_session,
+                origen,
+            )
+
+        solicitud_eliminable = False
+
+        if tipo == "reembolso":
+            try:
+                preparar_eliminacion_solicitud_reembolso(
+                    origen
+                )
+            except ReembolsoError:
+                pass
+            else:
+                solicitud_eliminable = True
 
         return render_template(
             "conciliacion/relaciones.html",
@@ -1698,5 +1877,8 @@ def ver_relaciones(tipo: str, identificador: int):
             database_name=get_database_name(),
             apuntes_eliminables=apuntes_eliminables,
             facturas_eliminables=facturas_eliminables,
+            solicitud_eliminable=solicitud_eliminable,
+            repartos=repartos,
         )
+
 

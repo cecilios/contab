@@ -207,6 +207,64 @@
         </div>
     </section>
 
+{% elif tipo == "reembolso" %}
+
+    <section>
+        <h2>Solicitud de reembolso de origen</h2>
+
+        <div class="relaciones-origen">
+            <p>
+                <strong>Inmueble:</strong>
+                {{ origen.contrato.inmueble.referencia }}
+            </p>
+
+            <p>
+                <strong>Contrato desde:</strong>
+                {{ origen.contrato.fecha_inicio.strftime(
+                    "%d/%m/%Y"
+                ) }}
+            </p>
+
+            <p>
+                <strong>Inquilino:</strong>
+                {{ origen.contrato.titulares
+                    | sort(attribute="orden")
+                    | map(attribute="inquilino.nombre")
+                    | join(" / ")
+                }}
+            </p>
+
+            <p>
+                <strong>Fecha de envío:</strong>
+                {{ origen.fecha_envio.strftime("%d/%m/%Y") }}
+            </p>
+
+            <p>
+                <strong>Total solicitado:</strong>
+                {{ importe_a_texto(origen.total) }} €
+            </p>
+
+            {% if solicitud_eliminable %}
+                <form
+                    class="relaciones-accion-inline"
+                    method="post"
+                    action="{{ url_for(
+                        'reembolsos.eliminar_solicitud_reembolso',
+                        solicitud_id=origen.id
+                    ) }}"
+                    onsubmit="return confirm('¿Eliminar esta solicitud y devolver sus gastos a pendientes de repercutir?')"
+                >
+                    <button
+                        type="submit"
+                        class="relaciones-enlace-accion"
+                    >
+                        Eliminar solicitud
+                    </button>
+                </form>
+            {% endif %}
+        </div>
+    </section>
+
 {% else %}
 
     <section>
@@ -222,6 +280,82 @@
 
 {% endif %}
 
+
+{% if tipo == "reembolso" %}
+
+    <section>
+        <h2>Gastos incluidos en la solicitud</h2>
+
+        <table class="reembolsos-enviados">
+            <thead>
+                <tr>
+                    <th>Fecha del apunte</th>
+                    <th>Inmueble del apunte</th>
+                    <th>Concepto</th>
+                    <th>Importe solicitado</th>
+                    <th></th>
+                </tr>
+            </thead>
+
+            <tbody>
+                {% for linea in origen.lineas %}
+
+                    {% set apunte = (
+                        linea.apunte
+                        if linea.apunte is not none
+                        else linea.distribucion_apunte.apunte
+                    ) %}
+
+                    <tr>
+                        <td>
+                            {{ apunte.fecha.strftime("%d/%m/%Y") }}
+                        </td>
+
+                        <td>
+                            {{ apunte.inmueble.referencia }}
+                        </td>
+
+                        <td>
+                            {{ linea.concepto }}
+                        </td>
+
+                        <td class="numero">
+                            {{ importe_a_texto(
+                                -linea.importe
+                                if apunte.importe_negativo
+                                else linea.importe
+                            ) }}
+                        </td>
+
+                        <td>
+                            <a href="{{ url_for(
+                                'conciliacion.ver_relaciones',
+                                tipo='apunte',
+                                identificador=apunte.id
+                            ) }}">
+                                Relaciones
+                            </a>
+                        </td>
+                    </tr>
+
+                {% endfor %}
+            </tbody>
+
+            <tfoot>
+                <tr>
+                    <th colspan="3">Total</th>
+
+                    <th class="numero">
+                        {{ importe_a_texto(origen.total) }}
+                    </th>
+
+                    <td></td>
+                </tr>
+            </tfoot>
+        </table>
+    </section>
+
+{% endif %}
 
 {# Factura asociada al apunte de origen #}
 
@@ -240,6 +374,261 @@
             </div>
         </section>
     {% endif %}
+
+{% endif %}
+
+
+{% if (
+    tipo == "apunte"
+    and origen.naturaleza == "GASTO"
+    and origen.tratamiento == "REPERCUTIR"
+) %}
+
+    {% set signo = -1 if origen.importe_negativo else 1 %}
+
+    <section>
+        <h2>Reparto del gasto</h2>
+
+        {% if origen.periodo_desde is not none %}
+            <p>
+                <strong>Período:</strong>
+
+                {{ origen.periodo_desde.strftime("%d/%m/%Y") }}
+                –
+                {{ origen.periodo_hasta.strftime("%d/%m/%Y") }}
+
+                {% if not origen.dia_hasta_incluido %}
+                    (día final no incluido)
+                {% endif %}
+            </p>
+        {% endif %}
+
+        {% if origen.inmueble.tipo == "T" %}
+
+            <h3>Distribución por inmueble</h3>
+
+            {% if repartos %}
+
+                <table class="reembolsos-enviados">
+                    <thead>
+                        <tr>
+                            <th>Inmueble</th>
+                            <th>Participación</th>
+                            <th>Importe original</th>
+                            <th>Gestionado</th>
+                            <th>Pendiente</th>
+                            <th>Bloqueado</th>
+                            <th>Exceso</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+                        {% for item in repartos %}
+
+                            {% set reparto = item.reparto %}
+
+                            <tr data-reparto-inmueble-id="{{ reparto.origen.inmueble.id }}">
+                                <td>
+                                    {{ reparto.origen.inmueble.referencia }}
+                                </td>
+
+                                <td class="numero">
+                                    {{ importe_a_texto(
+                                        reparto.origen.participacion
+                                    ) }} %
+                                </td>
+
+                                <td class="numero">
+                                    {{ importe_a_texto(
+                                        signo * reparto.origen.total
+                                    ) }}
+                                </td>
+
+                                <td class="numero">
+                                    {{ importe_a_texto(
+                                        signo * reparto.importe_gestionado
+                                    ) }}
+                                </td>
+
+                                <td class="numero">
+                                    {{ importe_a_texto(
+                                        signo * reparto.importe_pendiente
+                                    ) }}
+                                </td>
+
+                                <td class="numero">
+                                    {{ importe_a_texto(
+                                        signo * reparto.importe_bloqueado
+                                    ) }}
+                                </td>
+
+                                <td class="numero">
+                                    {{ importe_a_texto(reparto.exceso) }}
+                                </td>
+                            </tr>
+
+                        {% endfor %}
+                    </tbody>
+                </table>
+
+            {% else %}
+
+                <p>No hay distribuciones guardadas.</p>
+
+            {% endif %}
+
+        {% endif %}
+
+        {% for item in repartos %}
+
+            {% set reparto = item.reparto %}
+
+            <section class="relaciones-previsto">
+
+                {% if origen.inmueble.tipo == "T" %}
+                    <h3>
+                        {{ reparto.origen.inmueble.referencia }}
+                        — Reparto entre contratos
+                    </h3>
+                {% else %}
+                    <h3>Reparto entre contratos</h3>
+
+                    <p>
+                        Importe original:
+                        {{ importe_a_texto(
+                            signo * reparto.origen.total
+                        ) }} €
+
+                        · Gestionado:
+                        {{ importe_a_texto(
+                            signo * reparto.importe_gestionado
+                        ) }}
+
+                        · Pendiente:
+                        {{ importe_a_texto(
+                            signo * reparto.importe_pendiente
+                        ) }}
+
+                        · Bloqueado:
+                        {{ importe_a_texto(
+                            signo * reparto.importe_bloqueado
+                        ) }}
+                    </p>
+                {% endif %}
+
+                {% if reparto.exceso %}
+                    <p>
+                        <strong>
+                            Reparto pendiente de revisión.
+                            Exceso:
+                            {{ importe_a_texto(reparto.exceso) }} €.
+                        </strong>
+                    </p>
+                {% endif %}
+
+                <table class="reembolsos-enviados">
+                    <thead>
+                        <tr>
+                            <th>Contrato</th>
+                            <th>Cálculo actual</th>
+                            <th>Imputado</th>
+                            <th>Estado</th>
+                            <th>Solicitud</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+
+                        {% for fila in item.filas %}
+
+                            <tr data-reparto-contrato-id="{{ fila.contrato.id }}">
+                                <td>
+                                    {{ fila.contrato.fecha_inicio.strftime(
+                                        "%d/%m/%Y"
+                                    ) }}
+
+                                    –
+
+                                    {% if fila.contrato.fecha_fin %}
+                                        {{ fila.contrato.fecha_fin.strftime(
+                                            "%d/%m/%Y"
+                                        ) }}
+                                    {% else %}
+                                        Sin finalizar
+                                    {% endif %}
+                                </td>
+
+                                <td class="numero">
+                                    {% if fila.calculado is not none %}
+                                        {{ importe_a_texto(
+                                            signo * fila.calculado
+                                        ) }}
+                                    {% else %}
+                                        —
+                                    {% endif %}
+                                </td>
+
+                                <td class="numero">
+                                    {% if fila.imputado is not none %}
+                                        {{ importe_a_texto(
+                                            signo * fila.imputado
+                                        ) }}
+                                    {% else %}
+                                        —
+                                    {% endif %}
+                                </td>
+
+                                <td>{{ fila.estado }}</td>
+
+                                <td>
+                                    {% for solicitud in fila.solicitudes %}
+
+                                        {{ solicitud.fecha_envio.strftime(
+                                            "%d/%m/%Y"
+                                        ) }}
+
+                                        <a href="{{ url_for(
+                                            'conciliacion.ver_relaciones',
+                                            tipo='reembolso',
+                                            identificador=solicitud.id
+                                        ) }}">
+                                            Relaciones
+                                        </a>
+
+                                    {% endfor %}
+                                </td>
+                            </tr>
+
+                        {% endfor %}
+
+                        {% if reparto.importe_sin_asignar %}
+
+                            <tr data-reparto-resto-inmueble-id="{{ reparto.origen.inmueble.id }}">
+                                <td>
+                                    Sin asignar a contratos
+                                </td>
+
+                                <td class="numero">
+                                    {{ importe_a_texto(
+                                        signo * reparto.importe_sin_asignar
+                                    ) }}
+                                </td>
+
+                                <td>—</td>
+                                <td></td>
+                                <td></td>
+                            </tr>
+
+                        {% endif %}
+
+                    </tbody>
+                </table>
+
+            </section>
+
+        {% endfor %}
+
+    </section>
 
 {% endif %}
 
@@ -305,6 +694,33 @@
                     {{ acciones_previsto(previsto) }}
                 </div>
 
+            {% endif %}
+
+
+            {# Solicitud de reembolso relacionada #}
+
+            {% set solicitud = previsto.solicitud_reembolso %}
+
+            {% if solicitud and tipo != "reembolso" %}
+                <p>
+                    <strong>Solicitud de reembolso:</strong>
+
+                    {{ solicitud.fecha_envio.strftime(
+                        "%d/%m/%Y"
+                    ) }}
+
+                    · {{ solicitud.contrato.inmueble.referencia }}
+
+                    · {{ importe_a_texto(solicitud.total) }}
+
+                    <a href="{{ url_for(
+                        'conciliacion.ver_relaciones',
+                        tipo='reembolso',
+                        identificador=solicitud.id
+                    ) }}">
+                        Relaciones
+                    </a>
+                </p>
             {% endif %}
 
 
@@ -396,9 +812,9 @@
                                 Relaciones
                             </a>
 
-                            {# Origen previsto: deshacer junto al bancario #}
+                            {# Deshacer junto al bancario asociado #}
 
-                            {% if tipo == "previsto" %}
+                            {% if tipo in ["previsto", "reembolso"] %}
                                 {{ deshacer_asociacion(
                                     previsto,
                                     conciliacion
@@ -427,6 +843,10 @@
 {% elif tipo == "bancario" %}
 
     <p>Este movimiento bancario no tiene previstos asociados.</p>
+
+{% elif tipo == "reembolso" %}
+
+    <p>Sin movimiento previsto.</p>
 
 {% endif %}
 

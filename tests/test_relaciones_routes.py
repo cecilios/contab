@@ -2,8 +2,10 @@
 """Pruebas de consulta y navegación de relaciones contables."""
 
 import pytest
+import re
 
 from datetime import date
+from html import unescape
 from sqlalchemy import select
 
 from contab.app import create_app
@@ -12,10 +14,16 @@ from contab.models import (
     ApunteContable,
     Conciliacion,
     Contrato,
+    ContratoInquilino,
+    DistribucionApunte,
     Factura,
+    ImputacionContrato,
     Inmueble,
+    Inquilino,
     MovimientoBancario,
     MovimientoPrevisto,
+    SolicitudReembolso,
+    SolicitudReembolsoLinea,
 )
 from contab.conciliacion.services import deshacer_asociacion_bancaria
 
@@ -36,6 +44,89 @@ def _buscar_id_relaciones(client, modelo, campo, valor):
         )
         assert identificador is not None
         return identificador
+
+
+def _fila_reparto(html, atributo, identificador):
+    """Localiza una fila de la tabla de reparto."""
+
+    coincidencia = re.search(
+        rf'<tr[^>]*data-reparto-{atributo}="{identificador}"'
+        rf'[^>]*>(.*?)</tr>',
+        html,
+        re.DOTALL,
+    )
+
+    assert coincidencia is not None
+
+    return coincidencia.group(1)
+
+
+def _celdas_reparto(fila):
+    """Obtiene el texto visible de las celdas de una fila."""
+
+    celdas = re.findall(
+        r"<td[^>]*>(.*?)</td>",
+        fila,
+        re.DOTALL,
+    )
+
+    return [
+        " ".join(
+            unescape(
+                re.sub(r"<[^>]+>", "", celda)
+            ).split()
+        )
+        for celda in celdas
+    ]
+
+
+def _crear_contrato_reparto(
+    session,
+    inmueble,
+    fecha_inicio,
+    fecha_fin=None,
+):
+    """Registra un contrato para las pruebas de reparto."""
+
+    contrato = Contrato(
+        inmueble=inmueble,
+        fecha_inicio=fecha_inicio,
+        fecha_fin=fecha_fin,
+        fecha_vencimiento=(
+            fecha_fin
+            if fecha_fin is not None
+            else date(2031, 12, 31)
+        ),
+        fecha_inicio_facturacion=fecha_inicio.replace(day=1),
+        genera_factura=False,
+        fianza=0,
+        direccion_facturacion="Dirección de prueba",
+        poblacion_facturacion="Madrid",
+        provincia_facturacion="Madrid",
+        concepto_factura="Alquiler",
+    )
+
+    # La fecha de inicio de facturación no puede
+    # ser anterior al comienzo del contrato.
+    if fecha_inicio.day != 1:
+        contrato.fecha_inicio_facturacion = (
+            fecha_inicio.replace(
+                year=fecha_inicio.year + 1,
+                month=1,
+                day=1,
+            )
+            if fecha_inicio.month == 12
+            else fecha_inicio.replace(
+                month=fecha_inicio.month + 1,
+                day=1,
+            )
+        )
+
+    session.add(contrato)
+    session.flush()
+
+    return contrato
+
 
 
 
@@ -260,6 +351,305 @@ def escenario():
     engine.dispose()
 
 
+@pytest.fixture
+def escenario_reembolso(escenario, request):
+    """Prepara una solicitud con gastos directos y distribuidos."""
+
+    client, _ = escenario
+
+    caso = getattr(request, "param", "CONCILIADO")
+
+    importe_directo = {
+        "CERO": 4000,
+        "NEGATIVO": 5000,
+    }.get(caso, 3000)
+
+    negativo = caso in {"CERO", "NEGATIVO"}
+
+    with _sesiones_relaciones(client)() as session:
+
+        def crear_inmueble(
+            referencia,
+            tipo,
+            padre=None,
+            participacion=10000,
+        ):
+            propiedad = (
+                {
+                    "porcentaje_titular": 10000,
+                    "tipo_derecho": "PLENA_PROPIEDAD",
+                    "porcentaje_derecho": 10000,
+                    "fecha_adquisicion": date(2020, 1, 1),
+                    "tipo_adquisicion": "ONEROSA",
+                    "importe_adquisicion": 0,
+                    "gastos_adquisicion": 0,
+                }
+                if padre is None
+                else {}
+            )
+
+            return Inmueble(
+                referencia=referencia,
+                tipo=tipo,
+                codigo_facturacion=referencia,
+                descripcion=referencia,
+                direccion="Dirección de prueba",
+                poblacion="Madrid",
+                provincia="Madrid",
+                inmueble_padre=padre,
+                participacion=participacion,
+                **propiedad,
+            )
+
+        padre = crear_inmueble("PADRE-RE", "T")
+        local = crear_inmueble(
+            "LOCAL-RE",
+            "L",
+            padre,
+            4000,
+        )
+        otro_local = crear_inmueble(
+            "OTRO-LOCAL-RE",
+            "L",
+            padre,
+            6000,
+        )
+
+        contrato = Contrato(
+            inmueble=local,
+            fecha_inicio=date(2026, 10, 1),
+            fecha_vencimiento=date(2031, 9, 30),
+            fecha_inicio_facturacion=date(2026, 10, 1),
+            genera_factura=False,
+            fianza=0,
+            direccion_facturacion="Dirección de prueba",
+            poblacion_facturacion="Madrid",
+            provincia_facturacion="Madrid",
+            concepto_factura="Alquiler",
+        )
+
+        inquilino = Inquilino(
+            nombre="Inquilino de reembolso",
+            nif="12345678Z",
+        )
+
+        contrato.titulares.append(
+            ContratoInquilino(
+                inquilino=inquilino,
+                orden=1,
+            )
+        )
+
+        apunte_directo = ApunteContable(
+            inmueble=local,
+            fecha=date(2026, 11, 5),
+            naturaleza="GASTO",
+            categoria="GAS_AGUA",
+            concepto="Agua del local",
+            tratamiento="REPERCUTIR",
+            importe_negativo=negativo,
+            base=importe_directo,
+            iva_importe=0,
+            retencion_importe=0,
+            total=importe_directo,
+        )
+
+        apunte_comun = ApunteContable(
+            inmueble=padre,
+            fecha=date(2026, 11, 6),
+            naturaleza="GASTO",
+            categoria="GAS_COMUNIDAD",
+            concepto="Tasa de residuos del inmueble",
+            tratamiento="REPERCUTIR",
+            base=10000,
+            iva_importe=0,
+            retencion_importe=0,
+            total=10000,
+        )
+
+        distribucion = DistribucionApunte(
+            apunte=apunte_comun,
+            inmueble=local,
+            participacion=4000,
+            base=4000,
+            iva_importe=0,
+            retencion_importe=0,
+            total=4000,
+        )
+
+        otra_distribucion = DistribucionApunte(
+            apunte=apunte_comun,
+            inmueble=otro_local,
+            participacion=6000,
+            base=6000,
+            iva_importe=0,
+            retencion_importe=0,
+            total=6000,
+        )
+
+        imputacion_directa = ImputacionContrato(
+            apunte=apunte_directo,
+            contrato=contrato,
+            base=importe_directo,
+            iva_importe=0,
+            retencion_importe=0,
+            importe=importe_directo,
+        )
+
+        imputacion_distribuida = ImputacionContrato(
+            distribucion_apunte=distribucion,
+            contrato=contrato,
+            base=4000,
+            iva_importe=0,
+            retencion_importe=0,
+            importe=4000,
+        )
+
+        solicitud = SolicitudReembolso(
+            contrato=contrato,
+            fecha_envio=date(2026, 11, 15),
+        )
+
+        solicitud.lineas.extend([
+            SolicitudReembolsoLinea(
+                apunte=apunte_directo,
+                concepto="Agua incluida en la solicitud",
+                importe=importe_directo,
+            ),
+            SolicitudReembolsoLinea(
+                distribucion_apunte=distribucion,
+                concepto="Tasa incluida en la solicitud",
+                importe=4000,
+            ),
+        ])
+
+        # El pago al proveedor es independiente del reembolso.
+        pago_proveedor = MovimientoPrevisto(
+            inmueble=padre,
+            apunte=apunte_comun,
+            naturaleza="GASTO",
+            concepto="PAGO PROVEEDOR INDEPENDIENTE",
+            importe_esperado=10000,
+        )
+
+        session.add_all([
+            solicitud,
+            imputacion_directa,
+            imputacion_distribuida,
+            otra_distribucion,
+            pago_proveedor,
+        ])
+
+        previsto = None
+        asociaciones = []
+
+        if solicitud.total != 0:
+            estado = (
+                "CONCILIADO"
+                if caso == "MANUAL"
+                else "PENDIENTE"
+                if caso == "NEGATIVO"
+                else caso
+            )
+
+            previsto = MovimientoPrevisto(
+                inmueble=local,
+                contrato=contrato,
+                solicitud_reembolso=solicitud,
+                naturaleza=(
+                    "INGRESO"
+                    if solicitud.total > 0
+                    else "GASTO"
+                ),
+                concepto="PREVISTO DEL REEMBOLSO",
+                importe_esperado=abs(solicitud.total),
+                estado=estado,
+                metodo_conciliacion=(
+                    "MANUAL"
+                    if caso == "MANUAL"
+                    else None
+                ),
+                notas=(
+                    "Reembolso cobrado fuera del banco"
+                    if caso == "MANUAL"
+                    else None
+                ),
+            )
+
+            session.add(previsto)
+
+            importes = {
+                "CONCILIADO": [2500, 4500],
+                "PARCIAL": [2500],
+            }.get(caso, [])
+
+            for numero, importe in enumerate(
+                importes,
+                start=1,
+            ):
+                bancario = MovimientoBancario(
+                    fecha=date(2026, 11, 20),
+                    naturaleza="INGRESO",
+                    importe=importe,
+                    tipo_original="TRANSFERENCIA",
+                    descripcion_original=(
+                        f"BANCARIO REEMBOLSO {numero}"
+                    ),
+                    huella_importacion=(
+                        f"bancario-reembolso-{numero}"
+                    ),
+                    estado="CONCILIADO",
+                )
+
+                asociacion = Conciliacion(
+                    movimiento_previsto=previsto,
+                    movimiento_bancario=bancario,
+                    importe_asociado=importe,
+                )
+
+                asociaciones.append(asociacion)
+                session.add(asociacion)
+
+        session.flush()
+
+        ids = {
+            "solicitud": solicitud.id,
+            "contrato": contrato.id,
+            "apunte_directo": apunte_directo.id,
+            "apunte_comun": apunte_comun.id,
+            "distribucion": distribucion.id,
+            "imputaciones": [
+                imputacion_directa.id,
+                imputacion_distribuida.id,
+            ],
+            "lineas": [
+                linea.id
+                for linea in solicitud.lineas
+            ],
+            "previsto": (
+                previsto.id
+                if previsto is not None
+                else None
+            ),
+            "pago_proveedor": pago_proveedor.id,
+            "asociaciones": [
+                asociacion.id
+                for asociacion in asociaciones
+            ],
+            "bancarios": [
+                asociacion.movimiento_bancario.id
+                for asociacion in asociaciones
+            ],
+        }
+
+        session.commit()
+
+    return client, ids
+
+
+
+
+
 def test_relaciones_desde_bancario_muestra_todos_sus_previstos(
     escenario,
 ):
@@ -329,7 +719,7 @@ def test_relaciones_desde_apunte_muestra_su_previsto_y_bancarios(
 
 @pytest.mark.parametrize(
     "tipo",
-    ["apunte", "previsto", "bancario"],
+    ["apunte", "previsto", "bancario", "reembolso"],
 )
 def test_relaciones_inexistentes_devuelven_404(
     escenario,
@@ -867,4 +1257,969 @@ def test_eliminar_factura_pendiente_elimina_sus_relaciones(
         assert session.get(Factura, factura_id) is None
         assert session.get(ApunteContable, apunte_id) is None
         assert session.get(MovimientoPrevisto, previsto_id) is None
+
+
+def test_relaciones_reembolso_muestra_gastos_y_conciliaciones(
+    escenario_reembolso,
+):
+    client, ids = escenario_reembolso
+
+    # El usuario consulta las relaciones de la solicitud.
+    response = client.get(
+        f"/conciliacion/relaciones/reembolso/"
+        f"{ids['solicitud']}"
+    )
+
+    assert response.status_code == 200
+    html = response.text
+
+    assert "Solicitud de reembolso de origen" in html
+    assert "LOCAL-RE" in html
+    assert "Inquilino de reembolso" in html
+    assert "01/10/2026" in html
+    assert "15/11/2026" in html
+    assert "70,00" in html
+
+    # Puede identificar los gastos incluidos y sus importes.
+    assert "Agua incluida en la solicitud" in html
+    assert "Tasa incluida en la solicitud" in html
+    assert "30,00" in html
+    assert "40,00" in html
+
+    for clave in ("apunte_directo", "apunte_comun"):
+        assert (
+            f'href="/conciliacion/relaciones/apunte/{ids[clave]}"'
+            in html
+        )
+
+    # Puede consultar el previsto y los dos cobros bancarios.
+    assert "PREVISTO DEL REEMBOLSO" in html
+    assert "CONCILIADO" in html
+    assert "BANCARIO REEMBOLSO 1" in html
+    assert "BANCARIO REEMBOLSO 2" in html
+
+    for bancario_id in ids["bancarios"]:
+        assert (
+            f'href="/conciliacion/relaciones/bancario/'
+            f'{bancario_id}"'
+            in html
+        )
+
+    # No se confunde el reembolso con el pago al proveedor.
+    assert "PAGO PROVEEDOR INDEPENDIENTE" not in html
+    assert "PREVISTO RELACIONES A" not in html
+
+
+@pytest.mark.parametrize(
+    "tipo",
+    ["previsto", "bancario"],
+)
+def test_relaciones_permite_acceder_a_solicitud_reembolso(
+    escenario_reembolso,
+    tipo,
+):
+    client, ids = escenario_reembolso
+
+    identificador = (
+        ids["previsto"]
+        if tipo == "previsto"
+        else ids["bancarios"][0]
+    )
+
+    # El usuario parte de un previsto o de un movimiento bancario.
+    response = client.get(
+        f"/conciliacion/relaciones/{tipo}/{identificador}"
+    )
+
+    assert response.status_code == 200
+
+    enlace = (
+        f"/conciliacion/relaciones/reembolso/"
+        f"{ids['solicitud']}"
+    )
+
+    assert f'href="{enlace}"' in response.text
+
+    # Sigue el enlace hasta el detalle de la solicitud.
+    response = client.get(enlace)
+
+    assert response.status_code == 200
+    assert "Agua incluida en la solicitud" in response.text
+    assert "Tasa incluida en la solicitud" in response.text
+
+
+@pytest.mark.parametrize(
+    "escenario_reembolso",
+    [
+        "PENDIENTE",
+        "CANCELADO",
+        "PARCIAL",
+        "CONCILIADO",
+        "MANUAL",
+        "CERO",
+        "NEGATIVO",
+    ],
+    indirect=True,
+)
+def test_relaciones_reembolso_acciones_segun_estado(
+    escenario_reembolso,
+    request,
+):
+    client, ids = escenario_reembolso
+
+    caso = request.node.callspec.params["escenario_reembolso"]
+
+    response = client.get(
+        f"/conciliacion/relaciones/reembolso/"
+        f"{ids['solicitud']}"
+    )
+
+    assert response.status_code == 200
+    html = response.text
+
+    acciones = {
+        "Conciliar manualmente": caso in {
+            "PENDIENTE", "NEGATIVO"
+        },
+        "Anular previsto": caso in {
+            "PENDIENTE", "NEGATIVO"
+        },
+        "Restaurar previsto": caso == "CANCELADO",
+        "Deshacer conciliación manual": caso == "MANUAL",
+        "Eliminar solicitud": caso in {
+            "PENDIENTE", "CANCELADO", "CERO", "NEGATIVO"
+        },
+    }
+
+    for accion, disponible in acciones.items():
+        assert (accion in html) == disponible
+
+    eliminar = (
+        f"/reembolsos/{ids['solicitud']}/eliminar"
+    )
+
+    assert (
+        f'action="{eliminar}"' in html
+    ) == acciones["Eliminar solicitud"]
+
+    # Las conciliaciones bancarias pueden deshacerse individualmente.
+    for asociacion_id in ids["asociaciones"]:
+        accion = (
+            f"/conciliacion/previstos/{ids['previsto']}"
+            f"/asociaciones/{asociacion_id}/deshacer"
+        )
+
+        assert f'action="{accion}"' in html
+
+    if caso == "MANUAL":
+        assert "Reembolso cobrado fuera del banco" in html
+        assert "BANCARIO REEMBOLSO" not in html
+
+    if caso == "CERO":
+        assert "Sin movimiento previsto" in html
+        assert "0,00" in html
+        assert "-40,00" in html
+        assert "PREVISTO DEL REEMBOLSO" not in html
+
+    if caso == "NEGATIVO":
+        assert "-50,00" in html
+        assert "-10,00" in html
+
+
+def test_relaciones_reembolso_deshace_una_asociacion(
+    escenario_reembolso,
+):
+    client, ids = escenario_reembolso
+
+    url = (
+        f"/conciliacion/relaciones/reembolso/"
+        f"{ids['solicitud']}"
+    )
+
+    eliminada, conservada = ids["asociaciones"]
+
+    accion = (
+        f"/conciliacion/previstos/{ids['previsto']}"
+        f"/asociaciones/{eliminada}/deshacer"
+    )
+
+    # El usuario consulta la solicitud conciliada.
+    response = client.get(url)
+
+    assert response.status_code == 200
+    assert f'action="{accion}"' in response.text
+
+    # Deshace solamente una de las dos asociaciones.
+    response = client.post(
+        accion,
+        data={
+            "relaciones_tipo": "reembolso",
+            "relaciones_id": ids["solicitud"],
+        },
+    )
+
+    assert response.status_code == 302
+    assert response.location.endswith(url)
+
+    # Al regresar, la solicitud está parcialmente conciliada.
+    response = client.get(url)
+
+    assert response.status_code == 200
+    assert "PARCIAL" in response.text
+    assert "BANCARIO REEMBOLSO 1" not in response.text
+    assert "BANCARIO REEMBOLSO 2" in response.text
+    assert "Eliminar solicitud" not in response.text
+
+    # Los gastos e imputaciones originales permanecen intactos.
+    with _sesiones_relaciones(client)() as session:
+        assert session.get(Conciliacion, eliminada) is None
+        assert session.get(Conciliacion, conservada) is not None
+
+        solicitud = session.get(
+            SolicitudReembolso,
+            ids["solicitud"],
+        )
+
+        assert solicitud.total == 7000
+        assert solicitud.movimiento_previsto.estado == "PARCIAL"
+
+        for imputacion_id in ids["imputaciones"]:
+            assert session.get(
+                ImputacionContrato,
+                imputacion_id,
+            ) is not None
+
+        for linea_id in ids["lineas"]:
+            assert session.get(
+                SolicitudReembolsoLinea,
+                linea_id,
+            ) is not None
+
+
+@pytest.mark.parametrize(
+    "escenario_reembolso",
+    ["PENDIENTE"],
+    indirect=True,
+)
+def test_relaciones_reembolso_acciones_conservan_origen(
+    escenario_reembolso,
+):
+    client, ids = escenario_reembolso
+
+    url = (
+        f"/conciliacion/relaciones/reembolso/"
+        f"{ids['solicitud']}"
+    )
+
+    previsto = (
+        f"/conciliacion/previstos/{ids['previsto']}"
+    )
+
+    contexto = {
+        "relaciones_tipo": "reembolso",
+        "relaciones_id": ids["solicitud"],
+    }
+
+    # El usuario consulta una solicitud pendiente.
+    response = client.get(url)
+
+    assert response.status_code == 200
+    assert "Anular previsto" in response.text
+
+    # Anula su movimiento previsto.
+    response = client.post(
+        f"{previsto}/cancelar",
+        data=contexto,
+    )
+
+    assert response.status_code == 302
+    assert response.location.endswith(url)
+
+    response = client.get(url)
+
+    assert "CANCELADO" in response.text
+    assert "Restaurar previsto" in response.text
+
+    # Restaura el movimiento previsto.
+    response = client.post(
+        f"{previsto}/restaurar",
+        data=contexto,
+    )
+
+    assert response.status_code == 302
+    assert response.location.endswith(url)
+
+    response = client.get(url)
+
+    assert "PENDIENTE" in response.text
+
+    # Abre el formulario de conciliación manual.
+    response = client.get(
+        f"{previsto}/conciliar-manualmente",
+        query_string={
+            **contexto,
+            "origen": "relaciones",
+        },
+    )
+
+    assert response.status_code == 200
+    assert f'href="{url}"' in response.text
+
+    # Confirma el cobro manual.
+    response = client.post(
+        f"{previsto}/conciliar-manualmente",
+        data={
+            **contexto,
+            "origen": "relaciones",
+            "notas": "Cobro comprobado manualmente",
+        },
+    )
+
+    assert response.status_code == 302
+    assert response.location.endswith(url)
+
+    response = client.get(url)
+
+    assert "CONCILIADO" in response.text
+    assert "Cobro comprobado manualmente" in response.text
+    assert "Deshacer conciliación manual" in response.text
+
+    # Deshace la conciliación manual.
+    response = client.post(
+        f"{previsto}/deshacer-conciliacion-manual",
+        data=contexto,
+    )
+
+    assert response.status_code == 302
+    assert response.location.endswith(url)
+
+    response = client.get(url)
+
+    assert "PENDIENTE" in response.text
+
+    with _sesiones_relaciones(client)() as session:
+        solicitud = session.get(
+            SolicitudReembolso,
+            ids["solicitud"],
+        )
+
+        assert solicitud.total == 7000
+        assert len(solicitud.lineas) == 2
+
+        movimiento = solicitud.movimiento_previsto
+
+        assert movimiento.estado == "PENDIENTE"
+        assert movimiento.metodo_conciliacion is None
+        assert movimiento.notas is None
+
+
+@pytest.mark.parametrize(
+    "escenario_reembolso",
+    ["PENDIENTE", "CANCELADO", "CERO"],
+    indirect=True,
+)
+def test_relaciones_reembolso_elimina_solicitud_reversible(
+    escenario_reembolso,
+):
+    client, ids = escenario_reembolso
+
+    url = (
+        f"/conciliacion/relaciones/reembolso/"
+        f"{ids['solicitud']}"
+    )
+
+    accion = (
+        f"/reembolsos/{ids['solicitud']}/eliminar"
+    )
+
+    # El usuario comprueba que la solicitud puede eliminarse.
+    response = client.get(url)
+
+    assert response.status_code == 200
+    assert f'action="{accion}"' in response.text
+
+    # Confirma la eliminación.
+    response = client.post(accion)
+
+    assert response.status_code == 302
+    assert response.location.endswith("/reembolsos/")
+
+    # La solicitud deja de existir.
+    response = client.get(url)
+
+    assert response.status_code == 404
+
+    # Se eliminan sus efectos, pero no los gastos originales.
+    with _sesiones_relaciones(client)() as session:
+        assert session.get(
+            SolicitudReembolso,
+            ids["solicitud"],
+        ) is None
+
+        for linea_id in ids["lineas"]:
+            assert session.get(
+                SolicitudReembolsoLinea,
+                linea_id,
+            ) is None
+
+        for imputacion_id in ids["imputaciones"]:
+            assert session.get(
+                ImputacionContrato,
+                imputacion_id,
+            ) is None
+
+        if ids["previsto"] is not None:
+            assert session.get(
+                MovimientoPrevisto,
+                ids["previsto"],
+            ) is None
+
+        for clave in ("apunte_directo", "apunte_comun"):
+            assert session.get(
+                ApunteContable,
+                ids[clave],
+            ) is not None
+
+        assert session.get(
+            DistribucionApunte,
+            ids["distribucion"],
+        ) is not None
+
+        assert session.get(
+            MovimientoPrevisto,
+            ids["pago_proveedor"],
+        ) is not None
+
+
+@pytest.mark.parametrize(
+    "escenario_reembolso",
+    [
+        "CONCILIADO",
+        "NEGATIVO",
+    ],
+    indirect=True,
+)
+def test_relaciones_reparto_gasto_directo(
+    escenario_reembolso,
+):
+    client, ids = escenario_reembolso
+
+    apunte_id = ids["apunte_directo"]
+
+    with _sesiones_relaciones(client)() as session:
+        apunte = session.get(
+            ApunteContable,
+            apunte_id,
+        )
+
+        negativo = apunte.importe_negativo
+
+    # El usuario consulta las relaciones del gasto original.
+    response = client.get(
+        f"/conciliacion/relaciones/apunte/{apunte_id}"
+    )
+
+    assert response.status_code == 200
+    html = response.text
+
+    assert "Reparto del gasto" in html
+    assert "Cálculo actual" in html
+    assert "Imputado" in html
+
+    # No existe distribución espacial porque el gasto
+    # corresponde directamente al local.
+    assert "Distribución por inmueble" not in html
+
+    fila = _fila_reparto(
+        html,
+        "contrato-id",
+        ids["contrato"],
+    )
+
+    celdas = _celdas_reparto(fila)
+
+    importe = "-50,00" if negativo else "30,00"
+
+    assert celdas[1:3] == [importe, importe]
+
+    estado = "PENDIENTE" if negativo else "CONCILIADO"
+
+    assert estado in fila
+
+    # El usuario puede seguir el enlace hasta la solicitud.
+    enlace = (
+        f"/conciliacion/relaciones/reembolso/"
+        f"{ids['solicitud']}"
+    )
+
+    assert f'href="{enlace}"' in fila
+
+    response = client.get(enlace)
+
+    assert response.status_code == 200
+    assert "Agua incluida en la solicitud" in response.text
+
+
+@pytest.mark.parametrize(
+    "escenario_reembolso",
+    ["CANCELADO"],
+    indirect=True,
+)
+@pytest.mark.parametrize(
+    "anterior_gestionado",
+    [False, True],
+)
+def test_relaciones_reparto_subdividido_conflictivo(
+    escenario_reembolso,
+    anterior_gestionado,
+):
+    client, ids = escenario_reembolso
+
+    with _sesiones_relaciones(client)() as session:
+        apunte = session.get(
+            ApunteContable,
+            ids["apunte_comun"],
+        )
+
+        distribucion = session.get(
+            DistribucionApunte,
+            ids["distribucion"],
+        )
+
+        contrato_actual = session.get(
+            Contrato,
+            ids["contrato"],
+        )
+
+        # Se registra el contrato que terminó en septiembre.
+        anterior = _crear_contrato_reparto(
+            session,
+            contrato_actual.inmueble,
+            date(2026, 1, 1),
+            date(2026, 9, 30),
+        )
+
+        otra_distribucion = next(
+            item
+            for item in apunte.distribuciones
+            if item.id != distribucion.id
+        )
+
+        # El otro local ha estado alquilado todo el año.
+        otro_contrato = _crear_contrato_reparto(
+            session,
+            otra_distribucion.inmueble,
+            date(2025, 1, 1),
+        )
+
+        # Se reproduce la modificación histórica del período
+        # después de haber imputado el gasto completo.
+        apunte.periodo_desde = date(2026, 1, 1)
+        apunte.periodo_hasta = date(2026, 12, 31)
+        apunte.dia_hasta_incluido = True
+
+        solicitud_anterior = None
+
+        if anterior_gestionado:
+            # El usuario llegó a solicitar también la parte
+            # correspondiente al contrato finalizado.
+            imputacion = ImputacionContrato(
+                distribucion_apunte=distribucion,
+                contrato=anterior,
+                importe=2992,
+                base=2992,
+                iva_importe=0,
+                retencion_importe=0,
+            )
+
+            solicitud_anterior = SolicitudReembolso(
+                contrato=anterior,
+                fecha_envio=date(2026, 12, 31),
+            )
+
+            solicitud_anterior.lineas.append(
+                SolicitudReembolsoLinea(
+                    distribucion_apunte=distribucion,
+                    concepto="Tasa del contrato anterior",
+                    importe=2992,
+                )
+            )
+
+            previsto = MovimientoPrevisto(
+                inmueble=anterior.inmueble,
+                contrato=anterior,
+                solicitud_reembolso=solicitud_anterior,
+                naturaleza="INGRESO",
+                concepto="Reembolso del contrato anterior",
+                importe_esperado=2992,
+                estado="PENDIENTE",
+            )
+
+            session.add_all([
+                imputacion,
+                solicitud_anterior,
+                previsto,
+            ])
+
+        session.flush()
+
+        anterior_id = anterior.id
+        otro_contrato_id = otro_contrato.id
+        local_id = distribucion.inmueble_id
+        otro_local_id = otra_distribucion.inmueble_id
+
+        solicitud_anterior_id = (
+            solicitud_anterior.id
+            if solicitud_anterior is not None
+            else None
+        )
+
+        session.commit()
+
+    # El usuario consulta el apunte común desde Relaciones.
+    response = client.get(
+        f"/conciliacion/relaciones/apunte/"
+        f"{ids['apunte_comun']}"
+    )
+
+    assert response.status_code == 200
+    html = response.text
+
+    assert "Reparto del gasto" in html
+    assert "Distribución por inmueble" in html
+    assert "01/01/2026" in html
+    assert "31/12/2026" in html
+
+    # La distribución espacial conserva sus importes originales.
+    fila_local = _fila_reparto(
+        html,
+        "inmueble-id",
+        local_id,
+    )
+
+    celdas = _celdas_reparto(fila_local)
+
+    assert celdas[0:3] == [
+        "LOCAL-RE",
+        "40,00 %",
+        "40,00",
+    ]
+
+    assert celdas[3:7] == [
+        "69,92" if anterior_gestionado else "40,00",
+        "0,00",
+        "0,00" if anterior_gestionado else "29,92",
+        "29,92",
+    ]
+
+    # El otro local no queda afectado por el conflicto.
+    fila_otro_local = _fila_reparto(
+        html,
+        "inmueble-id",
+        otro_local_id,
+    )
+
+    assert _celdas_reparto(fila_otro_local) == [
+        "OTRO-LOCAL-RE",
+        "60,00 %",
+        "60,00",
+        "0,00",
+        "60,00",
+        "0,00",
+        "0,00",
+    ]
+
+    # El cálculo actual y el reparto histórico son diferentes.
+    fila_actual = _fila_reparto(
+        html,
+        "contrato-id",
+        ids["contrato"],
+    )
+
+    assert _celdas_reparto(fila_actual)[1:3] == [
+        "10,08",
+        "40,00",
+    ]
+
+    assert "CANCELADO" in fila_actual
+
+    assert (
+        f'href="/conciliacion/relaciones/reembolso/'
+        f'{ids["solicitud"]}"'
+        in fila_actual
+    )
+
+    fila_anterior = _fila_reparto(
+        html,
+        "contrato-id",
+        anterior_id,
+    )
+
+    assert _celdas_reparto(fila_anterior)[1:3] == [
+        "29,92",
+        "29,92" if anterior_gestionado else "—",
+    ]
+
+    if anterior_gestionado:
+        assert "PENDIENTE" in fila_anterior
+
+        assert (
+            f'href="/conciliacion/relaciones/reembolso/'
+            f'{solicitud_anterior_id}"'
+            in fila_anterior
+        )
+    else:
+        assert "Bloqueado" in fila_anterior
+
+        assert (
+            "/conciliacion/relaciones/reembolso/"
+            not in fila_anterior
+        )
+
+    fila_otro_contrato = _fila_reparto(
+        html,
+        "contrato-id",
+        otro_contrato_id,
+    )
+
+    assert _celdas_reparto(fila_otro_contrato)[1:3] == [
+        "60,00",
+        "—",
+    ]
+
+    assert "Pendiente de repercutir" in fila_otro_contrato
+
+    # Consultar las relaciones no altera las imputaciones.
+    with _sesiones_relaciones(client)() as session:
+        imputaciones = session.scalars(
+            select(ImputacionContrato).where(
+                ImputacionContrato.distribucion_apunte_id
+                == ids["distribucion"]
+            )
+        ).all()
+
+        assert sorted(
+            imputacion.importe
+            for imputacion in imputaciones
+        ) == (
+            [2992, 4000]
+            if anterior_gestionado
+            else [4000]
+        )
+
+
+def test_relaciones_reparto_asumido_y_sin_contrato(
+    escenario_reembolso,
+):
+    client, ids = escenario_reembolso
+
+    with _sesiones_relaciones(client)() as session:
+        actual = session.get(
+            Contrato,
+            ids["contrato"],
+        )
+
+        # El local permaneció vacío durante diez días.
+        anterior = _crear_contrato_reparto(
+            session,
+            actual.inmueble,
+            date(2026, 9, 21),
+            date(2026, 9, 30),
+        )
+
+        apunte = ApunteContable(
+            inmueble=actual.inmueble,
+            fecha=date(2026, 10, 10),
+            naturaleza="GASTO",
+            categoria="GAS_AGUA",
+            concepto="Agua con período sin inquilino",
+            tratamiento="REPERCUTIR",
+            periodo_desde=date(2026, 9, 11),
+            periodo_hasta=date(2026, 10, 10),
+            dia_hasta_incluido=True,
+            base=12000,
+            iva_importe=0,
+            retencion_importe=0,
+            total=12000,
+        )
+
+        # El usuario decidió asumir la parte del contrato anterior.
+        asumida = ImputacionContrato(
+            apunte=apunte,
+            contrato=anterior,
+            base=4000,
+            iva_importe=0,
+            retencion_importe=0,
+            importe=4000,
+            asumido_por_propietario=True,
+        )
+
+        session.add_all([apunte, asumida])
+        session.flush()
+
+        apunte_id = apunte.id
+        anterior_id = anterior.id
+        inmueble_id = actual.inmueble_id
+
+        session.commit()
+
+    # Consulta las relaciones para comprobar el destino del gasto.
+    response = client.get(
+        f"/conciliacion/relaciones/apunte/{apunte_id}"
+    )
+
+    assert response.status_code == 200
+    html = response.text
+
+    fila_anterior = _fila_reparto(
+        html,
+        "contrato-id",
+        anterior_id,
+    )
+
+    assert _celdas_reparto(fila_anterior)[1:3] == [
+        "40,00",
+        "40,00",
+    ]
+
+    assert "Asumido por el propietario" in fila_anterior
+
+    assert (
+        "/conciliacion/relaciones/reembolso/"
+        not in fila_anterior
+    )
+
+    fila_actual = _fila_reparto(
+        html,
+        "contrato-id",
+        ids["contrato"],
+    )
+
+    assert _celdas_reparto(fila_actual)[1:3] == [
+        "40,00",
+        "—",
+    ]
+
+    assert "Pendiente de repercutir" in fila_actual
+
+    # Los días sin contrato se muestran separadamente.
+    fila_resto = _fila_reparto(
+        html,
+        "resto-inmueble-id",
+        inmueble_id,
+    )
+
+    assert "Sin asignar a contratos" in fila_resto
+    assert "40,00" in fila_resto
+
+    # No se han creado imputaciones para el contrato actual.
+    with _sesiones_relaciones(client)() as session:
+        imputaciones = session.scalars(
+            select(ImputacionContrato).where(
+                ImputacionContrato.apunte_id == apunte_id
+            )
+        ).all()
+
+        assert len(imputaciones) == 1
+        assert imputaciones[0].asumido_por_propietario
+        assert imputaciones[0].importe == 4000
+
+
+def test_relaciones_reparto_conserva_imputacion_historica(
+    escenario_reembolso,
+):
+    client, ids = escenario_reembolso
+
+    with _sesiones_relaciones(client)() as session:
+        apunte = session.get(
+            ApunteContable,
+            ids["apunte_directo"],
+        )
+
+        actual = session.get(
+            Contrato,
+            ids["contrato"],
+        )
+
+        anterior = _crear_contrato_reparto(
+            session,
+            actual.inmueble,
+            date(2026, 1, 1),
+            date(2026, 9, 30),
+        )
+
+        # Una corrección externa de la fecha hace que
+        # el cálculo actual corresponda a otro contrato.
+        apunte.fecha = date(2026, 9, 15)
+
+        session.commit()
+
+        anterior_id = anterior.id
+
+    # El usuario investiga las imputaciones del apunte.
+    response = client.get(
+        f"/conciliacion/relaciones/apunte/"
+        f"{ids['apunte_directo']}"
+    )
+
+    assert response.status_code == 200
+    html = response.text
+
+    # El contrato ya imputado sigue apareciendo aunque
+    # no corresponda al reparto calculado actualmente.
+    fila_actual = _fila_reparto(
+        html,
+        "contrato-id",
+        ids["contrato"],
+    )
+
+    assert _celdas_reparto(fila_actual)[1:3] == [
+        "—",
+        "30,00",
+    ]
+
+    assert "CONCILIADO" in fila_actual
+
+    assert (
+        f'href="/conciliacion/relaciones/reembolso/'
+        f'{ids["solicitud"]}"'
+        in fila_actual
+    )
+
+    # La nueva imputación calculada no puede repercutirse
+    # porque el importe original ya está gestionado.
+    fila_anterior = _fila_reparto(
+        html,
+        "contrato-id",
+        anterior_id,
+    )
+
+    assert _celdas_reparto(fila_anterior)[1:3] == [
+        "30,00",
+        "—",
+    ]
+
+    assert "Bloqueado" in fila_anterior
+
+
+def test_relaciones_reparto_no_aplica_a_contabilizar(
+    escenario,
+):
+    client, _ = escenario
+
+    apunte_id = _buscar_id_relaciones(
+        client,
+        ApunteContable,
+        "concepto",
+        "Origen gasto pendiente",
+    )
+
+    response = client.get(
+        f"/conciliacion/relaciones/apunte/{apunte_id}"
+    )
+
+    assert response.status_code == 200
+    assert "Reparto del gasto" not in response.text
+    assert "Distribución por inmueble" not in response.text
+
 
