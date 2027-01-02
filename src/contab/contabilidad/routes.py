@@ -63,6 +63,7 @@ CAMPOS_VALIDACION = (
     "periodo_hasta",
     "dia_hasta_incluido",
     "tratamiento",
+    "criterio_reparto",
     "base",
     "iva_importe",
     "retencion_importe",
@@ -572,6 +573,7 @@ def _datos_apunte_persistido(
             else "0"
         ),
         "tratamiento": apunte.tratamiento,
+        "criterio_reparto": apunte.criterio_reparto or "",
         "base": _importe_para_formulario(
             -apunte.base
             if apunte.importe_negativo
@@ -1028,6 +1030,24 @@ def _datos_apunte_formulario(
     importe_negativo = base < 0
     base = abs(base)
 
+    tratamiento = datos.get(
+        "tratamiento",
+        "CONTABILIZAR",
+    )
+
+    criterio_reparto = (
+        datos.get("criterio_reparto", "").strip()
+        or None
+    )
+
+    if (
+        tratamiento == "REPERCUTIR"
+        and criterio_reparto is None
+    ):
+        raise ValueError(
+            "Debe seleccionar un criterio de reparto."
+        )
+
     valores = {
         "categorias": categorias,
         "fecha": fecha,
@@ -1047,7 +1067,8 @@ def _datos_apunte_formulario(
         "periodo_desde": periodo_desde,
         "periodo_hasta": periodo_hasta,
         "dia_hasta_incluido": dia_hasta_incluido,
-        "tratamiento": datos.get("tratamiento", "CONTABILIZAR",),
+        "tratamiento": tratamiento,
+        "criterio_reparto": criterio_reparto,
         "nombre_documento": datos.get("nombre_documento", "",),
     }
 

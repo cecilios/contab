@@ -139,6 +139,7 @@ def _calculo_linea_reembolso(
             periodo_desde=apunte.periodo_desde,
             periodo_hasta=apunte.periodo_hasta,
             dia_hasta_incluido=apunte.dia_hasta_incluido,
+            criterio_reparto=apunte.criterio_reparto,
         )
     )
 

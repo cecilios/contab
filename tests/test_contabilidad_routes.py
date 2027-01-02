@@ -175,6 +175,45 @@ def _tratamiento_bloqueado(response, tratamiento: str) -> bool:
     ) is not None
 
 
+def _estado_criterio_reparto(response) -> tuple[str, bool]:
+    """Obtiene el criterio seleccionado y si el grupo está deshabilitado."""
+
+    grupo = re.search(
+        r'<fieldset\b[^>]*\bid="grupo_criterio_reparto"[^>]*>',
+        response.text,
+        re.DOTALL,
+    )
+
+    assert grupo is not None
+
+    bloqueado = re.search(
+        r"\sdisabled(?=\s|=|>)",
+        grupo.group(0),
+    ) is not None
+
+    seleccionados = []
+
+    for criterio in ("PERIODO", "FECHA"):
+        opcion = re.search(
+            r'<input\b[^>]*\bname="criterio_reparto"'
+            rf'[^>]*\bvalue="{criterio}"[^>]*>',
+            response.text,
+            re.DOTALL,
+        )
+
+        assert opcion is not None
+
+        if re.search(
+            r"\schecked(?=\s|=|>)",
+            opcion.group(0),
+        ):
+            seleccionados.append(criterio)
+
+    assert len(seleccionados) == 1
+
+    return seleccionados[0], bloqueado
+
+
 def _valor_campo_oculto(response, nombre: str) -> str:
     """Obtiene el valor de un campo oculto del formulario."""
 
@@ -284,6 +323,74 @@ def _crear_inmueble_prueba(**datos) -> Inmueble:
         }
 
     return Inmueble(**{**propiedad, **datos})
+
+
+@pytest.fixture
+def escenario_criterio_reparto(tmp_path, monkeypatch):
+    """Prepara un formulario de apuntes para probar el criterio."""
+
+    ruta = tmp_path / "contab.ini"
+
+    ruta.write_text(
+        """
+[categorias_contables]
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
+
+[subcategorias_contables]
+""".strip(),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setenv(
+        "CONTAB_CONFIG",
+        str(ruta),
+    )
+
+    app = crear_app_test()
+
+    session_factory = app.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        inmueble = _crear_inmueble_prueba(
+            referencia="LOCAL-1",
+            tipo="L",
+            codigo_facturacion="A1",
+            descripcion="Local comercial",
+            direccion="Dirección",
+            poblacion="Pontevedra",
+            provincia="Pontevedra",
+        )
+
+        session.add(inmueble)
+        session.commit()
+
+        inmueble_id = inmueble.id
+
+    client = app.test_client()
+    client.post("/", data={"database": "test"})
+
+    datos = {
+        "inmueble_id": str(inmueble_id),
+        "fecha": "15/03/2026",
+        "clasificacion": "GAS_COMUNIDAD",
+        "concepto": "Cuota de comunidad",
+        "periodo_desde": "01/03/2026",
+        "periodo_hasta": "31/03/2026",
+        "dia_hasta_incluido": "1",
+        "tratamiento": "REPERCUTIR",
+        "base": "100,00",
+        "iva_importe": "0,00",
+        "retencion_importe": "0,00",
+        "nombre_documento": "",
+        "tercero_nombre": "",
+        "tercero_nif": "",
+        "referencia_documento": "",
+        "accion": "validar",
+    }
+
+    return client, session_factory, datos
 
 
 
@@ -1167,6 +1274,7 @@ def test_crear_apunte_repercutir_crea_movimiento_previsto(
         "periodo_desde": "",
         "periodo_hasta": "",
         "tratamiento": "REPERCUTIR",
+        "criterio_reparto": "FECHA",
         "base": "100,00",
         "iva_importe": "0,00",
         "retencion_importe": "0,00",
@@ -4619,6 +4727,7 @@ ING_OTROS = INGRESO | 01 | Otros ingresos
         "periodo_desde": "",
         "periodo_hasta": "",
         "tratamiento": "REPERCUTIR",
+        "criterio_reparto": "FECHA",
         "base": base_nueva,
         "iva_importe": "0,00",
         "retencion_importe": "0,00",
@@ -5650,5 +5759,186 @@ def test_interpretar_periodo_anual_invalido(desde, hasta):
 
     with pytest.raises(ValueError):
         _periodo(desde, hasta)
+
+
+def test_formulario_nuevo_criterio_reparto(
+    escenario_criterio_reparto,
+) -> None:
+    client, _, _ = escenario_criterio_reparto
+
+    response = client.get("/contabilidad/nuevo")
+
+    assert response.status_code == 200
+
+    assert "Criterio de reparto" in response.text
+
+    assert (
+        "Prorratear entre los contratos del período"
+        in response.text
+    )
+
+    assert (
+        "Atribuir al contrato vigente en la fecha del apunte"
+        in response.text
+    )
+
+    assert _estado_criterio_reparto(response) == (
+        "PERIODO",
+        True,
+    )
+
+
+@pytest.mark.parametrize(
+    "tratamiento,criterio,con_periodo,error",
+    [
+        ("REPERCUTIR", "PERIODO", True, None),
+        ("REPERCUTIR", "FECHA", True, None),
+        ("REPERCUTIR", "FECHA", False, None),
+        ("REPERCUTIR", "PERIODO", False, "período"),
+        ("REPERCUTIR", None, True, "criterio"),
+        ("REPERCUTIR", "INEXISTENTE", True, "criterio"),
+        ("FACTURAR", "FECHA", True, "criterio"),
+    ],
+)
+def test_nuevo_apunte_criterio_reparto(
+    escenario_criterio_reparto,
+    tratamiento,
+    criterio,
+    con_periodo,
+    error,
+) -> None:
+    client, session_factory, datos = escenario_criterio_reparto
+
+    datos["tratamiento"] = tratamiento
+
+    if criterio is not None:
+        datos["criterio_reparto"] = criterio
+
+    if not con_periodo:
+        datos["periodo_desde"] = ""
+        datos["periodo_hasta"] = ""
+        datos["dia_hasta_incluido"] = ""
+
+    # El usuario valida el formulario.
+    response = client.post(
+        "/contabilidad/nuevo",
+        data=datos,
+    )
+
+    if error is not None:
+        assert response.status_code == 400
+        assert error in response.text
+        assert 'name="firma_validacion"' not in response.text
+
+        with session_factory() as session:
+            assert session.scalar(
+                select(ApunteContable)
+            ) is None
+
+        return
+
+    assert response.status_code == 200
+
+    # El formulario conserva el criterio seleccionado.
+    assert _estado_criterio_reparto(response) == (
+        criterio,
+        False,
+    )
+
+    datos["nombre_documento"] = _valor_input(
+        response,
+        "nombre_documento",
+    )
+
+    datos["firma_validacion"] = _valor_input(
+        response,
+        "firma_validacion",
+    )
+
+    # El usuario guarda el apunte validado.
+    datos["accion"] = "guardar"
+
+    response = client.post(
+        "/contabilidad/nuevo",
+        data=datos,
+    )
+
+    assert response.status_code == 302
+
+    with session_factory() as session:
+        apunte = session.scalar(select(ApunteContable))
+
+        assert apunte is not None
+        assert apunte.criterio_reparto == criterio
+        assert apunte.tratamiento == tratamiento
+
+        if con_periodo:
+            assert apunte.periodo_desde == date(2026, 3, 1)
+            assert apunte.periodo_hasta == date(2026, 3, 31)
+        else:
+            assert apunte.periodo_desde is None
+            assert apunte.periodo_hasta is None
+
+        apunte_id = apunte.id
+
+    # El usuario vuelve a abrir el apunte para editarlo.
+    response = client.get(
+        f"/contabilidad/{apunte_id}/editar"
+    )
+
+    assert response.status_code == 200
+
+    assert _estado_criterio_reparto(response) == (
+        criterio,
+        False,
+    )
+
+
+def test_nuevo_apunte_exige_revalidar_si_cambia_criterio(
+    escenario_criterio_reparto,
+) -> None:
+    client, session_factory, datos = escenario_criterio_reparto
+
+    datos["criterio_reparto"] = "PERIODO"
+
+    # El usuario valida el apunte con reparto por período.
+    response = client.post(
+        "/contabilidad/nuevo",
+        data=datos,
+    )
+
+    assert response.status_code == 200
+
+    datos["nombre_documento"] = _valor_input(
+        response,
+        "nombre_documento",
+    )
+
+    datos["firma_validacion"] = _valor_input(
+        response,
+        "firma_validacion",
+    )
+
+    # Cambia el criterio después de validar e intenta guardar.
+    datos["criterio_reparto"] = "FECHA"
+    datos["accion"] = "guardar"
+
+    response = client.post(
+        "/contabilidad/nuevo",
+        data=datos,
+    )
+
+    assert response.status_code == 400
+    assert "han cambiado" in response.text
+
+    assert _estado_criterio_reparto(response) == (
+        "FECHA",
+        False,
+    )
+
+    with session_factory() as session:
+        assert session.scalar(
+            select(ApunteContable)
+        ) is None
 
 

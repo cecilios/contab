@@ -2789,3 +2789,59 @@ def test_historico_reembolsos_acceso_desde_situacion_contrato(
         )
 
 
+def test_reembolsos_revision_criterio_fecha_sin_prorrateo(
+    app,
+) -> None:
+    session_factory = app.extensions[
+        "contab_databases"
+    ]["test"]
+
+    with session_factory() as session:
+        contrato = _crear_contrato(
+            session,
+            fecha_inicio=date(2026, 7, 1),
+        )
+
+        # El usuario registra un gasto cuyo período
+        # comienza antes del contrato, pero decide
+        # atribuirlo íntegramente por fecha.
+        apunte = crear_apunte_contable(
+            inmueble=contrato.inmueble,
+            categorias=_categorias_gastos(),
+            fecha=date(2026, 8, 13),
+            naturaleza="GASTO",
+            categoria="GAS_COMUNIDAD",
+            concepto="Agua del período",
+            base=2839,
+            periodo_desde=date(2026, 6, 1),
+            periodo_hasta=date(2026, 8, 1),
+            dia_hasta_incluido=False,
+            tratamiento="REPERCUTIR",
+            criterio_reparto="FECHA",
+        )
+
+        session.add(apunte)
+        session.commit()
+
+        contrato_id = contrato.id
+        apunte_id = apunte.id
+
+    client = app.test_client()
+    _seleccionar_base(client)
+
+    # El usuario prepara la solicitud de reembolso.
+    response = client.post(
+        f"/reembolsos/{contrato_id}/preparar",
+        data={
+            "origen": f"A:{apunte_id}",
+        },
+    )
+
+    assert response.status_code == 200
+
+    # Se solicita el importe completo, sin prorrateo.
+    assert "28,39" in response.text
+    assert "14,43" not in response.text
+    assert "31 de los 61 días" not in response.text
+
+

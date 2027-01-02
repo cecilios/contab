@@ -293,7 +293,18 @@ independientemente de su signo.
 
 El formulario limita las opciones de tratamiento según la clasificación seleccionada.
 
-La existencia de un contrato vigente en la fecha del apunte no es requisito para seleccionar `REPERCUTIR` o `FACTURAR`. La atribución efectiva a contratos se determina posteriormente utilizando el período del gasto y los contratos que correspondan a ese período.
+Al seleccionar **Trasladar el gasto**, se puede elegir
+el criterio de reparto:
+
+- **Prorratear entre los contratos del período**: reparte
+  el gasto proporcionalmente a los días de cada contrato.
+  Es la opción predeterminada y requiere indicar un período.
+- **Atribuir al contrato vigente en la fecha del apunte**:
+  atribuye íntegramente el gasto al contrato correspondiente
+  a esa fecha, independientemente del período informado.
+
+El criterio puede modificarse posteriormente siempre que
+sea compatible con los repartos ya gestionados.
 
 Cuando una parte del gasto no pueda atribuirse a ningún contrato, queda a cargo del propietario.
 
@@ -347,7 +358,9 @@ Al crear el apunte, Contab genera automáticamente una distribución persistente
 
 El pago al proveedor sigue correspondiendo al apunte original del inmueble `T` y su movimiento previsto se vincula a ese apunte, no a cada distribución.
 
-Posteriormente, cada parte distribuida puede atribuirse temporalmente a uno o varios contratos según el período del gasto.
+Posteriormente, cada parte distribuida se atribuye a los
+contratos correspondientes según el criterio de reparto
+aplicable al apunte.
 
 Se mantiene esta distinción terminológica:
 

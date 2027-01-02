@@ -343,6 +343,50 @@
             {{ conservar_valor("tratamiento") }}
         </fieldset>
 
+        {% set criterio_reparto = datos.get("criterio_reparto") %}
+
+        {% if criterio_reparto not in ("PERIODO", "FECHA") %}
+            {% set criterio_reparto = "PERIODO" %}
+        {% endif %}
+
+        <fieldset
+            id="grupo_criterio_reparto"
+            class="radio-group formulario-apunte__criterio-reparto"
+            {% if tratamiento != "REPERCUTIR" %}
+                disabled
+            {% endif %}
+        >
+            <legend>Criterio de reparto</legend>
+
+            <p>
+                <label>
+                    <input
+                        type="radio"
+                        name="criterio_reparto"
+                        value="PERIODO"
+                        {% if criterio_reparto == "PERIODO" %}
+                            checked
+                        {% endif %}
+                    >
+                    Prorratear entre los contratos del período
+                </label>
+            </p>
+
+            <p>
+                <label>
+                    <input
+                        type="radio"
+                        name="criterio_reparto"
+                        value="FECHA"
+                        {% if criterio_reparto == "FECHA" %}
+                            checked
+                        {% endif %}
+                    >
+                    Atribuir al contrato vigente en la fecha del apunte
+                </label>
+            </p>
+        </fieldset>
+
         <div class="form-fila formulario-apunte__importes">
             <p class="form-field">
                 <label for="base">Base imponible</label>
@@ -604,6 +648,20 @@
                 }
             }
 
+            function actualizarCriterioReparto() {
+                const tratamiento = document.querySelector(
+                    '#grupo_tratamiento input[type="radio"]:checked'
+                );
+
+                const grupo = document.getElementById(
+                    "grupo_criterio_reparto"
+                );
+
+                grupo.disabled = (
+                    tratamiento?.value !== "REPERCUTIR"
+                );
+            }
+
             clasificacion.addEventListener(
                 "change",
                 actualizarConcepto
@@ -614,7 +672,20 @@
                 actualizarTratamiento
             );
 
+            clasificacion.addEventListener(
+                "change",
+                actualizarCriterioReparto
+            );
+
+            document.getElementById(
+                "grupo_tratamiento"
+            ).addEventListener(
+                "change",
+                actualizarCriterioReparto
+            );
+
             actualizarTratamiento();
+            actualizarCriterioReparto();
 
             concepto.addEventListener("input", () => {
                 if (

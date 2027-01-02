@@ -22,6 +22,7 @@ from contab.contabilidad.services import (
     buscar_gastos_repercutibles_pendientes,
     calcular_reparto_contratos_detallado,
     calcular_reparto_contratos,
+    consultar_repartos_repercutibles,
     crear_apunte_contable,
     eliminar_apunte_contable,
     modificar_apunte_contable,
@@ -6152,10 +6153,11 @@ def test_modificar_apunte_actualiza_criterio_reparto(
         "dia_hasta_incluido": True,
     }
 
-    # El usuario registra un gasto repercutible sin período.
+    # El usuario registra un gasto repercutible por fecha.
     apunte = crear_apunte_contable(
         **datos,
         tratamiento="REPERCUTIR",
+        criterio_reparto="FECHA",
     )
 
     session.add(apunte)
@@ -6163,13 +6165,29 @@ def test_modificar_apunte_actualiza_criterio_reparto(
 
     assert apunte.criterio_reparto == "FECHA"
 
-    # El usuario añade un período al gasto.
+    # El usuario añade un período sin cambiar el criterio.
     modificar_apunte_contable(
         session,
         apunte,
         **datos,
         **periodo,
         tratamiento="REPERCUTIR",
+    )
+
+    session.commit()
+
+    assert apunte.criterio_reparto == "FECHA"
+    assert apunte.periodo_desde == date(2026, 3, 1)
+    assert apunte.periodo_hasta == date(2026, 3, 31)
+
+    # El usuario selecciona expresamente el prorrateo.
+    modificar_apunte_contable(
+        session,
+        apunte,
+        **datos,
+        **periodo,
+        tratamiento="REPERCUTIR",
+        criterio_reparto="PERIODO",
     )
 
     session.commit()
@@ -6189,16 +6207,544 @@ def test_modificar_apunte_actualiza_criterio_reparto(
 
     assert apunte.criterio_reparto is None
 
-    # El usuario vuelve a repercutirlo sin indicar período.
+    # El usuario vuelve a repercutirlo por fecha.
     modificar_apunte_contable(
         session,
         apunte,
         **datos,
+        **periodo,
         tratamiento="REPERCUTIR",
+        criterio_reparto="FECHA",
     )
 
     session.commit()
 
     assert apunte.criterio_reparto == "FECHA"
+
+
+@pytest.mark.parametrize(
+    "criterio,fecha_dia,importes,propietario_esperado",
+    [
+        ("PERIODO", 16, (5550, 5550), 0),
+        ("FECHA", 16, (0, 11100), 0),
+        ("FECHA", 31, (0, 0), 11100),
+    ],
+)
+def test_imputaciones_respetan_criterio_reparto(
+    inmueble,
+    criterio,
+    fecha_dia,
+    importes,
+    propietario_esperado,
+) -> None:
+    contrato_1 = _contrato_para_imputacion(
+        inmueble,
+        fecha_inicio=date(2026, 3, 1),
+        fecha_fin=date(2026, 3, 15),
+    )
+
+    contrato_2 = _contrato_para_imputacion(
+        inmueble,
+        fecha_inicio=date(2026, 3, 16),
+        fecha_fin=date(2026, 3, 30),
+    )
+
+    # El usuario registra un gasto con período informado.
+    apunte = crear_apunte_contable(
+        inmueble=inmueble,
+        categorias=_categorias_gastos_comunes(),
+        fecha=date(2026, 3, fecha_dia),
+        naturaleza="GASTO",
+        categoria="GAS_COMUNIDAD",
+        concepto="Comunidad",
+        base=10000,
+        iva_importe=2100,
+        retencion_importe=1000,
+        tratamiento="REPERCUTIR",
+        periodo_desde=date(2026, 3, 1),
+        periodo_hasta=date(2026, 3, 30),
+        dia_hasta_incluido=True,
+    )
+
+    apunte.criterio_reparto = criterio
+
+    # Se calcula el reparto aplicando el criterio guardado.
+    imputaciones, propietario = preparar_imputaciones_contrato(
+        apunte=apunte,
+    )
+
+    por_contrato = {
+        imputacion.contrato: imputacion
+        for imputacion in imputaciones
+    }
+
+    for contrato, importe in zip(
+        (contrato_1, contrato_2),
+        importes,
+    ):
+        if importe == 0:
+            assert contrato not in por_contrato
+        else:
+            imputacion = por_contrato[contrato]
+
+            assert imputacion.importe == importe
+            assert imputacion.base == (
+                5000 if criterio == "PERIODO" else 10000
+            )
+            assert imputacion.iva_importe == (
+                1050 if criterio == "PERIODO" else 2100
+            )
+            assert imputacion.retencion_importe == (
+                500 if criterio == "PERIODO" else 1000
+            )
+
+    assert len(imputaciones) == sum(
+        importe > 0 for importe in importes
+    )
+
+    assert propietario == propietario_esperado
+
+    assert (
+        sum(i.importe for i in imputaciones)
+        + propietario
+        == apunte.total
+    )
+
+    # El cálculo no modifica el período económico.
+    assert apunte.periodo_desde == date(2026, 3, 1)
+    assert apunte.periodo_hasta == date(2026, 3, 30)
+    assert apunte.dia_hasta_incluido is True
+
+
+def test_imputaciones_criterio_fecha_en_subdividido() -> None:
+    inmueble, local_a, local_b = (
+        _inmueble_subdividido_para_distribuir()
+    )
+
+    contrato_a_1 = _contrato_para_imputacion(
+        local_a,
+        fecha_inicio=date(2026, 3, 1),
+        fecha_fin=date(2026, 3, 15),
+    )
+
+    contrato_a_2 = _contrato_para_imputacion(
+        local_a,
+        fecha_inicio=date(2026, 3, 16),
+        fecha_fin=None,
+    )
+
+    contrato_b = _contrato_para_imputacion(
+        local_b,
+        fecha_inicio=date(2026, 3, 1),
+        fecha_fin=date(2026, 3, 15),
+    )
+
+    # El usuario registra un gasto del inmueble subdividido
+    # y decide atribuirlo a los contratos vigentes por fecha.
+    apunte = crear_apunte_contable(
+        inmueble=inmueble,
+        categorias=_categorias_gastos_comunes(),
+        fecha=date(2026, 3, 16),
+        naturaleza="GASTO",
+        categoria="GAS_COMUNIDAD",
+        concepto="Comunidad",
+        base=10000,
+        tratamiento="REPERCUTIR",
+        periodo_desde=date(2026, 3, 1),
+        periodo_hasta=date(2026, 3, 30),
+        dia_hasta_incluido=True,
+    )
+
+    apunte.criterio_reparto = "FECHA"
+
+    # Se calcula la atribución a contratos.
+    imputaciones, propietario = preparar_imputaciones_contrato(
+        apunte=apunte,
+    )
+
+    assert len(imputaciones) == 1
+
+    imputacion = imputaciones[0]
+
+    assert imputacion.contrato is contrato_a_2
+    assert imputacion.apunte is None
+    assert imputacion.distribucion_apunte.inmueble is local_a
+    assert imputacion.importe == 6000
+
+    assert propietario == 4000
+
+    assert {
+        distribucion.inmueble: distribucion.total
+        for distribucion in apunte.distribuciones
+    } == {
+        local_a: 6000,
+        local_b: 4000,
+    }
+
+
+def test_reparto_criterio_fecha_elimina_conflicto_historico(
+    session,
+    inmueble,
+) -> None:
+    contrato_anterior = _contrato_para_imputacion(
+        inmueble,
+        fecha_inicio=date(2026, 1, 1),
+        fecha_fin=date(2026, 9, 30),
+    )
+
+    contrato_vigente = _contrato_para_imputacion(
+        inmueble,
+        fecha_inicio=date(2026, 10, 1),
+        fecha_fin=None,
+    )
+
+    # Existe un gasto anual cuyo importe se atribuyó
+    # íntegramente al último contrato.
+    apunte = crear_apunte_contable(
+        inmueble=inmueble,
+        categorias=_categorias_gastos_comunes(),
+        fecha=date(2026, 10, 1),
+        naturaleza="GASTO",
+        categoria="GAS_COMUNIDAD",
+        concepto="Tasa de residuos",
+        base=12700,
+        tratamiento="REPERCUTIR",
+        periodo_desde=date(2026, 1, 1),
+        periodo_hasta=date(2026, 12, 31),
+        dia_hasta_incluido=True,
+    )
+
+    guardada = ImputacionContrato(
+        apunte=apunte,
+        contrato=contrato_vigente,
+        base=12700,
+        iva_importe=0,
+        retencion_importe=0,
+        importe=12700,
+    )
+
+    session.add_all([
+        contrato_anterior,
+        contrato_vigente,
+        apunte,
+        guardada,
+    ])
+
+    session.commit()
+
+    identificador = guardada.id
+
+    # El usuario consulta el reparto por período y
+    # comprueba que existe un conflicto.
+    repartos = consultar_repartos_repercutibles(
+        session,
+        apunte_id=apunte.id,
+    )
+
+    assert len(repartos) == 1
+    assert repartos[0].exceso > 0
+    assert repartos[0].importe_bloqueado > 0
+
+    # El criterio almacenado pasa a ser por fecha.
+    apunte.criterio_reparto = "FECHA"
+    session.commit()
+
+    # El usuario vuelve a consultar el reparto.
+    repartos = consultar_repartos_repercutibles(
+        session,
+        apunte_id=apunte.id,
+    )
+
+    assert len(repartos) == 1
+
+    reparto = repartos[0]
+
+    assert reparto.exceso == 0
+    assert reparto.importe_bloqueado == 0
+    assert reparto.importe_pendiente == 0
+    assert reparto.importe_gestionado == 12700
+    assert reparto.importe_sin_asignar == 0
+
+    assert len(reparto.calculadas) == 1
+    assert reparto.calculadas[0].contrato is contrato_vigente
+    assert reparto.calculadas[0].importe == 12700
+
+    assert reparto.nuevas == []
+
+    # Ninguna imputación histórica ha sido modificada.
+    session.refresh(guardada)
+
+    assert guardada.id == identificador
+    assert guardada.contrato is contrato_vigente
+    assert guardada.importe == 12700
+
+    assert buscar_gastos_repercutibles_pendientes(
+        session,
+        contrato=contrato_anterior,
+    ) == []
+
+
+def test_reparto_detallado_criterio_fecha_con_periodo(
+    inmueble,
+) -> None:
+    _contrato_para_imputacion(
+        inmueble,
+        fecha_inicio=date(2026, 3, 1),
+        fecha_fin=date(2026, 3, 15),
+    )
+
+    contrato_vigente = _contrato_para_imputacion(
+        inmueble,
+        fecha_inicio=date(2026, 3, 16),
+        fecha_fin=None,
+    )
+
+    reparto, propietario, dias_totales = (
+        calcular_reparto_contratos_detallado(
+            inmueble=inmueble,
+            importe=10000,
+            fecha=date(2026, 3, 16),
+            periodo_desde=date(2026, 3, 1),
+            periodo_hasta=date(2026, 3, 30),
+            dia_hasta_incluido=True,
+            criterio_reparto="FECHA",
+        )
+    )
+
+    assert propietario == 0
+    assert dias_totales is None
+
+    assert len(reparto) == 1
+    assert reparto[0].contrato is contrato_vigente
+    assert reparto[0].importe == 10000
+    assert reparto[0].dias is None
+
+
+@pytest.mark.parametrize(
+    "tratamiento,criterio,con_periodo,error",
+    [
+        ("REPERCUTIR", "PERIODO", True, None),
+        ("REPERCUTIR", "FECHA", True, None),
+        ("REPERCUTIR", "FECHA", False, None),
+        ("REPERCUTIR", "PERIODO", False, "período"),
+        ("REPERCUTIR", "INEXISTENTE", True, "criterio"),
+        ("CONTABILIZAR", "FECHA", True, "criterio"),
+        ("FACTURAR", "PERIODO", True, "criterio"),
+    ],
+)
+def test_crear_apunte_con_criterio_explicito(
+    inmueble,
+    tratamiento,
+    criterio,
+    con_periodo,
+    error,
+) -> None:
+    datos = {
+        "inmueble": inmueble,
+        "categorias": _categorias_gastos_comunes(),
+        "fecha": date(2026, 3, 15),
+        "naturaleza": "GASTO",
+        "categoria": "GAS_COMUNIDAD",
+        "concepto": "Comunidad",
+        "base": 10000,
+        "tratamiento": tratamiento,
+        "criterio_reparto": criterio,
+        "periodo_desde": (
+            date(2026, 3, 1)
+            if con_periodo else None
+        ),
+        "periodo_hasta": (
+            date(2026, 3, 31)
+            if con_periodo else None
+        ),
+        "dia_hasta_incluido": (
+            True if con_periodo else None
+        ),
+    }
+
+    if error is not None:
+        with pytest.raises(
+            ContabilidadError,
+            match=error,
+        ):
+            crear_apunte_contable(**datos)
+    else:
+        apunte = crear_apunte_contable(**datos)
+
+        assert apunte.criterio_reparto == criterio
+        assert apunte.tratamiento == tratamiento
+        assert apunte.periodo_desde == datos["periodo_desde"]
+        assert apunte.periodo_hasta == datos["periodo_hasta"]
+        assert apunte.total == 10000
+
+
+@pytest.mark.parametrize(
+    "subdividido",
+    [False, True],
+)
+@pytest.mark.parametrize(
+    "caso,permitido",
+    [
+        ("compatible", True),
+        ("propietario", True),
+        ("contrato_distinto", False),
+        ("importe_distinto", False),
+        ("componentes_distintos", False),
+    ],
+)
+def test_modificar_criterio_con_imputaciones_persistidas(
+    session,
+    inmueble,
+    subdividido,
+    caso,
+    permitido,
+) -> None:
+    if subdividido:
+        inmueble_apunte, inmueble_contratos, _ = (
+            _inmueble_subdividido_para_distribuir()
+        )
+        base_guardada = 6000
+        iva_guardado = 1200
+        retencion_guardada = 600
+    else:
+        inmueble_apunte = inmueble
+        inmueble_contratos = inmueble
+        base_guardada = 10000
+        iva_guardado = 2000
+        retencion_guardada = 1000
+
+    contrato_anterior = _contrato_para_imputacion(
+        inmueble_contratos,
+        fecha_inicio=date(2026, 3, 1),
+        fecha_fin=date(2026, 3, 15),
+    )
+
+    contrato_vigente = _contrato_para_imputacion(
+        inmueble_contratos,
+        fecha_inicio=date(2026, 3, 16),
+        fecha_fin=None,
+    )
+
+    # Existe un apunte repercutible con período informado.
+    apunte = crear_apunte_contable(
+        inmueble=inmueble_apunte,
+        categorias=_categorias_gastos_comunes(),
+        fecha=date(2026, 3, 16),
+        naturaleza="GASTO",
+        categoria="GAS_COMUNIDAD",
+        concepto="Comunidad",
+        base=10000,
+        iva_importe=2000,
+        retencion_importe=1000,
+        tratamiento="REPERCUTIR",
+        periodo_desde=date(2026, 3, 1),
+        periodo_hasta=date(2026, 3, 30),
+        dia_hasta_incluido=True,
+    )
+
+    session.add_all([
+        apunte,
+        contrato_anterior,
+        contrato_vigente,
+    ])
+
+    session.commit()
+
+    if subdividido:
+        distribucion = next(
+            distribucion
+            for distribucion in apunte.distribuciones
+            if distribucion.inmueble is inmueble_contratos
+        )
+
+        origen = {
+            "distribucion_apunte": distribucion,
+        }
+    else:
+        origen = {
+            "apunte": apunte,
+        }
+
+    contrato_guardado = contrato_vigente
+
+    if caso == "contrato_distinto":
+        contrato_guardado = contrato_anterior
+    elif caso == "importe_distinto":
+        base_guardada -= 100
+    elif caso == "componentes_distintos":
+        base_guardada -= 100
+        iva_guardado += 100
+
+    importe_guardado = (
+        base_guardada
+        + iva_guardado
+        - retencion_guardada
+    )
+
+    # Existe una imputación histórica que puede ser
+    # compatible o incompatible con el reparto por fecha.
+    guardada = ImputacionContrato(
+        **origen,
+        contrato=contrato_guardado,
+        base=base_guardada,
+        iva_importe=iva_guardado,
+        retencion_importe=retencion_guardada,
+        importe=importe_guardado,
+        asumido_por_propietario=(caso == "propietario"),
+    )
+
+    session.add(guardada)
+    session.commit()
+
+    identificador = guardada.id
+
+    datos = _datos_edicion_apunte(apunte)
+    datos["criterio_reparto"] = "FECHA"
+
+    # El usuario intenta corregir el criterio de reparto.
+    if permitido:
+        modificar_apunte_contable(
+            session,
+            apunte=apunte,
+            categorias=_categorias_gastos_comunes(),
+            **datos,
+        )
+
+        session.commit()
+
+        assert apunte.criterio_reparto == "FECHA"
+    else:
+        with pytest.raises(
+            ContabilidadError,
+            match="imputaciones",
+        ):
+            modificar_apunte_contable(
+                session,
+                apunte=apunte,
+                categorias=_categorias_gastos_comunes(),
+                **datos,
+            )
+
+        assert apunte.criterio_reparto == "PERIODO"
+
+    # En ningún caso se modifica la imputación histórica.
+    session.refresh(guardada)
+
+    assert guardada.id == identificador
+    assert guardada.contrato is contrato_guardado
+    assert guardada.base == base_guardada
+    assert guardada.iva_importe == iva_guardado
+    assert guardada.retencion_importe == retencion_guardada
+    assert guardada.importe == importe_guardado
+    assert guardada.asumido_por_propietario == (
+        caso == "propietario"
+    )
+
+    assert session.scalars(
+        select(ImputacionContrato)
+    ).all() == [guardada]
+
+    assert apunte.periodo_desde == date(2026, 3, 1)
+    assert apunte.periodo_hasta == date(2026, 3, 30)
 
 

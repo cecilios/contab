@@ -317,6 +317,7 @@ def _datos_apunte_contable(
     periodo_hasta: date | None = None,
     dia_hasta_incluido: bool | None = None,
     tratamiento: str = "CONTABILIZAR",
+    criterio_reparto: str | None = None,
     nombre_documento: str = "",
     apunte_original: ApunteContable | None = None,
 ) -> dict[str, object]:
@@ -426,13 +427,41 @@ def _datos_apunte_contable(
             "Contabilizar."
         )
 
-    criterio_reparto = None
+    if criterio_reparto is not None:
+        criterio_reparto = criterio_reparto.strip().upper()
 
     if tratamiento == "REPERCUTIR":
-        criterio_reparto = (
-            "PERIODO"
-            if periodo_desde is not None
-            else "FECHA"
+        if criterio_reparto is None:
+            if (
+                apunte_original is not None
+                and apunte_original.tratamiento == "REPERCUTIR"
+            ):
+                criterio_reparto = apunte_original.criterio_reparto
+            else:
+                criterio_reparto = (
+                    "PERIODO"
+                    if periodo_desde is not None
+                    else "FECHA"
+                )
+
+        if criterio_reparto not in {"PERIODO", "FECHA"}:
+            raise ContabilidadError(
+                "El criterio de reparto no es válido."
+            )
+
+        if (
+            criterio_reparto == "PERIODO"
+            and periodo_desde is None
+        ):
+            raise ContabilidadError(
+                "Debe indicarse un período para prorratear "
+                "el gasto entre contratos."
+            )
+
+    elif criterio_reparto is not None:
+        raise ContabilidadError(
+            "El criterio de reparto solo puede indicarse "
+            "al trasladar el gasto."
         )
 
     return {
@@ -529,6 +558,7 @@ def _repartir_componentes_contratos(
     periodo_desde: date | None,
     periodo_hasta: date | None,
     dia_hasta_incluido: bool | None,
+    criterio_reparto: str | None = None,
 ) -> tuple[
     list[tuple[Contrato, int, int, int, int]],
     int,
@@ -543,6 +573,7 @@ def _repartir_componentes_contratos(
             periodo_desde=periodo_desde,
             periodo_hasta=periodo_hasta,
             dia_hasta_incluido=dia_hasta_incluido,
+            criterio_reparto=criterio_reparto,
         )
     )
 
@@ -554,6 +585,7 @@ def _repartir_componentes_contratos(
             periodo_desde=periodo_desde,
             periodo_hasta=periodo_hasta,
             dia_hasta_incluido=dia_hasta_incluido,
+            criterio_reparto=criterio_reparto,
         )
     )
 
@@ -565,6 +597,7 @@ def _repartir_componentes_contratos(
             periodo_desde=periodo_desde,
             periodo_hasta=periodo_hasta,
             dia_hasta_incluido=dia_hasta_incluido,
+            criterio_reparto=criterio_reparto,
         )
     )
 
@@ -632,22 +665,31 @@ def _repartir_componentes_contratos(
     return reparto, propietario
 
 
+def _imputaciones_persistidas(
+    apunte: ApunteContable,
+) -> list[ImputacionContrato]:
+    """Obtiene las imputaciones guardadas del apunte y sus distribuciones."""
+
+    imputaciones = list(apunte.imputaciones_contrato)
+
+    for distribucion in apunte.distribuciones:
+        imputaciones.extend(
+            distribucion.imputaciones_contrato
+        )
+
+    return [
+        imputacion
+        for imputacion in imputaciones
+        if inspect(imputacion).persistent
+    ]
+
+
 def _tiene_imputaciones_persistidas(
     apunte: ApunteContable,
 ) -> bool:
     """Indica si el apunte tiene alguna imputación de contrato persistida."""
 
-    if any(
-        inspect(imputacion).persistent
-        for imputacion in apunte.imputaciones_contrato
-    ):
-        return True
-
-    return any(
-        inspect(imputacion).persistent
-        for distribucion in apunte.distribuciones
-        for imputacion in distribucion.imputaciones_contrato
-    )
+    return bool(_imputaciones_persistidas(apunte))
 
 
 
@@ -826,7 +868,6 @@ def _eliminar_distribuciones(
             session.delete(distribucion)
 
 
-
 def calcular_reparto_contratos_detallado(
     *,
     inmueble: Inmueble,
@@ -835,6 +876,7 @@ def calcular_reparto_contratos_detallado(
     periodo_desde: date | None,
     periodo_hasta: date | None,
     dia_hasta_incluido: bool | None,
+    criterio_reparto: str | None = None,
 ) -> tuple[
     list[RepartoContratoCalculado],
     int,
@@ -842,7 +884,13 @@ def calcular_reparto_contratos_detallado(
 ]:
     """Reparte un importe y conserva los días usados en el cálculo."""
 
-    if periodo_desde is None:
+    if (
+        criterio_reparto == "FECHA"
+        or (
+            criterio_reparto is None
+            and periodo_desde is None
+        )
+    ):
         contratos = [
             contrato
             for contrato in inmueble.contratos
@@ -869,7 +917,11 @@ def calcular_reparto_contratos_detallado(
             )
         ], 0, None
 
-    if periodo_hasta is None or dia_hasta_incluido is None:
+    if (
+        periodo_desde is None
+        or periodo_hasta is None
+        or dia_hasta_incluido is None
+    ):
         raise ContabilidadError(
             "El período y su indicador de inclusión "
             "del día final deben estar completos."
@@ -1003,8 +1055,9 @@ def calcular_reparto_contratos(
     periodo_desde: date | None,
     periodo_hasta: date | None,
     dia_hasta_incluido: bool | None,
+    criterio_reparto: str | None = None,
 ) -> tuple[list[tuple[Contrato, int]], int]:
-    """Reparte un importe entre contratos y propietario según su período."""
+    """Reparte un importe entre contratos y propietario."""
 
     reparto, propietario, _ = (
         calcular_reparto_contratos_detallado(
@@ -1014,6 +1067,7 @@ def calcular_reparto_contratos(
             periodo_desde=periodo_desde,
             periodo_hasta=periodo_hasta,
             dia_hasta_incluido=dia_hasta_incluido,
+            criterio_reparto=criterio_reparto,
         )
     )
 
@@ -1029,8 +1083,12 @@ def calcular_reparto_contratos(
 def preparar_imputaciones_contrato(
     *,
     apunte: ApunteContable,
+    criterio_reparto: str | None = None,
 ) -> tuple[list[ImputacionContrato], int]:
     """Prepara la atribución de un gasto a contratos y propietario."""
+
+    if criterio_reparto is None:
+        criterio_reparto = apunte.criterio_reparto
 
     imputaciones: list[
         ImputacionContrato
@@ -1053,6 +1111,7 @@ def preparar_imputaciones_contrato(
                 dia_hasta_incluido=(
                     apunte.dia_hasta_incluido
                 ),
+                criterio_reparto=criterio_reparto,
             )
         )
 
@@ -1095,6 +1154,7 @@ def preparar_imputaciones_contrato(
                 dia_hasta_incluido=(
                     apunte.dia_hasta_incluido
                 ),
+                criterio_reparto=criterio_reparto,
             )
         )
 
@@ -1431,6 +1491,7 @@ def crear_apunte_contable(
     periodo_hasta: date | None = None,
     dia_hasta_incluido: bool | None = None,
     tratamiento: str = "CONTABILIZAR",
+    criterio_reparto: str | None = None,
     nombre_documento: str = "",
 ) -> ApunteContable:
     """Prepara un apunte contable validado sin persistirlo."""
@@ -1457,6 +1518,7 @@ def crear_apunte_contable(
         periodo_hasta=periodo_hasta,
         dia_hasta_incluido=dia_hasta_incluido,
         tratamiento=tratamiento,
+        criterio_reparto=criterio_reparto,
         nombre_documento=nombre_documento,
     )
 
@@ -1948,6 +2010,7 @@ def validar_modificacion_apunte_contable(
         periodo_hasta=datos["periodo_hasta"],
         dia_hasta_incluido=datos["dia_hasta_incluido"],
         tratamiento=datos["tratamiento"],
+        criterio_reparto=datos["criterio_reparto"],
     )
 
     return validar_reclasificacion_como_alquiler(
@@ -2011,6 +2074,7 @@ def modificar_apunte_contable(
     periodo_hasta: date | None = None,
     dia_hasta_incluido: bool | None = None,
     tratamiento: str = "CONTABILIZAR",
+    criterio_reparto: str | None = None,
     nombre_documento: str = "",
 ) -> ApunteContable:
     """Modifica un apunte después de validar todos sus datos."""
@@ -2039,6 +2103,7 @@ def modificar_apunte_contable(
             periodo_hasta=periodo_hasta,
             dia_hasta_incluido=dia_hasta_incluido,
             tratamiento=tratamiento,
+            criterio_reparto=criterio_reparto,
             nombre_documento=nombre_documento,
         )
     )
@@ -2095,10 +2160,13 @@ def validar_modificacion_con_imputaciones(
     periodo_hasta: date | None,
     dia_hasta_incluido: bool | None,
     tratamiento: str,
+    criterio_reparto: str | None,
 ) -> None:
     """Impide invalidar imputaciones de contrato ya persistidas."""
 
-    if not _tiene_imputaciones_persistidas(apunte):
+    imputaciones_guardadas = _imputaciones_persistidas(apunte)
+
+    if not imputaciones_guardadas:
         return
 
     datos = {
@@ -2124,4 +2192,61 @@ def validar_modificacion_con_imputaciones(
             "No pueden modificarse los datos que afectan al reparto "
             "de un apunte con imputaciones de contrato persistidas."
         )
+
+    if (
+        criterio_reparto is not None
+        and criterio_reparto != apunte.criterio_reparto
+    ):
+        _validar_cambio_criterio_reparto(
+            apunte=apunte,
+            criterio_reparto=criterio_reparto,
+            imputaciones_guardadas=imputaciones_guardadas,
+        )
+
+
+def _clave_imputacion(
+    imputacion: ImputacionContrato,
+) -> tuple:
+    """Identifica el origen, contrato e importes de una imputación."""
+
+    return (
+        imputacion.apunte_id,
+        imputacion.distribucion_apunte_id,
+        imputacion.contrato_id,
+        imputacion.base,
+        imputacion.iva_importe,
+        imputacion.retencion_importe,
+        imputacion.importe,
+    )
+
+
+def _validar_cambio_criterio_reparto(
+    *,
+    apunte: ApunteContable,
+    criterio_reparto: str,
+    imputaciones_guardadas: list[ImputacionContrato],
+) -> None:
+    """Comprueba que el nuevo reparto conserva las imputaciones históricas."""
+
+    calculadas, _ = preparar_imputaciones_contrato(
+        apunte=apunte,
+        criterio_reparto=criterio_reparto,
+    )
+
+    claves_calculadas = {
+        _clave_imputacion(imputacion)
+        for imputacion in calculadas
+    }
+
+    if any(
+        _clave_imputacion(imputacion) not in claves_calculadas
+        for imputacion in imputaciones_guardadas
+    ):
+        raise ContabilidadError(
+            "No puede modificarse el criterio de reparto "
+            "porque existen imputaciones de contrato "
+            "incompatibles con el nuevo reparto. "
+            "Revise las relaciones del apunte."
+        )
+
 

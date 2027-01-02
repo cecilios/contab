@@ -190,12 +190,12 @@ de reembolsos y la situación económica del contrato.
 La consulta parte de un registro de origen y permite navegar
 entre los registros relacionados.
 
-En los gastos repercutibles se muestra el reparto por inmuebles
-y contratos, distinguiendo los importes calculados, los ya
-gestionados, los pendientes y los bloqueados por inconsistencias.
+En los gastos repercutibles se muestra el criterio de reparto
+y los importes calculados, gestionados, pendientes y bloqueados
+por inconsistencias.
 
-En las solicitudes de reembolso se pueden consultar los gastos
-que las originaron y su estado de conciliación.
+En las relaciones de una solicitud de reembolso y en el
+histórico se muestra el criterio actual de cada gasto incluido.
 
 Desde Relaciones pueden realizarse las correcciones permitidas:
 deshacer conciliaciones, conciliar sin banco, anular o restaurar

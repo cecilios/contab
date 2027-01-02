@@ -291,6 +291,12 @@ select.ch25 {
     box-sizing: content-box;
 }
 
+select.ch40 {
+    width: 40ch;
+    min-width: 0;
+    box-sizing: content-box;
+}
+
 /* Referencia y código de facturación. */
 
 input.campo-ref-catastral {
@@ -565,9 +571,10 @@ fieldset {
     font-size: 0.9em;
 }
 
-/* Opciones de tratamiento en una línea. */
+/* Opciones de tratamiento y reparto en una línea. */
 
-.formulario-apunte__tratamiento > p {
+.formulario-apunte__tratamiento > p,
+.formulario-apunte__criterio-reparto > p {
     display: inline-block;
     margin: 0.15rem 1.25rem 0.15rem 0;
 }

@@ -2227,3 +2227,353 @@ def test_relaciones_reparto_no_aplica_a_contabilizar(
     assert "Distribución por inmueble" not in response.text
 
 
+def test_editar_criterio_con_reembolso_conciliado(
+    escenario_reembolso,
+    tmp_path,
+    monkeypatch,
+) -> None:
+    client, ids = escenario_reembolso
+
+    ruta = tmp_path / "contab.ini"
+
+    ruta.write_text(
+        """
+[categorias_contables]
+GAS_COMUNIDAD = GASTO | 03 | Comunidad
+GAS_AGUA = GASTO | 04 | Agua
+
+[subcategorias_contables]
+""".strip(),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setenv(
+        "CONTAB_CONFIG",
+        str(ruta),
+    )
+
+    with _sesiones_relaciones(client)() as session:
+        apunte = session.get(
+            ApunteContable,
+            ids["apunte_comun"],
+        )
+
+        contrato = session.get(
+            Contrato,
+            ids["contrato"],
+        )
+
+        # Existió un contrato anterior durante el ejercicio.
+        _crear_contrato_reparto(
+            session,
+            contrato.inmueble,
+            date(2026, 1, 1),
+            date(2026, 9, 30),
+        )
+
+        # Se reproduce la modificación histórica del período
+        # después de haber conciliado el reembolso completo.
+        apunte.periodo_desde = date(2026, 1, 1)
+        apunte.periodo_hasta = date(2026, 12, 31)
+        apunte.dia_hasta_incluido = True
+        apunte.criterio_reparto = "PERIODO"
+
+        session.commit()
+
+        datos = {
+            "inmueble_id": str(apunte.inmueble_id),
+            "fecha": "06/11/2026",
+            "clasificacion": apunte.categoria,
+            "concepto": apunte.concepto,
+            "periodo_desde": "01/01/2026",
+            "periodo_hasta": "31/12/2026",
+            "dia_hasta_incluido": "1",
+            "tratamiento": "REPERCUTIR",
+            "criterio_reparto": "FECHA",
+            "base": "100,00",
+            "iva_importe": "0,00",
+            "retencion_importe": "0,00",
+            "nombre_documento": "",
+            "tercero_nombre": "",
+            "tercero_nif": "",
+            "referencia_documento": "",
+            "accion": "validar",
+        }
+
+    url = f"/contabilidad/{ids['apunte_comun']}/editar"
+
+    # El usuario abre el apunte para corregir su criterio.
+    response = client.get(url)
+
+    assert response.status_code == 200
+
+    grupo = re.search(
+        r'<fieldset\b[^>]*\bid="grupo_criterio_reparto"[^>]*>',
+        response.text,
+        re.DOTALL,
+    )
+
+    assert grupo is not None
+    assert "disabled" not in grupo.group(0)
+
+    # El usuario selecciona el reparto por fecha y lo valida.
+    response = client.post(url, data=datos)
+
+    assert response.status_code == 200
+
+    for campo in ("nombre_documento", "firma_validacion"):
+        coincidencia = re.search(
+            rf'name="{campo}"[^>]*value="([^"]*)"',
+            response.text,
+            re.DOTALL,
+        )
+
+        assert coincidencia is not None
+
+        datos[campo] = unescape(coincidencia.group(1))
+
+    assert datos["firma_validacion"]
+
+    # El usuario guarda el criterio corregido.
+    datos["accion"] = "guardar"
+
+    response = client.post(url, data=datos)
+
+    assert response.status_code == 302
+
+    # Comprobar que se conserva el reembolso conciliado.
+    with _sesiones_relaciones(client)() as session:
+        apunte = session.get(
+            ApunteContable,
+            ids["apunte_comun"],
+        )
+
+        assert apunte.criterio_reparto == "FECHA"
+        assert apunte.periodo_desde == date(2026, 1, 1)
+        assert apunte.periodo_hasta == date(2026, 12, 31)
+
+        solicitud = session.get(
+            SolicitudReembolso,
+            ids["solicitud"],
+        )
+
+        assert solicitud is not None
+        assert solicitud.total == 7000
+
+        assert sorted(
+            linea.id for linea in solicitud.lineas
+        ) == sorted(ids["lineas"])
+
+        assert sorted(
+            linea.importe for linea in solicitud.lineas
+        ) == [3000, 4000]
+
+        previsto = session.get(
+            MovimientoPrevisto,
+            ids["previsto"],
+        )
+
+        assert previsto.estado == "CONCILIADO"
+        assert previsto.importe_esperado == 7000
+        assert previsto.solicitud_reembolso_id == solicitud.id
+
+        asociaciones = [
+            session.get(Conciliacion, identificador)
+            for identificador in ids["asociaciones"]
+        ]
+
+        assert all(
+            asociacion is not None
+            for asociacion in asociaciones
+        )
+
+        assert sorted(
+            asociacion.importe_asociado
+            for asociacion in asociaciones
+        ) == [2500, 4500]
+
+        assert all(
+            asociacion.movimiento_previsto_id == previsto.id
+            for asociacion in asociaciones
+        )
+
+        imputaciones = [
+            session.get(ImputacionContrato, identificador)
+            for identificador in ids["imputaciones"]
+        ]
+
+        assert all(
+            imputacion is not None
+            for imputacion in imputaciones
+        )
+
+        assert sorted(
+            imputacion.importe
+            for imputacion in imputaciones
+        ) == [3000, 4000]
+
+
+@pytest.mark.parametrize(
+    "criterio,texto_esperado",
+    [
+        (
+            "PERIODO",
+            "Prorratear entre los contratos del período",
+        ),
+        (
+            "FECHA",
+            "Atribuir al contrato vigente en la fecha del apunte",
+        ),
+    ],
+)
+def test_relaciones_muestra_criterio_reparto(
+    escenario_reembolso,
+    criterio,
+    texto_esperado,
+) -> None:
+    client, ids = escenario_reembolso
+
+    apunte_id = ids["apunte_directo"]
+
+    with _sesiones_relaciones(client)() as session:
+        apunte = session.get(
+            ApunteContable,
+            apunte_id,
+        )
+
+        apunte.periodo_desde = date(2026, 10, 1)
+        apunte.periodo_hasta = date(2026, 12, 31)
+        apunte.dia_hasta_incluido = True
+        apunte.criterio_reparto = criterio
+
+        session.commit()
+
+    # El usuario consulta cómo se ha repartido el gasto.
+    response = client.get(
+        f"/conciliacion/relaciones/apunte/{apunte_id}"
+    )
+
+    assert response.status_code == 200
+    assert "Reparto del gasto" in response.text
+
+    assert "Criterio de reparto:" in response.text
+    assert texto_esperado in response.text
+
+    # El período se muestra independientemente del criterio.
+    assert "01/10/2026" in response.text
+    assert "31/12/2026" in response.text
+
+
+@pytest.mark.parametrize(
+    "consulta",
+    ["relaciones", "historico"],
+)
+def test_reembolso_muestra_criterio_actual_de_cada_gasto(
+    escenario_reembolso,
+    consulta,
+) -> None:
+    client, ids = escenario_reembolso
+
+    with _sesiones_relaciones(client)() as session:
+        directo = session.get(
+            ApunteContable,
+            ids["apunte_directo"],
+        )
+
+        comun = session.get(
+            ApunteContable,
+            ids["apunte_comun"],
+        )
+
+        # La solicitud incluye gastos con distintos
+        # criterios de reparto.
+        directo.criterio_reparto = "FECHA"
+
+        comun.periodo_desde = date(2026, 10, 1)
+        comun.periodo_hasta = date(2026, 12, 31)
+        comun.dia_hasta_incluido = True
+        comun.criterio_reparto = "PERIODO"
+
+        session.commit()
+
+    if consulta == "relaciones":
+        # El usuario consulta los gastos de la solicitud.
+        response = client.get(
+            f"/conciliacion/relaciones/reembolso/"
+            f"{ids['solicitud']}"
+        )
+
+        assert response.status_code == 200
+        assert "Criterio actual" in response.text
+
+        filas = re.findall(
+            r"<tr\b[^>]*>(.*?)</tr>",
+            response.text,
+            re.DOTALL,
+        )
+
+        filas = [
+            " ".join(
+                unescape(
+                    re.sub(r"<[^>]+>", " ", fila)
+                ).split()
+            )
+            for fila in filas
+        ]
+
+        fila_directo = next(
+            fila
+            for fila in filas
+            if "Agua incluida en la solicitud" in fila
+        )
+
+        fila_comun = next(
+            fila
+            for fila in filas
+            if "Tasa incluida en la solicitud" in fila
+        )
+
+        assert "Por fecha" in fila_directo
+        assert "Por período" not in fila_directo
+
+        assert "Por período" in fila_comun
+        assert "Por fecha" not in fila_comun
+
+    else:
+        # El usuario consulta la solicitud en el histórico.
+        response = client.get(
+            "/reembolsos/historico",
+            query_string={"ejercicio": 2026},
+        )
+
+        assert response.status_code == 200
+
+        fila = re.search(
+            rf'<tr[^>]*data-solicitud-id="{ids["solicitud"]}"'
+            r'[^>]*>(.*?)</tr>',
+            response.text,
+            re.DOTALL,
+        )
+
+        assert fila is not None
+
+        texto = " ".join(
+            unescape(
+                re.sub(r"<[^>]+>", " ", fila.group(1))
+            ).split()
+        )
+
+        assert (
+            "Agua incluida en la solicitud (por fecha)"
+            in texto
+        )
+
+        assert (
+            "Tasa incluida en la solicitud (por período)"
+            in texto
+        )
+
+        assert "70,00" in texto
+        assert "CONCILIADO" in texto
+
+

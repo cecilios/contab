@@ -1189,6 +1189,10 @@ DistribucionApunte.imputaciones_contrato
 
 Descriptive changes that do not alter the historical allocation remain allowed.
 
+Changing the reimbursement allocation criterion is also
+allowed if all persisted imputations remain compatible
+with the new allocation.
+
 For example:
 
 ```text
@@ -1402,13 +1406,32 @@ analysis in `consultar_repartos_repercutibles()`.
 `ApunteContable.criterio_reparto` is mandatory for REPERCUTIR
 entries and NULL for other treatments.
 
-PERIODO requires an expense period; FECHA allows either its
-presence or absence. The migration and `_datos_apunte_contable()`
-preserve the existing implicit rule: PERIODO when a period
-exists, FECHA otherwise.
+- PERIODO: allocate by contract days within the expense period.
+- FECHA: allocate to the contract applicable on the entry date,
+  independently of the expense period.
 
-Explicit user selection and criterion-based allocation remain
-pending. Existing allocations and reimbursements are preserved.
+The migration preserves the former implicit allocation rule.
+
+`preparar_imputaciones_contrato()` centralizes criterion-based
+allocation for individual and subdivided properties, supporting
+an alternative criterion without modifying the entry.
+
+Creation and editing validate the criterion in
+`_datos_apunte_contable()`. Legacy service callers may omit
+it; editing preserves the existing criterion.
+
+The accounting form requires explicit selection for REPERCUTIR
+and includes it in the validation signature.
+
+`_validar_cambio_criterio_reparto()` permits changes only when
+all persisted imputations match the new allocation by origin,
+contract and accounting components.
+
+Existing imputations, requests and reconciliations remain
+unchanged.
+
+Relations and reimbursement history display the current
+criterion of each accounting source, not a historical snapshot.
 
 The calculation compares current allocation candidates with
 persisted imputations independently for each accounting entry

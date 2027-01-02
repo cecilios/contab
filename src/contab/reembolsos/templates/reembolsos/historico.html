@@ -68,6 +68,7 @@
     <select
         id="contrato_id"
         name="contrato_id"
+        class="ch40"
     >
         <option value="">Todos</option>
 
@@ -102,7 +103,7 @@
                 <th>Fecha de envío</th>
                 <th>Inmueble</th>
                 <th>Contrato desde</th>
-                <th>Concepto</th>
+                <th>Concepto y criterio actual</th>
                 <th>Total</th>
                 <th>Estado</th>
                 <th></th>
@@ -133,11 +134,23 @@
                     </td>
 
                     <td>
-                        {{ solicitud.lineas
-                            | sort(attribute="id")
-                            | map(attribute="concepto")
-                            | join("; ")
-                        }}
+                        {% for linea in solicitud.lineas | sort(attribute="id") %}
+                            {% set apunte = (
+                                linea.apunte
+                                if linea.apunte is not none
+                                else linea.distribucion_apunte.apunte
+                            ) %}
+
+                            {{ linea.concepto }}
+
+                            {% if apunte.criterio_reparto == "PERIODO" %}
+                                (por período)
+                            {% elif apunte.criterio_reparto == "FECHA" %}
+                                (por fecha)
+                            {% endif %}
+
+                            {%- if not loop.last %}; {% endif %}
+                        {% endfor %}
                     </td>
 
                     <td class="numero">

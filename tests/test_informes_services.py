@@ -5,6 +5,7 @@ import pytest
 from datetime import date
 
 from contab.config import CategoriaContable
+from contab.contabilidad.services import crear_apunte_contable
 from contab.informes.services import (
     importe_irpf_estimado,
     preparar_ingresos_gastos_anuales,
@@ -1749,4 +1750,165 @@ def test_ingresos_gastos_anuales_no_mezcla_inmuebles(
 
     assert informe["totales_anuales"]["ingresos"] == 0
     assert informe["totales_anuales"]["total_gastos"] == 0
+
+
+@pytest.mark.parametrize(
+    "criterio,subdividido,gasto_esperado",
+    [
+        ("PERIODO", False, 5000),
+        ("FECHA", False, 0),
+        ("PERIODO", True, 3000),
+        ("FECHA", True, 0),
+    ],
+)
+def test_informes_respetan_criterio_reparto(
+    session,
+    criterio,
+    subdividido,
+    gasto_esperado,
+) -> None:
+    categorias = {
+        "GAS_COMUNIDAD": CategoriaContable(
+            codigo="GAS_COMUNIDAD",
+            naturaleza="GASTO",
+            nombre="Comunidad",
+            activa=True,
+            subcategorias=(),
+        ),
+    }
+
+    padre = None
+
+    if subdividido:
+        padre = _crear_inmueble_prueba(
+            referencia="TOTAL-REPARTO",
+            tipo="T",
+            codigo_facturacion="TR",
+            descripcion="Inmueble subdividido",
+            direccion="Dirección",
+            poblacion="Pontevedra",
+            provincia="Pontevedra",
+        )
+
+    inmueble = _crear_inmueble_prueba(
+        referencia="LOCAL-A",
+        tipo="L",
+        codigo_facturacion="LA",
+        descripcion="Local A",
+        direccion="Dirección",
+        poblacion="Pontevedra",
+        provincia="Pontevedra",
+        inmueble_padre=padre,
+        participacion=6000 if subdividido else 10000,
+    )
+
+    inmuebles = [inmueble]
+
+    if subdividido:
+        otro_local = _crear_inmueble_prueba(
+            referencia="LOCAL-B",
+            tipo="L",
+            codigo_facturacion="LB",
+            descripcion="Local B",
+            direccion="Dirección",
+            poblacion="Pontevedra",
+            provincia="Pontevedra",
+            inmueble_padre=padre,
+            participacion=4000,
+        )
+
+        inmuebles.extend([padre, otro_local])
+
+    contrato = Contrato(
+        inmueble=inmueble,
+        fecha_inicio=date(2026, 1, 16),
+        fecha_vencimiento=date(2030, 12, 31),
+        genera_factura=False,
+        fecha_inicio_facturacion=date(2026, 1, 16),
+        fianza=0,
+        direccion_facturacion="",
+        poblacion_facturacion="",
+        provincia_facturacion="",
+        concepto_factura="",
+    )
+
+    # El usuario registra un gasto de treinta días.
+    # El contrato solo cubre la segunda mitad del período.
+    apunte = crear_apunte_contable(
+        inmueble=padre if subdividido else inmueble,
+        categorias=categorias,
+        fecha=date(2026, 1, 30),
+        naturaleza="GASTO",
+        categoria="GAS_COMUNIDAD",
+        concepto="Comunidad",
+        base=10000,
+        periodo_desde=date(2026, 1, 1),
+        periodo_hasta=date(2026, 1, 30),
+        dia_hasta_incluido=True,
+        tratamiento="REPERCUTIR",
+        criterio_reparto=criterio,
+    )
+
+    session.add_all([
+        *inmuebles,
+        contrato,
+        apunte,
+    ])
+
+    session.commit()
+
+    # El usuario consulta el informe de ingresos y gastos.
+    informe = preparar_ingresos_gastos_anuales(
+        inmueble=inmueble,
+        apuntes=[apunte],
+        categorias=categorias,
+        anio=2026,
+    )
+
+    assert (
+        informe["totales_anuales"]["total_gastos"]
+        == gasto_esperado
+    )
+
+    assert (
+        informe["trimestres"][0]["totales"]["total_gastos"]
+        == gasto_esperado
+    )
+
+    # El usuario consulta el resumen anual de IVA.
+    filas = preparar_resumen_anual_iva(
+        inmuebles=inmuebles,
+        contratos=[contrato],
+        apuntes=[apunte],
+        anio=2026,
+        porcentaje_irpf_estimado=2500,
+    )
+
+    assert [
+        inmueble.referencia,
+        0,
+        gasto_esperado,
+        0,
+        0,
+        -gasto_esperado,
+    ] in filas
+
+    # El local B no tiene contrato, por lo que su gasto
+    # sigue correspondiendo íntegramente al propietario.
+    if subdividido:
+        gasto_esperado_total = gasto_esperado + 4000
+
+        assert [
+            otro_local.referencia,
+            0,
+            4000,
+            0,
+            0,
+            -4000,
+        ] in filas
+    else:
+        gasto_esperado_total = gasto_esperado
+
+    assert filas[-1][2] == gasto_esperado_total
+
 
