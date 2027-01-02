@@ -195,6 +195,15 @@ def _crear_gasto(
         total=base,
         importe_negativo=negativo,
         tratamiento=tratamiento,
+        criterio_reparto=(
+            (
+                "PERIODO"
+                if datos.get("periodo_desde") is not None
+                else "FECHA"
+            )
+            if tratamiento == "REPERCUTIR"
+            else None
+        ),
         **datos,
     )
 

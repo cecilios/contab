@@ -394,6 +394,14 @@ For SQLite constraint changes, Alembic `batch_alter_table` is normally required.
 
 Back up real databases before schema migrations.
 
+`tests/test_migraciones.py` verifies upgrades and downgrades
+on a populated database created from the previous Alembic
+revision, including preservation of records and relationships.
+
+Use `scripts/comprobar-esquema.py` to compare migrated databases
+with the ORM metadata.
+
+
 ## Multiple databases and banks
 
 Each logical database represents one accounting context and corresponds to one bank account for reconciliation.
@@ -1391,6 +1399,17 @@ The current lifecycle deliberately keeps those records tied to the reimbursement
 `contabilidad/services.py` centralizes reimbursement allocation
 analysis in `consultar_repartos_repercutibles()`.
 
+`ApunteContable.criterio_reparto` is mandatory for REPERCUTIR
+entries and NULL for other treatments.
+
+PERIODO requires an expense period; FECHA allows either its
+presence or absence. The migration and `_datos_apunte_contable()`
+preserve the existing implicit rule: PERIODO when a period
+exists, FECHA otherwise.
+
+Explicit user selection and criterion-based allocation remain
+pending. Existing allocations and reimbursements are preserved.
+
 The calculation compares current allocation candidates with
 persisted imputations independently for each accounting entry
 or child distribution.
@@ -2177,9 +2196,10 @@ The configuration functionality is implemented in
 The accounting configuration loader remains independent
 of fiscal configuration.
 
-A future optional fiscal category on `ApunteContable`
-will override its default fiscal classification without
-changing its accounting category.
+`ApunteContable.clasificacion_fiscal_irpf` is a nullable field
+reserved for individual fiscal classification overrides.
+NULL will retain the configured default classification.
+The IRPF report and editing forms do not use this field yet.
 
 Fiscal classification must not affect other accounting
 reports at this stage.
@@ -2373,11 +2393,21 @@ to dependent net income amounts and final control totals.
 The depreciation service and presentation are covered by
 tests in `test_informes_irpf.py` and `test_informes_routes.py`.
 
-No database changes are required.
+The schema already includes `ElementoAmortizable`,
+`ElementoAmortizableApunte` and `AmortizacionElemento`
+for future depreciation of improvements and movable assets.
 
-Depreciation of improvements and movable assets, alternative
-depreciation rates and reconstruction of historical depreciation
-remain outside the current implementation.
+Improvements will contribute to property depreciation, retaining
+the annual history in `DatosFiscalesInmueble`. Movable assets
+will have their own annual depreciation records.
+
+Accounting entry links are optional and many-to-many.
+Historical accumulated depreciation may be entered with its
+cutoff year without reconstructing the original accounting entries.
+No special historical import workflow is planned.
+
+Calculation, registration and UI functionality remain pending.
+
 
 #### Registering applied depreciation
 
@@ -3830,9 +3860,10 @@ even when the resulting invoice base or total is negative.
 calcular_importes_factura() accepts permitir_negativos=True
 for provisional preparation and preview only.
 
-Final accounting rejects negative bases and totals.
-The default calculation restrictions and database constraints
-remain unchanged.
+Final accounting still rejects negative bases and totals.
+The invoice schema now supports signed monetary amounts,
+but the service validation remains unchanged until negative
+invoice accounting is implemented.
 
 The user may remove expense lines to obtain a valid invoice.
 Removed expenses remain pending.

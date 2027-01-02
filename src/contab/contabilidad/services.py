@@ -426,6 +426,15 @@ def _datos_apunte_contable(
             "Contabilizar."
         )
 
+    criterio_reparto = None
+
+    if tratamiento == "REPERCUTIR":
+        criterio_reparto = (
+            "PERIODO"
+            if periodo_desde is not None
+            else "FECHA"
+        )
+
     return {
         "fecha": fecha,
         "naturaleza": naturaleza,
@@ -446,6 +455,7 @@ def _datos_apunte_contable(
         "periodo_hasta": periodo_hasta,
         "dia_hasta_incluido": dia_hasta_incluido,
         "tratamiento": tratamiento,
+        "criterio_reparto": criterio_reparto,
         "nombre_documento": nombre_documento,
     }
 

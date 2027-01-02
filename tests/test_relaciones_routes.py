@@ -447,6 +447,7 @@ def escenario_reembolso(escenario, request):
             categoria="GAS_AGUA",
             concepto="Agua del local",
             tratamiento="REPERCUTIR",
+            criterio_reparto="FECHA",
             importe_negativo=negativo,
             base=importe_directo,
             iva_importe=0,
@@ -461,6 +462,7 @@ def escenario_reembolso(escenario, request):
             categoria="GAS_COMUNIDAD",
             concepto="Tasa de residuos del inmueble",
             tratamiento="REPERCUTIR",
+            criterio_reparto="FECHA",
             base=10000,
             iva_importe=0,
             retencion_importe=0,
@@ -1817,6 +1819,7 @@ def test_relaciones_reparto_subdividido_conflictivo(
         apunte.periodo_desde = date(2026, 1, 1)
         apunte.periodo_hasta = date(2026, 12, 31)
         apunte.dia_hasta_incluido = True
+        apunte.criterio_reparto = "PERIODO"
 
         solicitud_anterior = None
 
@@ -2034,6 +2037,7 @@ def test_relaciones_reparto_asumido_y_sin_contrato(
             categoria="GAS_AGUA",
             concepto="Agua con período sin inquilino",
             tratamiento="REPERCUTIR",
+            criterio_reparto="PERIODO",
             periodo_desde=date(2026, 9, 11),
             periodo_hasta=date(2026, 10, 10),
             dia_hasta_incluido=True,

@@ -687,28 +687,12 @@ class Factura(Base):
             name="ck_factura_anio",
         ),
         CheckConstraint(
-            "base >= 0",
-            name="ck_factura_base",
-        ),
-        CheckConstraint(
             "iva_porcentaje >= 0",
             name="ck_factura_iva_porcentaje",
         ),
         CheckConstraint(
-            "iva_importe >= 0",
-            name="ck_factura_iva_importe",
-        ),
-        CheckConstraint(
             "retencion_porcentaje >= 0",
             name="ck_factura_retencion_porcentaje",
-        ),
-        CheckConstraint(
-            "retencion_importe >= 0",
-            name="ck_factura_retencion_importe",
-        ),
-        CheckConstraint(
-            "total >= 0",
-            name="ck_factura_total",
         ),
         CheckConstraint(
             "estado IN ('EMITIDA', 'ANULADA')",
@@ -983,6 +967,32 @@ class ApunteContable(Base):
             """,
             name="ck_apunte_contable_tratamiento",
         ),
+        CheckConstraint(
+            """
+            (
+                tratamiento = 'REPERCUTIR'
+                AND criterio_reparto IS NOT NULL
+                AND criterio_reparto IN ('PERIODO', 'FECHA')
+            )
+            OR
+            (
+                tratamiento != 'REPERCUTIR'
+                AND criterio_reparto IS NULL
+            )
+            """,
+            name="ck_apunte_contable_criterio_reparto",
+        ),
+        CheckConstraint(
+            """
+            criterio_reparto IS NULL
+            OR criterio_reparto != 'PERIODO'
+            OR (
+                periodo_desde IS NOT NULL
+                AND periodo_hasta IS NOT NULL
+            )
+            """,
+            name="ck_apunte_contable_criterio_reparto_periodo",
+        ),
     )
 
     id: Mapped[int] = mapped_column(
@@ -1012,6 +1022,11 @@ class ApunteContable(Base):
 
     subcategoria: Mapped[str | None] = mapped_column(Text)
 
+    clasificacion_fiscal_irpf: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+
     concepto: Mapped[str] = mapped_column(
         Text,
         nullable=False,
@@ -1036,6 +1051,11 @@ class ApunteContable(Base):
         Text,
         nullable=False,
         default="CONTABILIZAR",
+    )
+
+    criterio_reparto: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
     )
 
     nombre_documento: Mapped[str] = mapped_column(
@@ -1829,6 +1849,213 @@ class Conciliacion(Base):
 
     movimiento_previsto: Mapped["MovimientoPrevisto"] = relationship(
         back_populates="conciliaciones",
+    )
+
+
+class ElementoAmortizable(Base):
+    """Representa una mejora o un bien mueble amortizable."""
+
+    __tablename__ = "elemento_amortizable"
+
+    __table_args__ = (
+        CheckConstraint(
+            "tipo IN ('MEJORA', 'BIEN_MUEBLE')",
+            name="ck_elemento_amortizable_tipo",
+        ),
+        CheckConstraint(
+            "coste > 0",
+            name="ck_elemento_amortizable_coste",
+        ),
+        CheckConstraint(
+            "fecha_inicio_amortizacion >= fecha_adquisicion",
+            name="ck_elemento_amortizable_fecha_inicio",
+        ),
+        CheckConstraint(
+            """
+            fecha_baja IS NULL
+            OR fecha_baja >= fecha_inicio_amortizacion
+            """,
+            name="ck_elemento_amortizable_fecha_baja",
+        ),
+        CheckConstraint(
+            """
+            (
+                tipo = 'MEJORA'
+                AND porcentaje_amortizacion IS NULL
+            )
+            OR
+            (
+                tipo = 'BIEN_MUEBLE'
+                AND porcentaje_amortizacion IS NOT NULL
+                AND porcentaje_amortizacion BETWEEN 1 AND 10000
+            )
+            """,
+            name="ck_elemento_amortizable_porcentaje",
+        ),
+        CheckConstraint(
+            """
+            (
+                amortizacion_acumulada_inicial IS NULL
+                AND ejercicio_hasta_amortizacion_inicial IS NULL
+            )
+            OR
+            (
+                tipo = 'BIEN_MUEBLE'
+                AND amortizacion_acumulada_inicial IS NOT NULL
+                AND ejercicio_hasta_amortizacion_inicial IS NOT NULL
+                AND amortizacion_acumulada_inicial
+                    BETWEEN 0 AND coste
+                AND ejercicio_hasta_amortizacion_inicial
+                    BETWEEN 1 AND 9999
+            )
+            """,
+            name="ck_elemento_amortizable_amortizacion_inicial",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(
+        Integer,
+        primary_key=True,
+    )
+
+    inmueble_id: Mapped[int] = mapped_column(
+        ForeignKey(
+            "inmueble.id",
+            ondelete="RESTRICT",
+        ),
+        nullable=False,
+    )
+
+    tipo: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+    )
+
+    concepto: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+    )
+
+    fecha_adquisicion: Mapped[date] = mapped_column(
+        Date,
+        nullable=False,
+    )
+
+    fecha_inicio_amortizacion: Mapped[date] = mapped_column(
+        Date,
+        nullable=False,
+    )
+
+    fecha_baja: Mapped[date | None] = mapped_column(Date)
+
+    coste: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+    )
+
+    porcentaje_amortizacion: Mapped[int | None] = mapped_column(
+        Integer,
+    )
+
+    amortizacion_acumulada_inicial: Mapped[int | None] = mapped_column(
+        Integer,
+    )
+
+    ejercicio_hasta_amortizacion_inicial: Mapped[int | None] = (
+        mapped_column(Integer)
+    )
+
+    inmueble: Mapped["Inmueble"] = relationship()
+
+    vinculaciones_apuntes: Mapped[
+        list["ElementoAmortizableApunte"]
+    ] = relationship(
+        back_populates="elemento",
+        passive_deletes="all",
+    )
+
+    amortizaciones: Mapped[
+        list["AmortizacionElemento"]
+    ] = relationship(
+        back_populates="elemento",
+        passive_deletes="all",
+    )
+
+
+class ElementoAmortizableApunte(Base):
+    """Vincula un elemento amortizable con un apunte contable."""
+
+    __tablename__ = "elemento_amortizable_apunte"
+
+    elemento_id: Mapped[int] = mapped_column(
+        ForeignKey(
+            "elemento_amortizable.id",
+            ondelete="RESTRICT",
+        ),
+        primary_key=True,
+    )
+
+    apunte_id: Mapped[int] = mapped_column(
+        ForeignKey(
+            "apunte_contable.id",
+            ondelete="RESTRICT",
+        ),
+        primary_key=True,
+    )
+
+    elemento: Mapped["ElementoAmortizable"] = relationship(
+        back_populates="vinculaciones_apuntes",
+    )
+
+    apunte: Mapped["ApunteContable"] = relationship()
+
+
+class AmortizacionElemento(Base):
+    """Conserva la amortización aplicada a un bien en un ejercicio."""
+
+    __tablename__ = "amortizacion_elemento"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "elemento_id",
+            "ejercicio",
+            name="uq_amortizacion_elemento_ejercicio",
+        ),
+        CheckConstraint(
+            "ejercicio BETWEEN 1 AND 9999",
+            name="ck_amortizacion_elemento_ejercicio",
+        ),
+        CheckConstraint(
+            "importe >= 0",
+            name="ck_amortizacion_elemento_importe",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(
+        Integer,
+        primary_key=True,
+    )
+
+    elemento_id: Mapped[int] = mapped_column(
+        ForeignKey(
+            "elemento_amortizable.id",
+            ondelete="RESTRICT",
+        ),
+        nullable=False,
+    )
+
+    ejercicio: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+    )
+
+    importe: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+    )
+
+    elemento: Mapped["ElementoAmortizable"] = relationship(
+        back_populates="amortizaciones",
     )
 
 

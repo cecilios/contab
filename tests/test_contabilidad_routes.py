@@ -4524,6 +4524,7 @@ ING_OTROS = INGRESO | 01 | Otros ingresos
             retencion_importe=0,
             total=10000,
             tratamiento="REPERCUTIR",
+            criterio_reparto="FECHA",
         )
 
         # El gasto tiene una imputación contractual persistida.

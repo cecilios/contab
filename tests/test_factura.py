@@ -292,3 +292,72 @@ def test_factura_linea_no_necesita_tipo(
     assert factura.lineas[0].importe == 3500
 
 
+def test_factura_admite_importes_negativos(
+    session,
+    contrato,
+) -> None:
+    """Permite almacenar una factura con saldo negativo."""
+
+    factura = _crear_factura(
+        contrato,
+        base=-20000,
+        iva_porcentaje=2100,
+        iva_importe=-4200,
+        retencion_porcentaje=1900,
+        retencion_importe=-3800,
+        total=-20400,
+    )
+
+    factura.lineas.extend([
+        FacturaLinea(
+            orden=1,
+            concepto="Alquiler",
+            importe=80000,
+        ),
+        FacturaLinea(
+            orden=2,
+            concepto="Devolución de suministros",
+            importe=-100000,
+        ),
+    ])
+
+    session.add(factura)
+    session.commit()
+    session.refresh(factura)
+
+    assert factura.id is not None
+    assert factura.base == -20000
+    assert factura.iva_importe == -4200
+    assert factura.retencion_importe == -3800
+    assert factura.total == -20400
+
+    assert sum(
+        linea.importe for linea in factura.lineas
+    ) == factura.base
+
+
+@pytest.mark.parametrize(
+    "campo",
+    [
+        "iva_porcentaje",
+        "retencion_porcentaje",
+    ],
+)
+def test_factura_rechaza_porcentajes_negativos(
+    session,
+    contrato,
+    campo,
+) -> None:
+    """Los porcentajes fiscales deben seguir siendo no negativos."""
+
+    factura = _crear_factura(
+        contrato,
+        **{campo: -1},
+    )
+
+    session.add(factura)
+
+    with pytest.raises(IntegrityError):
+        session.commit()
+
+

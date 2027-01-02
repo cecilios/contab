@@ -918,6 +918,7 @@ def test_apunte_contable_admite_periodo(
         periodo_hasta=date(2026, 5, 14),
         dia_hasta_incluido=True,
         tratamiento="REPERCUTIR",
+        criterio_reparto="PERIODO",
         nombre_documento=(
             "PISO-1-agua 2026-03-17 a 2026-05-14.pdf"
         ),
@@ -6087,5 +6088,117 @@ def test_gastos_repercutibles_no_superan_importe_original(
     assert imputaciones[0].id == guardada.id
     assert imputaciones[0].importe == importe_guardado
     assert imputaciones[0].asumido_por_propietario == asumido
+
+
+@pytest.mark.parametrize(
+    "tratamiento,con_periodo,criterio_esperado",
+    [
+        ("REPERCUTIR", True, "PERIODO"),
+        ("REPERCUTIR", False, "FECHA"),
+        ("CONTABILIZAR", True, None),
+        ("CONTABILIZAR", False, None),
+        ("FACTURAR", True, None),
+        ("FACTURAR", False, None),
+    ],
+)
+def test_crear_apunte_asigna_criterio_reparto(
+    inmueble,
+    tratamiento,
+    con_periodo,
+    criterio_esperado,
+) -> None:
+    apunte = crear_apunte_contable(
+        inmueble=inmueble,
+        categorias=_categorias_gastos_comunes(),
+        fecha=date(2026, 3, 15),
+        naturaleza="GASTO",
+        categoria="GAS_COMUNIDAD",
+        concepto="Cuota de comunidad",
+        base=10000,
+        tratamiento=tratamiento,
+        periodo_desde=(
+            date(2026, 3, 1)
+            if con_periodo else None
+        ),
+        periodo_hasta=(
+            date(2026, 3, 31)
+            if con_periodo else None
+        ),
+        dia_hasta_incluido=(
+            True if con_periodo else None
+        ),
+    )
+
+    assert apunte.criterio_reparto == criterio_esperado
+
+
+def test_modificar_apunte_actualiza_criterio_reparto(
+    session,
+    inmueble,
+) -> None:
+    datos = {
+        "inmueble": inmueble,
+        "categorias": _categorias_gastos_comunes(),
+        "fecha": date(2026, 3, 15),
+        "naturaleza": "GASTO",
+        "categoria": "GAS_COMUNIDAD",
+        "concepto": "Cuota de comunidad",
+        "base": 10000,
+    }
+
+    periodo = {
+        "periodo_desde": date(2026, 3, 1),
+        "periodo_hasta": date(2026, 3, 31),
+        "dia_hasta_incluido": True,
+    }
+
+    # El usuario registra un gasto repercutible sin período.
+    apunte = crear_apunte_contable(
+        **datos,
+        tratamiento="REPERCUTIR",
+    )
+
+    session.add(apunte)
+    session.commit()
+
+    assert apunte.criterio_reparto == "FECHA"
+
+    # El usuario añade un período al gasto.
+    modificar_apunte_contable(
+        session,
+        apunte,
+        **datos,
+        **periodo,
+        tratamiento="REPERCUTIR",
+    )
+
+    session.commit()
+
+    assert apunte.criterio_reparto == "PERIODO"
+
+    # El usuario decide dejar de repercutir el gasto.
+    modificar_apunte_contable(
+        session,
+        apunte,
+        **datos,
+        **periodo,
+        tratamiento="CONTABILIZAR",
+    )
+
+    session.commit()
+
+    assert apunte.criterio_reparto is None
+
+    # El usuario vuelve a repercutirlo sin indicar período.
+    modificar_apunte_contable(
+        session,
+        apunte,
+        **datos,
+        tratamiento="REPERCUTIR",
+    )
+
+    session.commit()
+
+    assert apunte.criterio_reparto == "FECHA"
 
 

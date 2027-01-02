@@ -353,6 +353,7 @@ def test_preparar_resumen_anual_iva_clasifica_y_totaliza(
             retencion_importe=0,
             total=10000,
             tratamiento="REPERCUTIR",
+            criterio_reparto="FECHA",
             nombre_documento="Comunidad repercutida.pdf",
         )
 
@@ -628,6 +629,7 @@ def test_preparar_resumen_anual_iva_distribucion_repercutida_o_asumida(
         periodo_hasta=date(2026, 1, 31),
         dia_hasta_incluido=False,
         tratamiento="REPERCUTIR",
+        criterio_reparto="PERIODO",
         nombre_documento="Comunidad.pdf",
     )
 
@@ -740,6 +742,7 @@ def test_preparar_resumen_anual_iva_repercutir_distribucion_completa_deja_gasto_
         retencion_importe=0,
         total=10000,
         tratamiento="REPERCUTIR",
+        criterio_reparto="FECHA",
         nombre_documento="Comunidad repercutida.pdf",
     )
 
@@ -1233,6 +1236,7 @@ def test_ingresos_gastos_anuales_tratamientos_y_negativos(
         retencion_importe=0,
         total=10000,
         tratamiento="REPERCUTIR",
+        criterio_reparto="FECHA",
         nombre_documento="Comunidad.pdf",
     )
 
@@ -1384,6 +1388,7 @@ def test_ingresos_gastos_anuales_gastos_distribuidos(
         retencion_importe=0,
         total=20000,
         tratamiento="REPERCUTIR",
+        criterio_reparto="FECHA",
         nombre_documento="Tributo.pdf",
     )
 
@@ -1528,6 +1533,7 @@ def test_ingresos_gastos_anuales_repercutidos_y_asumidos(
         total=9000,
         importe_negativo=importe_negativo,
         tratamiento="REPERCUTIR",
+        criterio_reparto="FECHA",
         nombre_documento="Agua.pdf",
     )
 
@@ -1646,6 +1652,7 @@ def test_ingresos_gastos_anuales_combina_imputaciones(
         periodo_hasta=date(2026, 7, 10),
         dia_hasta_incluido=False,
         tratamiento="REPERCUTIR",
+        criterio_reparto="PERIODO",
     )
 
     session.add_all([

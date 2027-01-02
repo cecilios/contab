@@ -404,6 +404,7 @@ def test_detalle_tratamientos_y_negativos(
         retencion_importe=0,
         total=20000,
         tratamiento="REPERCUTIR",
+        criterio_reparto="FECHA",
     )
 
     imputacion = ImputacionContrato(
@@ -442,6 +443,7 @@ def test_detalle_tratamientos_y_negativos(
         retencion_importe=0,
         total=5000,
         tratamiento="REPERCUTIR",
+        criterio_reparto="FECHA",
         importe_negativo=True,
     )
 
@@ -535,6 +537,7 @@ def test_detalle_omite_repercutidos_completos(
         retencion_importe=0,
         total=9000,
         tratamiento="REPERCUTIR",
+        criterio_reparto="FECHA",
     )
 
     imputacion = ImputacionContrato(
@@ -597,6 +600,7 @@ def test_detalle_combina_imputaciones_asumidas_y_repercutidas(
         retencion_importe=0,
         total=14520,
         tratamiento="REPERCUTIR",
+        criterio_reparto="FECHA",
     )
 
     # Asume la parte correspondiente al antiguo inquilino.
@@ -732,6 +736,7 @@ def test_detalle_usa_distribuciones_persistidas(
         retencion_importe=0,
         total=20000,
         tratamiento="REPERCUTIR",
+        criterio_reparto="FECHA",
     )
 
     distribucion_gasto = DistribucionApunte(
